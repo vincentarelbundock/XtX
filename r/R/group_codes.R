@@ -10,6 +10,13 @@ xtx_group_codes <- function(x) {
     xtx_groups_codes(x)
 }
 
+## Do distinct labels in C order strictly increase in the session locale?
+## Only the neighbors whose order can depend on it are compared there.
+xtx_collates <- function(labels) {
+    at <- .Call(C_xtx_key_collate, labels)
+    isTRUE(all(labels[at] < labels[at + 1L]))
+}
+
 ## Single-vector consumers present levels as rowsum() does. Public
 ## design_groups() keeps its own ordering for strings and logical keys.
 ## Both derive membership and counts from the same local key coder.
@@ -32,12 +39,14 @@ xtx_vector_codes <- function(group) {
         return(list(codes = codes, levels = labels, counts = tabulate(codes, length(labels))))
     }
 
-    part <- xtx_key_groups(list(by = group))
+    ## (the native coder gives the positions of the levels of a factor)
+    key <- list(by = group)
+    part <- if (is.factor(group)) .Call(C_xtx_key_groups, key) else xtx_key_groups(key)
     if (!is.list(part)) stop(xtx_groups_na_msg("by"), call. = FALSE)
     labels <- part$levels[[1L]]
     if (is.factor(group)) {
         ## Keep the original factor domain for prepared result labels.
-        labels <- structure(match(labels, levels(group)), levels = levels(group), class = class(group))
+        labels <- structure(labels, levels = levels(group), class = class(group))
     } else if (time) {
         ## Codes compare the original numbers, including fractional days
         ## and seconds. Restore units only when presenting the levels.
@@ -46,11 +55,9 @@ xtx_vector_codes <- function(group) {
         attr(labels, "units") <- attr(group, "units")
     } else if (is.logical(group)) {
         labels <- as.logical(labels)
-    } else if (is.character(group) && part$G > 1L &&
-               !isTRUE(all(labels[-part$G] < labels[-1L]))) {
-        ## C order already works if adjacent labels strictly increase
-        ## in the session locale. Otherwise sort the labels. For collating
-        ## ties, start with levels in order of first occurrence.
+    } else if (is.character(group) && !xtx_collates(labels)) {
+        ## Sort the labels as the session does. For collating ties, start
+        ## with levels in order of first occurrence.
         first <- unique(part$codes)
         ord <- first[order(labels[first], method = "shell")]
         if (is.unsorted(ord)) {

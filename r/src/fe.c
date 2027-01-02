@@ -137,9 +137,10 @@ static const xtx_key *key_variables(SEXP key, R_xlen_t *n)
 }
 
 /* .Call(C_xtx_key_groups, key): the groups of the rows, list(codes, G,
-   levels, n), with the values of each variable in each group and its number
-   of rows; or the number of the first variable with a missing value, or NULL
-   when the strings must be translated to UTF-8 first. */
+   levels, n), with the values of each variable in each group (the positions
+   of the levels of a factor) and its number of rows; or the number of the
+   first variable with a missing value, or NULL when the strings must be
+   translated to UTF-8 first. */
 SEXP xtx_c_key_groups(SEXP key)
 {
     R_xlen_t n;
@@ -165,16 +166,11 @@ SEXP xtx_c_key_groups(SEXP key)
     setAttrib(levels, R_NamesSymbol, getAttrib(key, R_NamesSymbol));
     for (int j = 0; j < K; j++) {
 	SEXP v = VECTOR_ELT(key, j);
-	int text = k[j].kind == XTX_KEY_TEXT, dbl = k[j].kind == XTX_KEY_DOUBLE, factor = k[j].kind == XTX_KEY_CODES;
-	SEXP lj = SET_VECTOR_ELT(levels, j, allocVector(text || factor ? STRSXP : dbl ? REALSXP : INTSXP, g.G));
+	int text = k[j].kind == XTX_KEY_TEXT, dbl = k[j].kind == XTX_KEY_DOUBLE;
+	SEXP lj = SET_VECTOR_ELT(levels, j, allocVector(text ? STRSXP : dbl ? REALSXP : INTSXP, g.G));
 	if (text) {
 	    const xtx_len *row = (const xtx_len *) g.levels[j];
 	    for (int l = 0; l < g.G; l++) SET_STRING_ELT(lj, l, STRING_ELT(v, row[l]));
-	} else if (factor) {
-	    SEXP of = PROTECT(getAttrib(v, R_LevelsSymbol));
-	    const int *at = (const int *) g.levels[j];
-	    for (int l = 0; l < g.G; l++) SET_STRING_ELT(lj, l, STRING_ELT(of, at[l] - 1));
-	    UNPROTECT(1);
 	} else if (dbl) {
 	    memcpy(REAL(lj), g.levels[j], sizeof(double) * (size_t) g.G);
 	} else {
@@ -184,6 +180,39 @@ SEXP xtx_c_key_groups(SEXP key)
     SEXP counts = SET_VECTOR_ELT(out, 3, allocVector(INTSXP, g.G));
     memcpy(INTEGER(counts), g.counts, sizeof(int) * (size_t) g.G);
     UNPROTECT(3);
+    return out;
+}
+
+/* Is a < b in any locale, for texts in this order by their bytes?  Yes when
+   they first differ in an ASCII digit of two numbers with as many digits:
+   the digits are in order everywhere, and so are such numbers where a locale
+   compares the numbers in a text by value.  A character beyond ASCII after
+   the digits can change what they are (a keycap, a digit of another script). */
+static int digits_decide(const char *a, const char *b)
+{
+#define DIGIT(c) ((c) >= '0' && (c) <= '9')
+    while (*a && *a == *b) a++, b++;
+    if (!DIGIT(*a) || !DIGIT(*b)) return 0;
+    while (DIGIT(*a) && DIGIT(*b)) a++, b++;
+    return !DIGIT(*a) && !DIGIT(*b) && (unsigned char) *a < 128 && (unsigned char) *b < 128;
+#undef DIGIT
+}
+
+/* .Call(C_xtx_key_collate, levels): the positions i for which only the locale
+   can tell if level i comes before level i + 1, for the distinct texts of
+   xtx_key_groups(), in the order of their bytes. */
+SEXP xtx_c_key_collate(SEXP levels)
+{
+    if (TYPEOF(levels) != STRSXP) error("internal error: levels that are not texts");
+    R_xlen_t G = XLENGTH(levels), m = 0;
+    if (G > INT_MAX) error("too many groups");
+    int *at = (int *) R_alloc((size_t) G + 1, sizeof(int));
+    for (R_xlen_t i = 0; i + 1 < G; i++) {
+	SEXP a = STRING_ELT(levels, i), b = STRING_ELT(levels, i + 1);
+	if (getCharCE(a) == CE_BYTES || getCharCE(b) == CE_BYTES || !digits_decide(CHAR(a), CHAR(b))) at[m++] = (int) i + 1;
+    }
+    SEXP out = allocVector(INTSXP, m);
+    if (m) memcpy(INTEGER(out), at, sizeof(int) * (size_t) m);
     return out;
 }
 

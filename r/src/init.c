@@ -99,6 +99,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_fe_crosstabs", (DL_FUNC) &xtx_fe_crosstabs, 6},
     {"xtx_key_groups", (DL_FUNC) &xtx_c_key_groups, 1},
     {"xtx_key_match", (DL_FUNC) &xtx_c_key_match, 2},
+    {"xtx_key_collate", (DL_FUNC) &xtx_c_key_collate, 1},
     {"xtx_fe_nested", (DL_FUNC) &xtx_fe_nested, 3},
     {"xtx_codes_valid", (DL_FUNC) &xtx_codes_valid, 3},
     {"xtx_fe_lookup", (DL_FUNC) &xtx_fe_lookup, 2},

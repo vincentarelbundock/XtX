@@ -304,7 +304,12 @@ xtx_key_order <- function(keys, text) {
 xtx_key_groups <- function(key) {
     out <- .Call(C_xtx_key_groups, key) %||%
         .Call(C_xtx_key_groups, lapply(key, function(v) if (is.character(v)) enc2utf8(v) else v))
-    if (is.list(out)) out$levels <- as.data.frame(out$levels, stringsAsFactors = FALSE, optional = TRUE)
+    if (is.list(out)) {
+        for (j in seq_along(key)) {
+            if (is.factor(key[[j]])) out$levels[[j]] <- levels(key[[j]])[out$levels[[j]]]
+        }
+        out$levels <- as.data.frame(out$levels, stringsAsFactors = FALSE, optional = TRUE)
+    }
     out
 }
 

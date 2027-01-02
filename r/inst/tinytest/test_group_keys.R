@@ -72,6 +72,50 @@ for (v in list(x, enc2utf8(s), i)) {
     at <- sample(length(u))
     expect_identical(XtX:::xtx_key_match(list(v), list(u[at])), list(codes = match(v, u[at]), problem = 0L))
 }
+# bare keys of text sort as the session does: the coder gives the neighbors
+# whose order depends on the locale, and the others are in order in any one
+open_pairs <- function(x) .Call(XtX:::C_xtx_key_collate, x)
+expect_identical(open_pairs(c("firm_01", "firm_02", "firm_10", "firm_9", "firm_x")), 3:4)
+expect_identical(open_pairs(c("a", "a1", "b")), 1:2) # a prefix, letters
+expect_identical(open_pairs(c("1", "2\u20e3")), 1L) # more than ASCII after the digits
+expect_identical(open_pairs(c("x1a9", "x2")), integer()) # what follows the digits is not compared
+for (x in list(character(), "a")) expect_identical(open_pairs(x), integer())
+draw <- function(n) {
+    chars <- c("a", "B", "-", " ", "1", "2", "0", "9", "\u00e9", "\u0661")
+    vapply(seq_len(n), function(i) paste(sample(chars, sample(0:6, 1L), TRUE), collapse = ""), "")
+}
+in_order <- function() {
+    x <- sort(unique(enc2utf8(draw(3000L))), method = "radix")
+    i <- setdiff(seq_len(length(x) - 1L), open_pairs(x))
+    length(i) > 50L && all(x[i] < x[i + 1L])
+}
+expect_true(in_order())
+if (capabilities("ICU")) {
+    ## (with colNumeric, "a9" comes before "a10")
+    for (locale in c("en_US", "sk_SK", "fr_CA", "ja", "en@colNumeric=yes", "en@colAlternate=shifted")) {
+        icuSetCollate(locale = locale)
+        expect_true(in_order(), info = locale)
+    }
+    icuSetCollate(locale = "default")
+}
+for (n in c(1L, 2L, 30L, 3000L)) {
+    x <- draw(n)
+    u <- unique(x)
+    u <- u[order(u, method = "shell")]
+    expect_identical(XtX:::xtx_vector_codes(x), list(codes = match(x, u), levels = u, counts = tabulate(match(x, u))))
+}
+# bare factors keep their declared levels and their order, without the unused ones
+for (ordered in c(FALSE, TRUE)) {
+    f <- factor(c("b", "z", "b", "10", "a", "z"), levels = c("z", "unused", "a", "10", "b", "\u00e9"), ordered = ordered)
+    levels <- factor(c("z", "a", "10", "b"), levels = levels(f), ordered = ordered)
+    expect_identical(XtX:::xtx_vector_codes(f), list(codes = c(4L, 1L, 4L, 3L, 2L, 1L), levels = levels, counts = c(2L, 1L, 1L, 2L)))
+    expect_identical(rownames(design_statistic(matrix(1, 6L), "sum", by = f)), as.character(levels))
+}
+f[2L] <- NA
+expect_error(XtX:::xtx_vector_codes(f), "missing values")
+broken <- structure(c(1L, 3L), levels = c("a", "b"), class = "factor")
+expect_error(XtX:::xtx_vector_codes(broken), "missing values")
+
 # on a database too, the levels of new data must be distinct
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE))

@@ -87,6 +87,7 @@ SEXP xtx_str_unique(SEXP);
 SEXP xtx_fe_crosstabs(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP xtx_c_key_groups(SEXP);
 SEXP xtx_c_key_match(SEXP, SEXP);
+SEXP xtx_c_key_collate(SEXP);
 SEXP xtx_fe_nested(SEXP, SEXP, SEXP);
 SEXP xtx_codes_valid(SEXP, SEXP, SEXP);
 SEXP xtx_fe_lookup(SEXP, SEXP);
