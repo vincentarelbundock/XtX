@@ -10,11 +10,15 @@
 
 /* Columns of a packed row are padded to whole vectors of four. */
 enum { XTX_BLOCK_LANES = 4, XTX_TILE_ROWS = 256 };
-/* Rows of a tile for BLAS. Few columns need more of them to repay a call. */
+/* Rows of a tile for BLAS. Few columns need more of them to repay a call.
+   Many columns need more of them to repay the sum of the tile, which has
+   a cell for each pair of columns. */
+enum { XTX_TILE_MOST = 1024 };
 static inline int xtx_tile_height(int columns)
 {
     int rows = 8192/(columns > 0 ? columns : 1);
-    return rows < 256 ? 256 : rows > 1024 ? 1024 : rows;
+    if (rows < columns) rows = columns;
+    return rows < 256 ? 256 : rows > XTX_TILE_MOST ? XTX_TILE_MOST : rows;
 }
 static inline int xtx_padded(int width)
 {
@@ -47,11 +51,14 @@ void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y
 void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
 
 /* X' diag(w) Y of a tile, added to compensated cells (column major, p rows).
-   Without y it is X' diag(w) X, and only the upper triangle is written. `work` has room
-   for 32*m + p*max(q,32) doubles. */
+   Without y it is X' diag(w) X, and only the upper triangle counts. The
+   `first` tile overwrites the cells. `work` has room for XTX_TILE_WORK()
+   doubles, or for XTX_STRIP_WORK() of them for each of several threads. */
 void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
-                      int m, double *work, double *sum, double *error);
-#define XTX_TILE_WORK(p, q) ((xtx_len)32*1024 + (xtx_len)(p)*((q) > 32 ? (q) : 32))
+                      int m, int first, int threads, double *work, double *sum, double *error);
+enum { XTX_STRIP = 32 };   /* columns of a tile for one call of BLAS */
+#define XTX_STRIP_WORK(p) ((xtx_len)XTX_STRIP*(XTX_TILE_MOST+(xtx_len)(p)))
+#define XTX_TILE_WORK(p, q) (XTX_STRIP_WORK(p)+(xtx_len)(p)*(q))
 
 /* Transpose a tile to rows of `stride` (a multiple of four), padded with zeros. */
 void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *rows);

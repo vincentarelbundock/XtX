@@ -2,6 +2,9 @@
 #include "xtx_blocks.h"
 #include <math.h>
 #include <string.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif
@@ -466,33 +469,57 @@ void xtx_block_scale(double *restrict out, const double *restrict x, const doubl
 
 /* A strip of columns amortizes each BLAS call while bounding the redundant
    work below the diagonal. */
-enum { STRIP = 32 };
 
+typedef struct {
+    const double *x, *y, *w;
+    int p, q, ldx, ldy, m, same, first;
+    double *sum, *error;
+} tile_job;
+
+/* Some columns of the product of a tile. */
+static void tile_strip(const tile_job *t, int j, double *work)
+{
+    int p = t->p, m = t->m, width = t->q-j < XTX_STRIP ? t->q-j : XTX_STRIP, rows = t->same ? j+width : p;
+    double *tile = work+(xtx_len)XTX_STRIP*XTX_TILE_MOST;
+    const double *right = t->y+(xtx_len)j*t->ldy;
+    if (t->w) for (int k = 0; k < width; k++)
+        xtx_block_scale(work+(xtx_len)k*m,right+(xtx_len)k*t->ldy,t->w,m);
+    xtx_dgemm("T","N",rows,width,m,1,t->x,t->ldx,t->w ? work : right,t->w ? m : t->ldy,0,
+              t->first ? t->sum+(xtx_len)j*p : tile,p);
+    if (!t->first) for (int k = 0; k < width; k++) {
+        xtx_len at = (xtx_len)(j+k)*p;
+        add_cells(t->sum+at,t->error+at,tile+(xtx_len)k*p,t->same ? j+k+1 : p);
+    }
+}
+
+/* Several threads share the strips of one tile, from the longest one. */
 void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
-                      int m, double *work, double *sum, double *error)
+                      int m, int first, int threads, double *work, double *sum, double *error)
 {
     int same = !y;
-    if (same) { y = x; ldy = ldx; }
-    double *scaled = work, *tile = work+(xtx_len)STRIP*1024;
-    if (same && !w) {
+    tile_job job = {x,same ? x : y,w,p,q,ldx,same ? ldx : ldy,m,same,first,sum,error};
+    if (threads > 1) {
+        int s, strips = (q+XTX_STRIP-1)/XTX_STRIP, blas = xtx_blas_begin();
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(threads) schedule(dynamic,1)
+#endif
+        for (s = strips-1; s >= 0; s--) {
+#ifdef _OPENMP
+            int t = omp_get_thread_num();
+#else
+            int t = 0;
+#endif
+            tile_strip(&job,s*XTX_STRIP,work+t*XTX_STRIP_WORK(p));
+        }
+        xtx_blas_end(blas);
+    } else if (same && !w) {
+        double *tile = first ? sum : work;
         xtx_dsyrk("U","T",p,m,1,x,ldx,0,tile,p);
-        for (int j = 0; j < p; j++) {
+        if (!first) for (int j = 0; j < p; j++) {
             xtx_len at = (xtx_len)j*p;
             add_cells(sum+at,error+at,tile+at,j+1);
         }
-        return;
-    }
-    for (int j = 0; j < q; j += STRIP) {
-        int width = q-j < STRIP ? q-j : STRIP, rows = same ? j+width : p;
-        const double *right = y+(xtx_len)j*ldy;
-        if (w) for (int k = 0; k < width; k++)
-            xtx_block_scale(scaled+(xtx_len)k*m,right+(xtx_len)k*ldy,w,m);
-        xtx_dgemm("T","N",rows,width,m,1,x,ldx,w ? scaled : right,w ? m : ldy,0,tile,p);
-        for (int k = 0; k < width; k++) {
-            xtx_len at = (xtx_len)(j+k)*p;
-            add_cells(sum+at,error+at,tile+(xtx_len)k*p,same ? j+k+1 : p);
-        }
-    }
+    } else for (int j = 0; j < q; j += XTX_STRIP) tile_strip(&job,j,work);
 }
 
 /* ------------------------------------------------------------------------
