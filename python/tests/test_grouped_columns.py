@@ -115,3 +115,22 @@ def test_grouped_columns_keep_each_product_residual_and_tail():
     w = np.array([1 - d, 1., 1., 1 - d])
     expected = np.tile(-d * d * scales, (2, 1))
     assert_array_equal(XtX.design_statistic(X, by=g, weights=w).values, expected)
+
+
+def test_cluster_strip_zeros_cancellation_and_underflow():
+    # One large cluster of zeros, two cancellations and a singleton.
+    key = np.zeros(16385, dtype=int)
+    key[:8] = [1, 1, 1, 2, 2, 3, 4, 4]
+    x = np.zeros(len(key))
+    x[:8] = [2.**60, 1., -2.**60, 7., -7., 1e-165, 1e-165, 1e-165]
+    w = np.ones(len(key))
+    w[6:8] = 2.**-527
+    X = XtX.from_array(np.asfortranarray(np.tile(x[:, None], (1, 17))))
+    g = XtX.design_groups(X, key)
+    # Each half rounds to zero, but their exact sum rounds up.
+    tiny = np.nextafter(0., 1.)
+    assert x[6] * w[6] == 0. and (2 * x[6]) * w[6] == tiny
+    expected = np.tile([[0.], [1.], [0.], [1e-165], [tiny]], (1, 17))
+    assert_array_equal(XtX.design_statistic(X, by=g, weights=w).values, expected)
+    expected[-1] = 0.
+    assert_array_equal(g.T @ (w[:, None] * X), expected)

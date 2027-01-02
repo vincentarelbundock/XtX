@@ -99,6 +99,10 @@ void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *ro
    can get the sum of squares of each column of x. */
 void xtx_scatter_columns(double *table, double *mass, const int *index, const double *a, const double *h,
                          const double *x, int ld, int p, int stride, int m, int residual, double *norms);
+/* One strip of sums and absolute sums, with optional group counts.
+   Only rounded entries may treat a product lost to underflow as zero. */
+void xtx_scatter_strip(double *table, double *count, const int *index, const double *w,
+                       const double *x, int ld, int width, int m, int rounded);
 /* Sets a bit of mask[i], for x[i] not zero. */
 void xtx_nonzero_rows(uint64_t *mask, const double *x, int bit, int m);
 /* A sum and a correction of zero can also come from a cancellation. A cell

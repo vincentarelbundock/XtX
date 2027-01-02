@@ -631,7 +631,7 @@ INLINE int one_cell(const int *index)
 /* Four columns of the table at a time, straight from the columns. A
    compensated addition keeps the residual of the sum, and of the product. */
 INLINE void scatter_columns(double *table, const int *index, const double *a, const double *x, int ld, int p,
-                            int stride, int m, int residual, double *norms)
+                            int stride, int m, int residual, double *norms, int light)
 {
     for (int j = 0; j < p; j += XTX_BLOCK_LANES) {
         int lanes = p-j < XTX_BLOCK_LANES ? p-j : XTX_BLOCK_LANES, i = 0;
@@ -646,29 +646,37 @@ INLINE void scatter_columns(double *table, const int *index, const double *a, co
                 if (norms) square[k] += row[k]*row[k];
             }
             SWAP_SIDES(row[0],row[1],row[2],row[3]);
-            /* The rows of a large table are far apart. */
-            if (m-i > 64+XTX_BLOCK_LANES) for (int k = 0; k < XTX_BLOCK_LANES; k++) {
-                const double *next = table+(xtx_len)index[i+64+k]*2*stride+j;
-            }
             vec low[XTX_BLOCK_LANES] = {{0}}, s, e;
             UNROLL
             for (int k = 0; k < XTX_BLOCK_LANES; k++) if (a) {
                 vec scale, v;
                 SPLAT(scale,a[i+k]);
                 v = scale*row[k];
-                if (residual) FUSED(low[k],scale,row[k],-v);
+                if (light && residual) {
+                    /* A nonzero exact product can round to zero. Set
+                       the low bit of its magnitude so it cannot look blank. */
+                    bits active = (bits)(scale != 0) & (bits)(row[k] != 0);
+                    low[k] = (vec)(((bits)v & INT64_MAX) | (active & 1));
+                } else if (residual) FUSED(low[k],scale,row[k],-v);
                 row[k] = v;
             }
+            if (light && !residual)
+                for (int k = 0; k < XTX_BLOCK_LANES; k++) SIZE(low[k],row[k]);
             if (one_cell(index+i)) {
                 double *sum = table+(xtx_len)index[i]*2*stride+j;
                 memcpy(&s,sum,sizeof s);
                 memcpy(&e,sum+stride,sizeof e);
-                vec lost = low[0]+low[1]+low[2]+low[3];
-                ADD_EXACTLY(row[0],lost,row[0],row[1]);
-                ADD_EXACTLY(row[2],lost,row[2],row[3]);
-                ADD_EXACTLY(row[0],lost,row[0],row[2]);
-                ADD_EXACTLY(s,lost,s,row[0]);
-                e += lost;
+                if (light) {
+                    s += (row[0]+row[1])+(row[2]+row[3]);
+                    e += (low[0]+low[1])+(low[2]+low[3]);
+                } else {
+                    vec lost = low[0]+low[1]+low[2]+low[3];
+                    ADD_EXACTLY(row[0],lost,row[0],row[1]);
+                    ADD_EXACTLY(row[2],lost,row[2],row[3]);
+                    ADD_EXACTLY(row[0],lost,row[0],row[2]);
+                    ADD_EXACTLY(s,lost,s,row[0]);
+                    e += lost;
+                }
                 memcpy(sum,&s,sizeof s);
                 memcpy(sum+stride,&e,sizeof e);
                 continue;
@@ -678,8 +686,9 @@ INLINE void scatter_columns(double *table, const int *index, const double *a, co
                 double *sum = table+(xtx_len)index[i+k]*2*stride+j;
                 memcpy(&s,sum,sizeof s);
                 memcpy(&e,sum+stride,sizeof e);
-                ADD_EXACTLY(s,e,s,row[k]);
-                if (residual) e += low[k];
+                if (light) s += row[k];
+                else ADD_EXACTLY(s,e,s,row[k]);
+                if (light || residual) e += low[k];
                 memcpy(sum,&s,sizeof s);
                 memcpy(sum+stride,&e,sizeof e);
             }
@@ -689,21 +698,22 @@ INLINE void scatter_columns(double *table, const int *index, const double *a, co
         for (; i < m; i++) for (int k = j; k < j+lanes; k++) {
             double *sum = table+(xtx_len)index[i]*2*stride+k, u = x[(xtx_len)k*ld+i];
             double v = a ? xtx_rounded_product(a[i],u) : u, t = *sum+v, z = t-*sum;
-            sum[stride] += (*sum-(t-z))+(v-z);
-            if (residual) sum[stride] += fma(a[i],u,-v);
+            if (light) {
+                double size = fabs(v);
+                if (residual && size == 0 && a[i] != 0 && u != 0) size = DBL_MIN;
+                sum[stride] += size;
+            } else {
+                sum[stride] += (*sum-(t-z))+(v-z);
+                if (residual) sum[stride] += fma(a[i],u,-v);
+            }
             *sum = t;
             if (norms) norms[k] += u*u;
         }
     }
 }
 
-CLONES
-void xtx_scatter_columns(double *table, double *mass, const int *index, const double *a, const double *h,
-                         const double *x, int ld, int p, int stride, int m, int residual, double *norms)
+INLINE void scatter_mass(double *mass, const int *index, const double *h, int m)
 {
-    if (!a) scatter_columns(table,index,NULL,x,ld,p,stride,m,0,norms);
-    else if (residual) scatter_columns(table,index,a,x,ld,p,stride,m,1,norms);
-    else scatter_columns(table,index,a,x,ld,p,stride,m,0,norms);
     if (!mass) return;
     int i = 0;
     for (; m-i >= 4; i += 4) {
@@ -711,6 +721,25 @@ void xtx_scatter_columns(double *table, double *mass, const int *index, const do
         else for (int k = i; k < i+4; k++) mass[index[k]] += h ? h[k] : 1;
     }
     for (; i < m; i++) mass[index[i]] += h ? h[i] : 1;
+}
+
+CLONES
+void xtx_scatter_columns(double *table, double *mass, const int *index, const double *a, const double *h,
+                         const double *x, int ld, int p, int stride, int m, int residual, double *norms)
+{
+    if (!a) scatter_columns(table,index,NULL,x,ld,p,stride,m,0,norms,0);
+    else if (residual) scatter_columns(table,index,a,x,ld,p,stride,m,1,norms,0);
+    else scatter_columns(table,index,a,x,ld,p,stride,m,0,norms,0);
+    scatter_mass(mass,index,h,m);
+}
+
+CLONES
+void xtx_scatter_strip(double *table, double *count, const int *index, const double *w,
+                       const double *x, int ld, int width, int m, int rounded)
+{
+    if (w && !rounded) scatter_columns(table,index,w,x,ld,width,XTX_BLOCK_LANES,m,1,NULL,1);
+    else scatter_columns(table,index,w,x,ld,width,XTX_BLOCK_LANES,m,0,NULL,1);
+    scatter_mass(count,index,NULL,m);
 }
 
 CLONES

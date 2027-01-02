@@ -92,3 +92,26 @@ local({
     want <- outer(c(1, 1), -d * d * scales)
     expect_identical(unname(design_statistic(X, "sum", by = g, weights = w)), want)
 })
+
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    key <- integer(16385L)
+    key[1:8] <- c(1L, 1L, 1L, 2L, 2L, 3L, 4L, 4L)
+    x <- numeric(length(key))
+    x[1:8] <- c(2^60, 1, -2^60, 7, -7, 1e-165, 1e-165, 1e-165)
+    w <- rep(1, length(x))
+    w[7:8] <- 2^-527
+    X <- design_matrix(matrix(x, length(x), 17L))
+    g <- design_groups(X, data.frame(key))
+    ## The last two products round to zero separately.
+    tiny <- .Machine$double.xmin * .Machine$double.eps
+    want <- matrix(c(0, 1, 0, 1e-165, tiny), 5L, 17L)
+    rounded <- want
+    rounded[5L, ] <- 0
+    for (threads in c(1L, 4L)) {
+        options(xtx.threads = threads)
+        expect_identical(unname(design_statistic(X, "sum", by = g, weights = w)), want)
+        expect_identical(unname(crossprod(g, w * X)), rounded)
+    }
+})

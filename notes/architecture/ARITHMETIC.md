@@ -140,22 +140,68 @@ Group omissions and reference levels still exclude their usual rows.
 Signed contrasts combine buckets after counting. Numeric terms, varying
 weights and larger partitions retain the compensated update.
 
-Dense scores use compensated column sums, with a separate accumulator
-per group when grouped. Indicator columns can add a response directly
+The general dense score route uses compensated column sums, with
+a separate accumulator per group. Indicator columns can add a response directly
 to its level. A dense matrix of responses can instead use a checked
 rectangular product. Uncertain cells can replay the original terms.
 
 For a grouped dense transpose with direct inputs, a worker can own
-strips of four columns and reuse one table of G rows. This avoids merging
-copies of the full table. A row of the table has the compensated sums of
-the strip in one line of the cache. For a group of m rows the error of
-a sum is at most `(m DBL_EPSILON)² max |w| √m ‖x‖`, where ‖x‖ is the norm of
-the whole column. A strip with a cell above the target, such as the sum
-of zeros, or with a norm outside 10⁻⁵⁰ to 10⁵⁰, runs again one column at a time
-with a risk per cell. With few columns a row split can leave
-less work on the busiest worker. A failed
-screen hands the reduction to the general row
-program for the usual checks and replay.
+strips of four columns. With few columns a row split can leave less
+work on the busiest worker. Each strip worker reuses a table with one
+row per group and a spare row for omitted inputs. A row holds eight
+doubles, four sums and four sums of magnitudes.
+The worker counts rows per group once. It needs neither column norms
+nor a second pass to find groups containing only zeros.
+
+For one cell let m be its row count, S the requested sum, z the computed
+sum and A the computed sum of magnitudes. The terms of a weighted score
+are exact products. For a scaled design `u * X` the terms are already
+rounded entries fl(uᵢ xᵢ). Both use the same rounded values in the first
+pass. For exact products only, a nonzero pair of operands must contribute
+a positive magnitude even if the product rounds to zero. The vector
+loop sets the lowest bit of the magnitude for each such pair and the
+scalar tail raises a lost magnitude to DBL_MIN. Both can only increase A.
+Thus A = 0 certifies S = 0, including an empty group. A cancellation
+with A > 0 and z = 0 always needs another check.
+
+Long strips use the existing two-level sums. A second table costs
+eight merges per group and each input row updates eight entries.
+The existing budget of one merge per 128 updates gives an interval
+of 128 (G + 1) rows, rounded up to a whole block. If this interval
+L is shorter than n, the worker accumulates each L-row partial table
+into a second table. Otherwise it uses only the first table.
+
+Write u = 2⁻⁵³, ε = 2u and η = 2⁻¹⁰⁷⁴. Each term passes through at most
+m roundings, one product and at most m − 1 additions. Adding to an
+empty accumulator is exact, including when four consecutive rows are
+combined in pairs first. With two levels a path has at most L roundings
+in its partial sum and at most ⌈n/L⌉ − 1 further additions. Thus take
+d = min(m, L + ⌈n/L⌉ − 1) with two levels and d = m otherwise.
+A subnormal sum of doubles is exact since both operands are multiples
+of η. Only product rounding needs an additive
+allowance, at most η/2 per term. For finite arithmetic let B be the
+sum of absolute target terms. Expanding the rounding factors along
+each path gives
+
+    |z − S| ≤ ((1 + u)^d − 1) B + (1 + u)^d m η/2
+    A ≥ (1 − u)^d B − (1 + u)^d m η/2.
+
+Since d ≤ m ≤ INT_MAX on this route, r = d u < 2⁻²². Using
+`(1 + u)^d ≤ 1/(1 − r)` and `(1 − u)^d ≥ 1 − r`, substitution bounds
+the error by `r A/(1 − r)² + m η`. The shared projection screen uses
+
+    E = (d + 2) ε A + d DBL_MIN.
+
+The first coefficient leaves almost a factor of two for rounding even
+for the largest d. For a nonblank cell d ≥ 1, so d DBL_MIN ≥ 2⁵² η
+exceeds m η by a factor of at least 2²¹, leaving room for rounding.
+Accept a nonblank cell only if E < 2⁻²⁷ |z| and E < DBL_MAX − |z|.
+The first test gives relative error at most 2⁻²⁷/(1 − 2⁻²⁷) < 2⁻²⁶
+against |S|, with ample slack for the comparison. Nonfinite results
+fail the screen. For each affected column the worker reuses the table
+to recompute only flagged groups with compensated dots, retaining
+product residuals for scores and adding rounded entries for scaled
+designs. Remaining failures go to the general row program for replay.
 
 `gram_diagonal(X, weights = w)` reduces `Σᵢ wᵢ xᵢⱼ xᵢⱼ` for each requested
 column `j`, using the same completed entry twice. A selected design
