@@ -207,3 +207,22 @@ def test_score_preserves_product_residual(threads):
                     np.testing.assert_array_equal(step(w=v, outputs=outputs)["g"], [want])
     finally:
         XtX.options(**previous)
+
+
+def test_mapped_weighted_gram_underflow():
+    # Every weighted square rounds to zero individually. Four of them
+    # sum to the smallest subnormal, even with a partial final lane.
+    x = np.full(5, 2.**-100)
+    X = XtX.from_blocks([dict(names=["x"], values=[x]),
+                         dict(names=["y"], values=[-x])], n=len(x))
+    w = np.full(5, 2.**-876)
+    w[-1] = 0.
+    expected = np.array([[1., -1.], [-1., 1.]]) * 2.**-1074
+
+    def gram(X, w):
+        return dict(H=X.T @ (w[:, None] * X))
+
+    step = XtX.design_prepare(gram, X, coefficients=None, rows="w")
+    np.testing.assert_array_equal(step(w=w)["H"], expected)
+    np.testing.assert_array_equal(X.T @ (w[:, None] * X), expected)
+    np.testing.assert_array_equal(step(w=w * 0)["H"], np.zeros_like(expected))

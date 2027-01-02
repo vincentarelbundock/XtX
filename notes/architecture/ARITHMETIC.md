@@ -281,6 +281,30 @@ directly. Neither shortcut increases the depth of the risk sum.
 An addition of binary64 values that rounds to zero or a subnormal is
 exact because both operands are multiples of 2⁻¹⁰⁷⁴.
 
+For an ungrouped weighted Gram, two direct numeric columns of a
+validated mapped design can contribute a whole block as one leaf.
+The structural range check bounds each nonzero coordinate between
+10⁻⁵⁰ and 10⁵⁰ in magnitude. Multiplying the coordinates first gives
+a normal result or an exact zero. Only the final multiplication by
+the weight can underflow. This argument is specific to these columns.
+
+For m ≤ 8192 rows and L = 4 lanes, let d = ceil(m/L) + L + 2.
+Each term sees two products, at most ceil(m/L) − 1 lane additions
+and at most L − 1 additions combining lanes. Let A be the exact sum
+of absolute products and M the same lane sum of absolute rounded
+products. With s = DBL_MIN and finite intermediates,
+
+    |H − t| ≤ du/(1−du) A + 2 m u s
+    M ≥ (1−du) A − m u s.
+
+The absolute terms cover final product underflow. Subnormal additions
+are exact. For M > 0 use the leaf (H, 0, Q) with
+Q = fl(0.5 d M + m s / DBL_EPSILON). Since du < 10⁻¹¹, allowing for
+rounding in Q gives Q ≥ 0.499 d A + 0.99 m s / DBL_EPSILON.
+Thus |H − t| ≤ 2.01 u Q. A nonfinite state requires exact replay.
+If M vanishes, the original per-term calculation distinguishes true
+zeros from underflow. This leaf uses the same merge rule as above.
+
 Let S be the real sum of the initial risks and the charges at merges
 of two nonempty children, omitting |T| for the single-term update.
 Empty children leave H and L unchanged and can only increase Q.
@@ -289,7 +313,7 @@ one level of a given margin. In the tree with empty children removed,
 each charge passes through at most 2n nonnegative additions. Hence
 
     Q ≥ (1 − u)²ⁿ S ≥ (1 − 2 n u) S ≥ S / 2
-    |H + L − t| ≤ (2 + u) u S ≤ 5 u Q
+    |H + L − t| ≤ 2.01 u S ≤ 5 u Q
 
 For z = fl(H + L), add at most u |z|. The implementation allows
 `B = 8 u Q + DBL_EPSILON |z|`. A finite z with Q = L = 0 is already
@@ -311,6 +335,12 @@ zero. Clear the dense Gram once and check each merged value as it is
 written, including intercept margins. Store finite symmetric pairs
 together. A doubtful pair needs only an upper-triangle mark. The bounded replay
 pass finds these marks and recomputes them from the original operands.
+Replay visits the same worker intervals and block boundaries as the
+initial evaluation, including short final blocks. This keeps regenerated
+weights in the same expression loops and tail positions under the
+assumed common floating-point environment. When no gathered panel
+exists, mapped Gram or score repair decodes and checks one sparse row at a time
+after evaluating the weights. Its row buffers need O(p) space.
 Copy each repaired value to its transpose in the same group. Every
 other pair has already been checked, so no additional scan or full
 mirror is needed. Nonfinite operands still require the ordinary
@@ -408,11 +438,35 @@ scans. For a Gram, Cauchy–Schwarz gives a tighter scale
     Σ |wᵢ xᵢ yᵢ| ≤ M = √(Σ |wᵢ| xᵢ²) √(Σ |wᵢ| yᵢ²).
 
 With all weights nonnegative or all nonpositive the absolute diagonal
-estimates each squared norm. For mixed signs or a weighted diagonal
-below `n DBL_MIN` in magnitude, reconstruct the norm from absolute
-weights and original entries in long double. A nonzero contribution
-that falls below `LDBL_MIN` during reconstruction invalidates the
-estimate. This prevents a false zero from skipping replay.
+estimates each squared norm. With mixed signs the diagonal can cancel.
+Instead, `mixed_square_bound` computes a binary64 sum T of
+`abs((wᵢ xᵢ) xᵢ)` to bound S = Σ |wᵢ| xᵢ². This changes only the
+screening bound. Repairs still read the original operands.
+
+Let u = 2⁻⁵³ and m = DBL_MIN. Assume gradual underflow, rounding to
+nearest and the indicated multiplication order. If the first product
+underflows and wᵢ ≠ 0, then |xᵢ| < 2⁵² since |wᵢ| ≥ 2⁻¹⁰⁷⁴. Its
+absolute rounding error of at most um therefore contributes at most
+m/2 after scaling by xᵢ. The second multiplication can add at most
+um in underflow error. Normal products incur relative error at most u.
+Each term is thus at least (1−u)² |wᵢ| xᵢ² − m. Subnormal additions
+are exact and any reduction tree has at most n−1 nontrivial additions
+above each term. Consequently T ≥ (1−u)ⁿ⁺¹ S − nm.
+
+For finite T ≥ nm and positive d = 1−2(n+2)u, use (T+2nm)/d.
+In this range d and 2nm are exact. Allow one rounding each for
+addition and division and two factors for squaring the rounded square
+root. At binary64 precision or better the returned norm N satisfies
+
+    N² ≥ (1−u)ⁿ⁺⁵ S / d ≥ S
+
+by Bernoulli’s inequality since n+5 ≤ 2(n+2). An infinite bound
+cannot certify a cell. For unsupported evaluation precision, d ≤ 0,
+tiny or nonfinite T, or a uniform-sign weighted diagonal below nm in
+magnitude, reconstruct the norm from absolute weights and original
+entries in long double. A nonzero contribution below `LDBL_MIN`
+invalidates that reconstruction, preventing a false zero from skipping
+replay.
 
 The estimate uses the maximum number of rounding steps along any
 contribution's path. For a single dense product allow n + 2. In a

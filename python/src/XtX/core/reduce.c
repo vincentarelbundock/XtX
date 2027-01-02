@@ -734,6 +734,8 @@ static inline void add_cell(xtx_dot *dst, xtx_len k, const double *w, const doub
 #define XTX_FMA_DISPATCH
 #endif
 
+enum { LANES = 4 };
+
 /* Keep high sums, corrections and bounds contiguous across independent
    lanes. Inline with known arity to avoid shuffling structs or branching
    on absent factors in the vector loop. */
@@ -743,7 +745,6 @@ __attribute__((always_inline))
 static inline void dot_lanes(xtx_dot *dst, const double *a, const double *b,
                              const double *c, ptrdiff_t n)
 {
-    enum { LANES = 4 };
     double hi[LANES] = {0}, lo[LANES] = {0}, risk[LANES] = {0};
     ptrdiff_t i = 0;
     for (; n-i >= LANES; i += LANES) {
@@ -774,6 +775,48 @@ static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
     else if (b) dot_lanes(dst,a,b,NULL,n);
     else if (a) dot_lanes(dst,a,NULL,NULL,n);
     else dot_lanes(dst,NULL,NULL,NULL,n);
+}
+
+/* Only validated direct columns of a mapped design reach this loop.
+   Their first product cannot underflow or overflow. Accumulate a
+   checked block in the same lane order as dot_lanes. The depth and
+   underflow charges are derived in ARITHMETIC.md. */
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+static inline void mapped_triple(xtx_dot *dst, const double *w, const double *x,
+                                 const double *y, int m)
+{
+    double high[LANES] = {0}, magnitude[LANES] = {0};
+    int i = 0;
+    for (; m-i >= LANES; i += LANES) {
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd
+#endif
+        for (int k = 0; k < LANES; k++) {
+            double z = xtx_rounded_product(xtx_rounded_product(x[i+k],y[i+k]),w[i+k]);
+            high[k] += z;
+            magnitude[k] += fabs(z);
+        }
+    }
+    double sum = 0, total = 0;
+    for (int k = 0; k < LANES; k++) {
+        if (i+k < m) {
+            double z = xtx_rounded_product(xtx_rounded_product(x[i+k],y[i+k]),w[i+k]);
+            high[k] += z;
+            magnitude[k] += fabs(z);
+        }
+        sum += high[k];
+        total += magnitude[k];
+    }
+    /* Distinguish genuine zeros from products lost to underflow. */
+    if (total == 0) {
+        xtx_dot_block(dst,w,x,y,m);
+        return;
+    }
+    int depth = (m+LANES-1)/LANES + LANES + 2;
+    xtx_dot part = {sum,0,0.5*depth*total + m*(DBL_MIN/DBL_EPSILON)};
+    xtx_dot_merge(dst,&part);
 }
 
 /* A unit moment receives at most one contribution per row per bucket.
@@ -818,6 +861,8 @@ static void column_product(const row_panel *x, const row_panel *y,
         int count = !w && !u && !v && by.n <= INT64_C(9007199254740992);
         if (!a->index && !b->index && !by.codes) {
             if (count) dst->sum += m;
+            else if (x == y && w && u && v && !diagonal && !a->local && !b->local)
+                mapped_triple(dst,w,u,v,m);
             else xtx_dot_block(dst,w,u,v,m);
             continue;
         }
@@ -1092,7 +1137,7 @@ static inline int read_entries(const row_panel *x, xtx_len row, int force, xtx_l
                         : xtx_row_entries(x->terms,row,force,x->index+pos,x->value+pos);
 }
 
-static void row_product(const row_pass *p, const row_panel *panels, int k,
+static int row_product(const row_pass *p, const row_panel *panels, int k,
                         xtx_len at, int m, const double *weights, row_strip strip)
 {
     const int *r = p->results+XTX_RESULT_WORDS*k;
@@ -1104,8 +1149,18 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
         xtx_len g = p->by.codes ? xtx_group_at(p->by,at+i) : 0;
         xtx_len start = p->width[k]*g;
         if (start >= strip.end || start+p->width[k] <= strip.first) continue;
-        int nx = x ? x->count[i] : 1, ny = y ? y->count[i] : 1;
         xtx_len xi = i*width, yi = i*cols;
+        int nx, ny;
+        if (x && !x->count) {
+            /* A mapped score or Gram repair needs just the current row. */
+            xi = yi = 0;
+            nx = read_entries(x,at+i,0,0);
+            ny = y ? nx : 1;
+            if (!xtx_core_all_finite(x->value,nx)) return 0;
+        } else {
+            nx = x ? x->count[i] : 1;
+            ny = y ? y->count[i] : 1;
+        }
         /* A missing or infinite operand also multiplies the implicit
            zeros on the other side. Expand just those sparse rows. */
         if (strip.mode == STRIP_HOST || (p->propagate && (!isfinite(weights[i]) ||
@@ -1151,6 +1206,7 @@ static void row_product(const row_pass *p, const row_panel *panels, int k,
             }
         }
     }
+    return 1;
 }
 
 /* Gather only when row entries are needed. Mapped and dense columns
@@ -1160,7 +1216,10 @@ static void row_storage(row_panel *x, const xtx_row_design *d, int block)
     if (x->count) return;
     if (d->composite) x->composite = xtx_jwork_new(d->composite);
     else if (!x->terms) x->terms = d->entries ? d->entries : d->S ? xtx_rows_new(d->S,d->order,NAN) : NULL;
-    x->count = xtx_alloc(block,sizeof(int));
+    /* With no panel the product reads one row on demand, after the
+       column-based evaluator has regenerated the block of weights. */
+    if (block) x->count = xtx_alloc(block,sizeof(int));
+    else block = 1;
     x->index = xtx_alloc((size_t)d->p*block,sizeof(int));
     x->value = xtx_alloc((size_t)d->p*block,sizeof(double));
 }
@@ -1292,7 +1351,10 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                                scale,dst,at,m,p->slots[k],p->by,stride,p->diagonal);
             } else {
                 row_strip strip = {.end=p->offset[k+1]-p->offset[k],.fast=dst};
-                row_product(p,panels,k,at,m,w,strip);
+                if (!row_product(p,panels,k,at,m,w,strip)) {
+                    worker->valid = 0;
+                    return;
+                }
             }
         }
         at += m;
@@ -1302,7 +1364,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
 /* Visit only strips containing a requested cell. A bounded strip of
    ordinary sums handles products wider than the worker budget. The
    same traversal resolves marked cells exactly from original inputs. */
-static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx_len size,
+static int scan_strips(row_pass *p, const row_panel *base, int workers, int block, int k, xtx_len size,
                        enum strip_mode mode, xtx_len mirror)
 {
     const int *r = p->results+XTX_RESULT_WORDS*k;
@@ -1311,8 +1373,9 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
     void *mark = xtx_mark();
     row_panel panels[XTX_EXPR_MAX];
     memcpy(panels,base,p->nd*sizeof(*panels));
-    for (int j = 1; j <= 2; j++) if (r[j] >= 0)
-        row_storage(panels+r[j],p->design+r[j],block);
+    int single = p->route[k] == MAPPED && (r[2] < 0 || r[1] == r[2]);
+    if (r[1] >= 0) row_storage(panels+r[1],p->design+r[1],single ? 0 : block);
+    if (r[2] >= 0 && r[2] != r[1]) row_storage(panels+r[2],p->design+r[2],block);
 
     double tmp[EXPR_VALUES], work = 0;
     const double *v[XTX_EXPR_MAX];
@@ -1346,15 +1409,22 @@ static int scan_strips(row_pass *p, const row_panel *base, int block, int k, xtx
             if (mode == STRIP_EXACT) strip.exact = cells;
             else strip.fast = cells;
         }
-        for (xtx_len at = 0; at < n; ) {
-            int m = n-at < block ? (int)(n-at) : block;
-            if (!load_rows(p,panels,at,m,block,0,tmp,v)) {
-                ok = 0;
-                break;
+        /* Match accumulate_rows, including the short block at each
+           worker boundary. A regenerated weight must see the same
+           expression loop and tail as in the original evaluation. */
+        xtx_len at = 0;
+        for (int t = 0; ok && t < workers; t++) {
+            xtx_len limit = xtx_chunk_start(n,workers,t+1,1);
+            while (at < limit) {
+                int m = limit-at < block ? (int)(limit-at) : block;
+                if (!load_rows(p,panels,at,m,block,0,tmp,v) ||
+                    !row_product(p,panels,k,at,m,v[r[3]],strip)) {
+                    ok = 0;
+                    break;
+                }
+                xtx_contraction_work(&work,(double)m*(p->nodes+end-first));
+                at += m;
             }
-            row_product(p,panels,k,at,m,v[r[3]],strip);
-            xtx_contraction_work(&work,(double)m*(p->nodes+end-first));
-            at += m;
         }
         if (ok && bytes) for (xtx_len j = first; j < end; j++) {
             if (strip.fast) out[j] = xtx_dot_value(strip.fast+(j-first),p->error_scale);
@@ -1410,6 +1480,31 @@ static int product_bounds(const xtx_row_design *d, int threads, long double *bou
     return flags;
 }
 
+/* Upper bound for the absolute weighted sum of squares.
+   Return zero to request the original wide reconstruction. */
+static long double mixed_square_bound(const xtx_row_design *d, const double *w, int j)
+{
+#if FLT_EVAL_METHOD == 0
+    /* See Dense contractions in ARITHMETIC.md for the rounding bound. */
+    xtx_len n = d->n;
+    long double cost = (n+2.L)*DBL_EPSILON;
+    if (cost >= 1) return 0;
+    double total = 0, buf[COLUMN_ROWS];
+    for (xtx_len at = 0, m; at < n; at += m) {
+        m = column_rows(d,at);
+        const double *x = dense_column(d,j,at,m,buf);
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd reduction(+:total)
+#endif
+        for (xtx_len i = 0; i < m; i++)
+            total += fabs((w[at+i]*x[i])*x[i]);
+    }
+    if (isfinite(total) && total >= n*DBL_MIN)
+        return ((long double)total + 2.L*n*DBL_MIN)/(1-cost);
+#endif
+    return 0;
+}
+
 /* BLAS rounds a scaled column before it adds the products. When
    cancellation can erase the entire result, redo just that entry.
    Cauchy-Schwarz bounds the sum of absolute terms by the product
@@ -1425,7 +1520,7 @@ static long double squared_norm(const xtx_row_design *d, const double *w, int j)
         m = column_rows(d,at);
         const double *x = dense_column(d,j,at,m,buf);
         for (xtx_len i = 0; i < m; i++) {
-            double weight = w ? fabs(w[at+i]) : 1;
+            double weight = fabs(w[at+i]);
             long double term = xtx_weighted_product(weight,x[i],x[i]);
             /* A zero norm may skip a dot only for a genuine zero
                column on the weight support. */
@@ -1449,8 +1544,9 @@ static long double *column_norms(const xtx_row_design *d, const double *w, const
     }
     long double *norm = xtx_alloc(p,sizeof(*norm));
     for (xtx_len j = 0; j < p; j++) {
-        int known = gram && (!w || fabs(gram[j+j*p]) >= n * DBL_MIN);
-        norm[j] = sqrtl(known ? fabs(gram[j+j*p]) : squared_norm(d,w,(int)j));
+        long double scale = gram ? fabs(gram[j+j*p]) : mixed_square_bound(d,w,(int)j);
+        if (w && !(scale >= n * DBL_MIN)) scale = squared_norm(d,w,(int)j);
+        norm[j] = sqrtl(scale);
     }
     return norm;
 }
@@ -2057,14 +2153,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         }
         xtx_len size = p.width[k]*G;
         xtx_len symmetric = a >= 0 && a == b ? d[a].p : 0;
-        if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,block,k,size,STRIP_CHECKED,0))
+        if (p.route[k] == STRIPED && !scan_strips(&p,workers->panels,T,block,k,size,STRIP_CHECKED,0))
             return XTX_ROW_DECLINED;
         /* Finite mapped Grams are already complete. For the others,
            only the marked upper cells and their transposes need work. */
         xtx_len mirror = p.route[k] == MAPPED ? symmetric : 0;
         int status = XTX_ROW_OK;
         if (mirror || !xtx_core_all_finite(out[k],size)) {
-            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_EXACT,mirror)) return XTX_ROW_DECLINED;
+            if (!scan_strips(&p,workers->panels,T,block,k,size,STRIP_EXACT,mirror)) return XTX_ROW_DECLINED;
             if (mirror) continue;
             status = result_status(out[k],size);
         }
@@ -2074,7 +2170,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             /* After exact finite evaluation only cells with a nonfinite
                operand remain marked. They need the full host operation
                on their own rows, after symmetry has copied the marks. */
-            if (!scan_strips(&p,workers->panels,block,k,size,STRIP_HOST,0)) return XTX_ROW_DECLINED;
+            if (!scan_strips(&p,workers->panels,T,block,k,size,STRIP_HOST,0)) return XTX_ROW_DECLINED;
         } else if (!completed(&p,status)) return XTX_ROW_DECLINED;
     }
     return p.status;

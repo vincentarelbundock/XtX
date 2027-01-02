@@ -350,7 +350,7 @@ typedef struct {
     int ncomp, off, count;
     double work;  /* what listing its entries visits, even on an all-zero row */
     int simple;   /* numeric components of one column each: one entry */
-    rcomp comp[SMAXC];
+    rcomp *comp;
 } rterm;
 
 struct xtx_rows {
@@ -429,10 +429,15 @@ xtx_rows *xtx_rows_new(const sctx *S, int order, double na)
 {
     xtx_rows *K = xtx_rows_for_product(S,order,na);
     K->term = (rterm *) xtx_alloc(S->nt > 0 ? S->nt : 1, sizeof(rterm));
+    size_t count = 0;
+    for (int t = 0; t < S->nt; t++) count += S->t[t].nf + S->t[t].nn;
+    rcomp *components = xtx_alloc(count ? count : 1, sizeof(rcomp));
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
 	rterm *R = &K->term[t];
 	R->ncomp = T->nf + T->nn;
+	R->comp = components;
+	components += R->ncomp;
 	R->simple = !T->nf && T->nn > 0;
 	R->work = 1.0 + T->nf;
 	R->off = T->off;
