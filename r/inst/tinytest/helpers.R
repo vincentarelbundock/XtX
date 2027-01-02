@@ -108,7 +108,10 @@ within_roundoff <- function(got, ref) {
     a <- as.vector(got)
     b <- as.vector(ref$value)
     bad <- !is.finite(a) | !is.finite(b)
-    if (any(bad) && !identical(a[bad], b[bad])) return(FALSE)
+    either <- if (is.null(ref$either)) logical(length(b)) else as.vector(ref$either)
+    if (!all(is.na(a[either]) & is.na(b[either]))) return(FALSE)
+    known <- bad & !either
+    if (any(known) && !identical(a[known], b[known])) return(FALSE)
     M <- as.vector(ref$absolute)
     t <- (ref$terms + 4) * (.Machine$double.eps / 2)
     length(t) == 1L && ref$terms >= 0 && t < 0.5 &&
@@ -151,11 +154,16 @@ same_numbers <- function(got, want, tol = 1e-10) {
 }
 
 # For observed keys in sorted order. Entries already include row scales.
+# `either`: sums of both NA and NaN (or Inf - Inf), where R does not say which
+# is left (?NA). On Windows rowsum() itself gives one for a plain vector and the
+# other for the same numbers in one of R's wrappers.
 group_reference <- function(X, key, mean = FALSE) {
+    some <- function(at) rowsum(array(as.numeric(at), dim(X)), key) > 0
+    either <- some(is.na(X) & !is.nan(X)) & (some(is.nan(X)) | (some(X %in% Inf) & some(X %in% -Inf)))
     counts <- as.vector(table(key))
     divisor <- if (mean) counts else 1
     list(value = rowsum(X, key) / divisor, absolute = rowsum(abs(X), key) / divisor,
-         terms = max(counts))
+         terms = max(counts), either = either)
 }
 
 # Run f(), collecting warnings and the error message, if any.

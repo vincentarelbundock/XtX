@@ -12,7 +12,8 @@ expect_identical(threads(NA_real_, 1L), 1L)
 expect_true(threads(NA_real_, 16L) %in% 1:8)
 
 ## A package that puts OpenMP on one thread for the whole process: the default follows, a number of the user does not.
-if (!nzchar(Sys.getenv("OMP_THREAD_LIMIT")) && requireNamespace("mgcv", quietly = TRUE)) {
+## (not on Windows, where each package has an OpenMP of its own, and mgcv's stops R for a list in OMP_NUM_THREADS)
+if (.Platform$OS.type != "windows" && !nzchar(Sys.getenv("OMP_THREAD_LIMIT")) && requireNamespace("mgcv", quietly = TRUE)) {
     after_gam <- function(set) {
         out <- new_process(c(
             "library(XtX); n <- XtX:::xtx_max_threads(); invisible(mgcv::gam(mpg ~ s(wt), data = mtcars)); a <- XtX:::design_threads()",
