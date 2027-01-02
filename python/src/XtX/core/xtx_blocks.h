@@ -65,8 +65,8 @@ void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
 
 /* X' diag(w) Y of a tile, added to compensated cells (column major, p rows).
    Without y it is X' diag(w) X, and only the upper triangle counts. The
-   `first` tile overwrites the cells. `work` has room for xtx_tile_work()
-   doubles, or for xtx_strip_work() of them for each of several threads. */
+   `first` tile overwrites the cells. Each worker sharing a tile needs
+   xtx_tile_work() doubles. */
 void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
                       int m, int first, int threads, double *work, double *sum, double *error);
 /* Columns of a tile for one call of BLAS, out of p. Strips of s columns make
@@ -79,16 +79,13 @@ static inline int xtx_strip(int p)
 {
     return xtx_padded((int)sqrt(8.*p));
 }
-static inline xtx_len xtx_strip_work(int p, int q)
+/* A serial unweighted Gram uses one DSYRK. Every other product needs
+   one strip of partials and only weighted strips need scaled columns. */
+static inline xtx_len xtx_tile_work(int p, int q, int same, int weighted, int threads)
 {
+    if (same && !weighted && threads <= 1) return (xtx_len)p*p;
     int step = xtx_strip(p);
-    return (xtx_len)(q < step ? q : step)*(XTX_BLOCK_ROWS+(xtx_len)p);
-}
-/* One call computes all of X'X, which has no weight to multiply. */
-static inline xtx_len xtx_tile_work(int p, int q, int plain)
-{
-    xtx_len strip = xtx_strip_work(p,q);
-    return plain && (xtx_len)p*p > strip ? (xtx_len)p*p : strip;
+    return (xtx_len)(q < step ? q : step)*((xtx_len)p + (weighted ? XTX_BLOCK_ROWS : 0));
 }
 
 /* Transpose a tile to rows of `stride` (a multiple of four), padded with zeros. */

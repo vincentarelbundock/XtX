@@ -56,3 +56,17 @@ def test_overflow_and_underflow_repair_only_the_affected_cells():
     B[-1, 1] = 2.**-700
     expected = np.array([[3., -7.], [np.inf, 0.], [0., 2.**-1074], [-np.inf, -1.]])
     check_product(A, B, expected)
+
+
+@pytest.mark.parametrize("q", [95, 96, 97])
+def test_shared_strips_with_and_without_scaling(q):
+    # Four workers can share the columns starting at eight 12-column
+    # strips. Include a short final strip, and several row tiles.
+    i = np.arange(4099)[:, None]
+    a = np.asfortranarray((i + np.arange(16)) % 7 - 3, dtype=float)
+    b = np.asfortranarray((i + np.arange(q)) % 7 - 3, dtype=float)
+    x, y = XtX.from_array(a), XtX.from_array(b)
+    for w in (None, np.where(i[:, 0] % 2, -1., 1.)):
+        values = b[:, :7] if w is None else b[:, :7] * w[:, None]
+        ref = np.column_stack([(a * col[:, None]).sum(axis=0) for col in values.T])
+        assert_array_equal(x.crossprod(y, weights=w), ref[:, np.arange(q) % 7])

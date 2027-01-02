@@ -2828,13 +2828,9 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                 continue;
             }
             xtx_dot *dst = worker->part+(p->offset[k]-p->offset[batch->begin]);
-            /* X'1 is a sum. A scalar one multiplies exactly, including
-               subnormal entries, and needs no product residual. */
-            const int *op = p->ops+3*r[3];
-            int ones = op[0] == XTX_EXPR_ONE ||
-                       (op[0] == XTX_EXPR_INPUT && p->columns[op[1]].length == 1 && w[0] == 1);
             if (p->route[k] == MAPPED) {
-                add_product(p,p->plan[k],p->plan[k]->states+t,panels,a,b,ones ? NULL : w,at,m,
+                const product_plan *q = p->plan[k];
+                add_product(p,q,q->states+t,panels,a,b,q->weighted ? w : NULL,at,m,
                             (size_t)t*block,&worker->scratch);
             } else {
                 row_strip strip = {.end=p->offset[k+1]-p->offset[k],.fast=dst};
@@ -3884,8 +3880,9 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         xtx_len nx = q->side[0]->dense, ny = q->side[1]->dense;
         plans = 1;
         terms |= q->nterms > 0;
-        xtx_len size = q->block_kind != TILES ? 0 : q->split ? q->split*xtx_strip_work((int)nx,(int)ny) :
-            xtx_tile_work((int)nx,(int)ny,q->same && !q->weighted);
+        if (q->block_kind != TILES) continue;
+        xtx_len size = xtx_tile_work((int)nx,(int)ny,q->same,q->weighted,q->split);
+        if (q->split) size *= q->split;
         if (size > tile) tile = size;
         if (!q->split && size > own) own = size;
     }

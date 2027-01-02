@@ -547,7 +547,7 @@ static void tile_strip(const tile_job *t, int j, double *work)
 {
     int p = t->p, m = t->m, step = xtx_strip(p), width = t->q-j < step ? t->q-j : step;
     int rows = t->same ? j+width : p;
-    double *tile = work+(xtx_len)width*XTX_BLOCK_ROWS;
+    double *tile = t->w ? work+(xtx_len)width*XTX_BLOCK_ROWS : work;
     const double *right = t->y+(xtx_len)j*t->ldy;
     if (t->w) for (int k = 0; k < width; k++)
         xtx_block_scale(work+(xtx_len)k*m,right+(xtx_len)k*t->ldy,t->w,m);
@@ -566,7 +566,8 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
     int same = !y, step = xtx_strip(p);
     tile_job job = {x,same ? x : y,w,p,q,ldx,same ? ldx : ldy,m,same,first,sum,error};
     if (threads > 1) {
-        int s, strips = (q+step-1)/step, blas = xtx_blas_begin();
+        xtx_len stride = xtx_tile_work(p,q,same,w != NULL,threads);
+        int s, strips = 1+(q-1)/step, blas = xtx_blas_begin();
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(threads) schedule(dynamic,1)
 #endif
@@ -576,7 +577,7 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
 #else
             int t = 0;
 #endif
-            tile_strip(&job,s*step,work+t*xtx_strip_work(p,q));
+            tile_strip(&job,s*step,work+t*stride);
         }
         xtx_blas_end(blas);
     } else if (same && !w) {
