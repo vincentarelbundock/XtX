@@ -294,6 +294,16 @@ charge is subnormal or zero by monotonicity. Then all low additions
 are exact and no nonzero triple was charged. Only the final rounding
 of z needs an allowance.
 
+### Mapped product assembly
+
+For finite operands, a cell outside the structural support is exactly
+zero. Clear the dense Gram once and check each merged value as it is
+written, including intercept margins. Store finite symmetric pairs
+together. A doubtful pair needs only an upper-triangle mark. If any
+group has a mark, retain the existing exact replay and mirror after
+repair. Nonfinite operands still require the ordinary evaluation order
+because multiplication by zero can yield NaN.
+
 ### Signed contrasts
 
 With coefficients in {−1, 0, 1}, a contrast changes the sign of an
