@@ -3317,9 +3317,16 @@ static void do_rows(void *v)
                                 XTX_ROW_STRICT, a->layouts);
 }
 
+/* Does the array hold C ints? On Windows int32 is a long of the same size
+   with another type number, also after NumPy restores a pickled array. */
+static int is_int(PyArrayObject *a)
+{
+    return PyArray_EquivTypenums(PyArray_TYPE(a), NPY_INT);
+}
+
 static int row_records(PyArrayObject *a, int width, int *dest)
 {
-    if (PyArray_TYPE(a) != NPY_INT || !PyArray_ISCARRAY_RO(a) || PyArray_NDIM(a) != 2 ||
+    if (!is_int(a) || !PyArray_ISCARRAY_RO(a) || PyArray_NDIM(a) != 2 ||
         PyArray_DIM(a, 1) != width || PyArray_DIM(a, 0) < 1 || PyArray_DIM(a, 0) > XTX_EXPR_MAX) return 0;
     int n = (int) PyArray_DIM(a, 0);
     memcpy(dest, PyArray_DATA(a), (size_t)n * width * sizeof(int));
@@ -3403,7 +3410,7 @@ static PyObject *py_rows_sql(PyObject *self, PyObject *args)
     job.nc = (int)PyTuple_GET_SIZE(columns);
     if (pairs != Py_None) {
         PyArrayObject *a = (PyArrayObject *)pairs;
-        if (!PyArray_Check(pairs) || PyArray_TYPE(a) != NPY_INT || !PyArray_ISCARRAY_RO(a) ||
+        if (!PyArray_Check(pairs) || !is_int(a) || !PyArray_ISCARRAY_RO(a) ||
             PyArray_NDIM(a) != 2 || PyArray_DIM(a, 1) != 2 || PyArray_DIM(a, 0) > INT_MAX)
             return PyErr_Format(PyExc_ValueError, "Expected a contiguous two-column array of integer pairs");
         job.npairs = (int)PyArray_DIM(a, 0);
@@ -3501,7 +3508,7 @@ static PyObject *py_tile_expr(PyObject *self, PyObject *args)
         job.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
     }
     if (codes) {
-        if (PyTuple_GET_SIZE(args) < 7 || job.G < 1 || PyArray_TYPE(codes) != NPY_INT ||
+        if (PyTuple_GET_SIZE(args) < 7 || job.G < 1 || !is_int(codes) ||
             !PyArray_ISCARRAY_RO(codes) || PyArray_NDIM(codes) != 1 ||
             PyArray_DIM(codes, 0) != job.designs[0].n) goto done;
         /* Validation and indexed accesses run without the GIL.
