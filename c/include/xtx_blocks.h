@@ -82,6 +82,13 @@ void xtx_join_cells(double *sum, double *error, const double *more, const double
 /* The largest magnitude. A NaN is ignored. */
 double xtx_block_most(const double *x, int m);
 
+/* z_i += sum_j x_ij (y_ij + b_j), by column. */
+void xtx_block_contract(double *z, const double *x, int ldx, const double *y, int ldy, const double *b, int p, int m);
+/* z_i += u_i sum_j x_ij t_kj for the level k of row i. Both x and t are by
+   row, `stride` and `width` apart, and padded to whole vectors. */
+void xtx_rows_lookup(double *z, const double *rows, int stride, const double *table, int width,
+                     const int *index, const double *u, int m);
+
 /* Sum of |w| x^2, by column of a tile. */
 void xtx_block_norms(double *norms, const double *x, int ld, int p, const double *w, int m);
 

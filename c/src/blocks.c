@@ -630,3 +630,31 @@ void xtx_block_lookup(double *restrict z, const double *coef, const int *index, 
     if (u) for (int i = 0; i < m; i++) z[i] += u[i]*coef[index[i]];
     else for (int i = 0; i < m; i++) z[i] += coef[index[i]];
 }
+
+CLONES
+void xtx_block_contract(double *restrict z, const double *x, int ldx, const double *y, int ldy,
+                        const double *b, int p, int m)
+{
+    for (int j = 0; j < p; j++) {
+        const double *u = x+(xtx_len)j*ldx, *v = y+(xtx_len)j*ldy;
+        double c = b[j];
+        SIMD
+        for (int i = 0; i < m; i++) z[i] += u[i]*(v[i]+c);
+    }
+}
+
+CLONES
+void xtx_rows_lookup(double *restrict z, const double *rows, int stride, const double *table, int width,
+                     const int *index, const double *u, int m)
+{
+    for (int i = 0; i < m; i++) {
+        const double *x = rows+(xtx_len)i*stride, *t = table+(xtx_len)index[i]*width;
+        double lane[XTX_BLOCK_LANES] = {0}, sum = 0;
+        for (int j = 0; j < width; j += XTX_BLOCK_LANES) {
+            SIMD
+            for (int k = 0; k < XTX_BLOCK_LANES; k++) lane[k] += x[j+k]*t[j+k];
+        }
+        for (int k = 0; k < XTX_BLOCK_LANES; k++) sum += lane[k];
+        z[i] += u ? u[i]*sum : sum;
+    }
+}

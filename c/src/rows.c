@@ -1253,6 +1253,16 @@ static double quad_row(const int *c, const double *x, int d,
     return quad_accepted(q,d,norm,vmax) ? q : replay_quad(c,x,d,1,V,p,norm,vmax);
 }
 
+double xtx_quad_entries(const int *col, const double *x, int count, const double *V, int p, double vmax)
+{
+    return quad_row(col,x,count,V,p,vmax);
+}
+
+int xtx_quad_accepted(double z, int d, double norm, double vmax)
+{
+    return quad_accepted(z,d,norm,vmax);
+}
+
 void xtx_quad_panel(const double *X, int m, int p, const double *V, double vmax,
                     double *work, double *out)
 {
@@ -1615,6 +1625,8 @@ static const double **numeric_sources(const xtx_jrows *J, const int *cols, int k
     return src;
 }
 
+static int mapped_quad(const xtx_jrows *J, const int *cols, int k, const double *V, int threads, double *out);
+
 /* Plain matrices, numeric terms and selected columns share one packed
    panel. Factors stay sparse. A row is always evaluated in its requested
    positions, so repeated columns retain distinct coefficients of V. */
@@ -1626,6 +1638,7 @@ void xtx_rows_quad(const xtx_jrows *parent, const int *cols, int p,
     if (!rows) n = parent->n;
     if (!n || !p) { xtx_zero(out,n); return; }
     check_rows(rows,n,parent->n);
+    if (!rows && mapped_quad(parent,cols,p,V,threads,out)) return;
     double vmax = abs_max(V,(xtx_len)p*p);
     colsel selected = {.width=p};
     xtx_jrows view = *parent;
@@ -1966,6 +1979,40 @@ static double *wide_result(double *out, int wide, double p, double q, double G)
     return xtx_alloc((size_t)(p*q*G),sizeof(double));
 }
 
+/* Positions of distinct columns, or 0. */
+static int distinct_columns(const int *at, int k, int p)
+{
+    char *used = xtx_alloc(p,1);
+    memset(used,0,p);
+    for (int j = 0; j < k; j++) {
+        if (used[at[j]]) return 0;
+        used[at[j]] = 1;
+    }
+    return 1;
+}
+
+static int mapped_quad(const xtx_jrows *J, const int *cols, int k, const double *V, int threads, double *out)
+{
+    void *mark = xtx_mark();
+    xtx_jrows x = *J;
+    colsel selection;
+    int *at, done = 0;
+    xtx_row_design d = select_view(&x,&selection,cols,k,&at);
+    if (!d.raw && (!at || distinct_columns(at,k,d.p))) {
+        if (at) {
+            /* A column that nobody asked for has no coefficient. */
+            double *wide = xtx_alloc((size_t)d.p*d.p,sizeof(double));
+            xtx_zero(wide,(xtx_len)d.p*d.p);
+            for (int j = 0; j < k; j++) for (int i = 0; i < k; i++)
+                wide[at[i]+(xtx_len)d.p*at[j]] = V[i+(xtx_len)k*j];
+            V = wide;
+        }
+        done = xtx_reduce_quadratic(&d,V,threads,out);
+    }
+    xtx_release(mark);
+    return done;
+}
+
 void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
                       const int *rows, xtx_len n, const double *B, int K, int threads, double *out)
 {
@@ -1983,29 +2030,24 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     int done = 0, *at = NULL;
     if (!rows) {
         xtx_row_design d = select_view(&x,&selection,cols,k,&at);
-        if (at || d.p != k) {
-            /* A column that nobody asked for would need a coefficient. */
-            char *used = xtx_alloc(d.p,1);
-            int distinct = d.p == k;
-            memset(used,0,d.p);
-            for (int j = 0; j < k && distinct; j++) {
-                distinct = !used[at[j]];
-                used[at[j]] = 1;
-            }
-            if (!distinct) {
-                x = *J;
-                row_tables(&x);
-                selection = make_colsel(x.p,cols,k);
-                x = *needed_terms(&x,NULL,x.n,&selection,INFINITY,1);
-                x.selection = &selection;
-                d = (xtx_row_design){.raw=1};
-            } else {
-                double *b = xtx_alloc((size_t)k*K,sizeof(double));
-                for (int j = 0; j < K; j++) for (int i = 0; i < k; i++) b[at[i]+(xtx_len)j*k] = B[i+(xtx_len)j*k];
-                B = b;
-            }
+        const double *b = B;
+        if (at && !distinct_columns(at,k,d.p)) b = NULL;
+        else if (at) {
+            /* A column that nobody asked for has no coefficient. */
+            double *wide = xtx_alloc((size_t)d.p*K,sizeof(double));
+            xtx_zero(wide,(xtx_len)d.p*K);
+            for (int j = 0; j < K; j++) for (int i = 0; i < k; i++)
+                wide[at[i]+(xtx_len)j*d.p] = B[i+(xtx_len)j*k];
+            b = wide;
         }
-        if (!d.raw || d.matrix) done = xtx_reduce_columns(&d,0,B,K,threads,out);
+        if (b && !d.raw) done = xtx_reduce_columns(&d,0,b,K,threads,out);
+        if (at && done < K) {
+            x = *J;
+            row_tables(&x);
+            selection = make_colsel(x.p,cols,k);
+            x = *needed_terms(&x,NULL,x.n,&selection,INFINITY,1);
+            x.selection = &selection;
+        }
     }
     if (done < K) {
         if (!x.selection) row_tables(&x);

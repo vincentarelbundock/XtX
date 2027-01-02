@@ -560,7 +560,8 @@ enum {
     XTX_EXPR_MUL, XTX_EXPR_DIV, XTX_EXPR_NEG, XTX_EXPR_EXP,
     XTX_EXPR_LOG, XTX_EXPR_LOG1P, XTX_EXPR_EXPM1, XTX_EXPR_SQRT,
     XTX_EXPR_ABS, XTX_EXPR_LT,
-    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_ONE = 18
+    XTX_EXPR_EXPIT, XTX_EXPR_MAXIMUM, XTX_EXPR_ONE = 18,
+    XTX_EXPR_QUAD  /* x'Vx with an input of p*p values, inside the core only */
 };
 typedef struct xtx_rows xtx_rows;
 typedef struct {
@@ -642,6 +643,11 @@ void xtx_reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int ord
    directions require the ordinary reader for exceptional arithmetic. */
 int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
                        int k, int threads, double *out);
+/* The diagonal of X V X', or 0 if it needs a reader of rows. */
+int xtx_reduce_quadratic(const xtx_row_design *d, const double *V, int threads, double *out);
+/* One row from its entries. vmax is the largest |V|. */
+double xtx_quad_entries(const int *col, const double *x, int count, const double *V, int p, double vmax);
+int xtx_quad_accepted(double z, int d, double norm, double vmax);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
@@ -672,7 +678,7 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
         if (op == XTX_EXPR_ONE) {
             if (a != -1 || b != -1) return 0;
-        } else if (op == XTX_EXPR_ETA) {
+        } else if (op == XTX_EXPR_ETA || op == XTX_EXPR_QUAD) {
             if (a < 0 || a >= nd || b < 0 || b >= nc) return 0;
             if (use->live[j]) use->design[a] = use->input[b] = 1;
         } else if (op == XTX_EXPR_INPUT) {
@@ -692,7 +698,7 @@ static inline int xtx_row_dependencies(xtx_row_selection *use, int nd, int nc, i
            A maximum or a sigmoid can hide an invalid input, so only its
            output check can be omitted. Recompute for every slice. */
         switch (op) {
-        case XTX_EXPR_ETA:
+        case XTX_EXPR_ETA: case XTX_EXPR_QUAD:
             /* A terminal projection is checked once at its output.
                A projection that feeds a reduction or expression is live
                arithmetic and must satisfy the intermediate checks. */

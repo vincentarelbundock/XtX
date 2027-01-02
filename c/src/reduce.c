@@ -90,7 +90,7 @@ typedef struct partition {
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nc, nodes, threads, status, propagate, diagonal, groups_checked;
+    int nd, nc, nodes, threads, status, propagate, diagonal, groups_checked, block;
     long double error_scale;
     double sign_bytes;
     const xtx_row_design *design;
@@ -108,6 +108,7 @@ typedef struct {
     xtx_len offset[XTX_EXPR_MAX+1];
     struct product_plan *plan[XTX_EXPR_MAX];  /* of a MAPPED result */
     struct linear *linear[XTX_EXPR_MAX];      /* of a projection */
+    struct quadratic *quadratic[XTX_EXPR_MAX];
 } row_pass;
 
 /* A mapped term selects one level per row. The encoding determines
@@ -155,6 +156,7 @@ typedef struct {
     int nproducts, width;  /* width: columns of `local` */
     double *local;
     double *gather;     /* entries and coefficients of one row */
+    double *work;       /* of a quadratic form */
     const xtx_rows *terms;
     const xtx_jrows *view;
     xtx_jwork *composite;
@@ -1703,6 +1705,207 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
                                   row_terms(d,x->columns,terms,b,first,i,scratch,scratch+d->p));
 }
 
+/* ------------------------------------------------------------------------
+   Quadratic forms
+
+   x' V x splits by the columns that hold a value in every row, and those of
+   one level. The first meet V in a product of matrices. A level then adds a
+   row of coefficients on them, and a constant, and so does a pair of levels.
+   ------------------------------------------------------------------------ */
+
+typedef struct quadratic {
+    int numeric, levels, ones, stride, count;
+    int *column, *level;   /* of the panel: with values alone, and by level */
+    double *square;        /* V of the numeric columns */
+    double *linear, constant;
+    double **along;        /* by level column: buckets x stride */
+    double **alone, **pair;
+    double most;
+} quadratic;
+
+/* The coefficients that a bucket selects, and their signs. */
+static int bucket_columns(const row_column *c, int bucket, int *col, int *sign)
+{
+    const encoding *e = c->levels ? c->levels : c->fixed;
+    int k = bucket-e->skip;
+    if (k < 0) return 0;
+    if (!c->signs) {
+        *col = c->col+k*c->step;
+        *sign = 1;
+        return 1;
+    }
+    int n = 0;
+    for (int j = c->signs->rows[k]; j < c->signs->rows[k+1]; j++, n++) {
+        int index = c->signs->rows[j];
+        col[n] = c->col+(abs(index)-1)*c->step;
+        sign[n] = index < 0 ? -1 : 1;
+    }
+    return n;
+}
+
+static int column_buckets(const row_column *c)
+{
+    return (c->levels ? c->levels : c->fixed)->buckets;
+}
+
+static quadratic *bind_quadratic(const row_panel *x, int p, const double *V)
+{
+    int terms = x->active, *ones = xtx_alloc(terms,sizeof(int));
+    quadratic *q = xtx_alloc(1,sizeof(*q));
+    *q = (quadratic){.column=xtx_alloc(terms,sizeof(int)),.level=xtx_alloc(terms,sizeof(int))};
+    int support = 1;
+    for (int t = 0; t < terms; t++) {
+        const row_column *c = x->columns+t;
+        if (c->levels || c->fixed) {
+            q->level[q->levels++] = t;
+            if (c->signs && c->signs->width > support) support = c->signs->width;
+        } else if (c->value) q->column[q->numeric++] = t;
+        else ones[q->ones++] = c->col;
+    }
+    int d = q->numeric, a = q->levels;
+#define SYMMETRIC(i, j) (V[(i)+(xtx_len)p*(j)]+V[(j)+(xtx_len)p*(i)])
+    for (xtx_len k = 0; k < (xtx_len)p*p; k++) q->most = fmax(q->most,fabs(V[k]));
+    for (int i = 0; i < q->ones; i++) for (int j = 0; j < q->ones; j++) q->constant += V[ones[i]+(xtx_len)p*ones[j]];
+    q->square = xtx_alloc((size_t)d*d+1,sizeof(double));
+    q->linear = xtx_alloc((size_t)d+1,sizeof(double));
+    for (int j = 0; j < d; j++) {
+        int col = x->columns[q->column[j]].col;
+        for (int i = 0; i < d; i++) q->square[i+(xtx_len)j*d] = V[x->columns[q->column[i]].col+(xtx_len)p*col];
+        q->linear[j] = 0;
+        for (int i = 0; i < q->ones; i++) q->linear[j] += SYMMETRIC(ones[i],col);
+    }
+    q->stride = xtx_padded(d);
+    q->along = xtx_alloc((size_t)a+1,sizeof(double *));
+    q->alone = xtx_alloc((size_t)a+1,sizeof(double *));
+    q->pair = xtx_alloc((size_t)a*a+1,sizeof(double *));
+    int *col = xtx_alloc((size_t)4*support,sizeof(int)), *sign = col+support, *col2 = sign+support, *sign2 = col2+support;
+    for (int t = 0; t < a; t++) {
+        const row_column *c = x->columns+q->level[t];
+        int buckets = column_buckets(c);
+        double *along = q->along[t] = xtx_alloc((size_t)buckets*q->stride+1,sizeof(double));
+        double *alone = q->alone[t] = xtx_alloc(buckets,sizeof(double));
+        double *self = q->pair[t+t*a] = xtx_alloc(buckets,sizeof(double));
+        xtx_zero(along,(xtx_len)buckets*q->stride);
+        for (int b = 0; b < buckets; b++) {
+            int n = bucket_columns(c,b,col,sign);
+            alone[b] = self[b] = 0;
+            for (int k = 0; k < n; k++) {
+                for (int j = 0; j < d; j++)
+                    along[j+(xtx_len)b*q->stride] += sign[k]*SYMMETRIC(x->columns[q->column[j]].col,col[k]);
+                for (int j = 0; j < q->ones; j++) alone[b] += sign[k]*SYMMETRIC(ones[j],col[k]);
+                for (int j = 0; j < n; j++) self[b] += sign[k]*sign[j]*V[col[j]+(xtx_len)p*col[k]];
+            }
+            /* An indicator is its own square. */
+            if (!c->value) alone[b] += self[b];
+        }
+        for (int u = 0; u < t; u++) {
+            const row_column *e = x->columns+q->level[u];
+            int other = column_buckets(e);
+            double *pair = q->pair[u+t*a] = xtx_alloc((size_t)buckets*other,sizeof(double));
+            for (int b = 0; b < buckets; b++) {
+                int n = bucket_columns(c,b,col,sign);
+                for (int g = 0; g < other; g++) {
+                    int l = bucket_columns(e,g,col2,sign2);
+                    double sum = 0;
+                    for (int k = 0; k < n; k++) for (int j = 0; j < l; j++)
+                        sum += sign[k]*sign2[j]*SYMMETRIC(col2[j],col[k]);
+                    pair[g+(xtx_len)b*other] = sum;
+                }
+            }
+        }
+    }
+#undef SYMMETRIC
+    /* Additions in the order below, and those of the tables. */
+    q->count = d+a+a*a+q->ones*(a+1)+support*support+4;
+    return q;
+}
+
+static size_t quadratic_work(const quadratic *q, int block)
+{
+    return 2*(size_t)block*(q->numeric+1)+(XTX_TILE_ROWS+1)*((size_t)q->stride+XTX_BLOCK_LANES)+2*(size_t)block;
+}
+
+static void quadratic_rows(const xtx_row_design *d, const row_panel *x, const quadratic *q, const double *V,
+                           xtx_len first, int m, int block, double *restrict z)
+{
+    int n = q->numeric, ld = block, a = q->levels;
+    double *pack = x->work, *product = pack+(size_t)block*n, *rows = product+(size_t)block*n;
+    double *scale = rows+(XTX_TILE_ROWS+1)*((size_t)q->stride+XTX_BLOCK_LANES);
+    const double *values = pack;
+    double norm = q->ones;
+    if (x->matrix) {
+        values = x->matrix+first;
+        ld = (int)d->n;
+    } else for (int j = 0; j < n; j++)
+        memcpy(pack+(size_t)j*ld,column_values(x->columns+q->column[j],first),(size_t)m*sizeof(double));
+    for (int j = 0; j < n; j++) norm += xtx_block_most(values+(size_t)j*ld,m);
+    for (int i = 0; i < m; i++) z[i] = q->constant;
+    if (n) {
+        xtx_dgemm("N","N",m,n,n,1,values,ld,q->square,n,0,product,block);
+        xtx_block_contract(z,values,ld,product,block,q->linear,n,m);
+    }
+    for (int t = 0; t < a; t++) {
+        const row_column *c = x->columns+q->level[t];
+        const double *u = column_values(c,first);
+        norm += (c->signs ? c->signs->width : 1)*(u ? xtx_block_most(u,m) : 1);
+        xtx_block_lookup(z,q->alone[t],c->index,u,m);
+        if (u) {
+            for (int i = 0; i < m; i++) scale[i] = u[i]*u[i];
+            xtx_block_lookup(z,q->pair[t+t*a],c->index,scale,m);
+        }
+        for (int s = 0; s < t; s++) {
+            const row_column *e = x->columns+q->level[s];
+            const double *v = column_values(e,first), *w = u ? u : v;
+            const double *pair = q->pair[s+t*a];
+            int other = column_buckets(e);
+            if (u && v) {
+                for (int i = 0; i < m; i++) scale[i] = u[i]*v[i];
+                w = scale;
+            }
+            for (int i = 0; i < m; i++) {
+                double y = pair[e->index[i]+(xtx_len)other*c->index[i]];
+                z[i] += w ? w[i]*y : y;
+            }
+        }
+    }
+    if (n) for (int at = 0; at < m && a; at += XTX_TILE_ROWS) {
+        int count = m-at < XTX_TILE_ROWS ? m-at : XTX_TILE_ROWS;
+        xtx_tile_rows(values+at,ld,count,n,q->stride,rows);
+        for (int t = 0; t < a; t++) {
+            const row_column *c = x->columns+q->level[t];
+            const double *u = column_values(c,first);
+            xtx_rows_lookup(z+at,rows,q->stride,q->along[t],q->stride,c->index+at,u ? u+at : NULL,count);
+        }
+    }
+    /* One bound for the block. A row that fails it has its own. */
+    int *col = NULL;
+    for (int i = 0; i < m; i++) {
+        if (xtx_quad_accepted(z[i],q->count,norm,q->most)) continue;
+        if (!col) col = (int *)scale;
+        int count = 0;
+        double *entry = x->gather;
+        for (int t = 0; t < x->active; t++) {
+            const row_column *c = x->columns+t;
+            const double *u = column_values(c,first);
+            double v = u ? u[i] : 1;
+            if (!c->index) {
+                entry[count] = v;
+                col[count++] = c->col;
+                continue;
+            }
+            int k = c->index[i]-(c->levels ? c->levels : c->fixed)->skip;
+            if (k < 0) continue;
+            int begin = c->signs ? c->signs->rows[k] : 0, end = c->signs ? c->signs->rows[k+1] : 1;
+            for (int j = begin; j < end; j++) {
+                int index = c->signs ? c->signs->rows[j] : k+1;
+                entry[count] = index < 0 ? -v : v;
+                col[count++] = c->col+(abs(index)-1)*c->step;
+            }
+        }
+        z[i] = xtx_quad_entries(col,entry,count,V,d->p,q->most);
+    }
+}
+
 /* An included row with a value that is not finite. */
 static int included_nonfinite(xtx_partition by, const double *x, xtx_len at, int m)
 {
@@ -1756,6 +1959,12 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                 z[i] = xtx_project_entries(x->count[i],x->index+start,x->value+start,
                                            coef->real,coef->integer);
             }
+        } else if (op == XTX_EXPR_QUAD) {
+            const row_panel *x = panels+a;
+            if (!x->columns) return 0;
+            for (int k = 0; k < x->values; k++)
+                if (!xtx_core_all_finite(column_values(x->columns+x->value_of[k],first),m)) return 0;
+            quadratic_rows(p->design+a,x,p->quadratic[j],p->columns[b].real,first,m,p->block,z);
         } else if (op == XTX_EXPR_INPUT) {
             const xtx_row_input *column = &p->columns[a];
             if (column->length == 1) {
@@ -2852,6 +3061,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     int slots = nodes;
     for (int j = 0; j < nodes; j++) {
         int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+        if (op == XTX_EXPR_QUAD && (!columns[b].real || columns[b].length != (xtx_len)d[a].p*d[a].p)) return 0;
         if (!p.use.live[j] || (op != XTX_EXPR_ETA && op != XTX_EXPR_INPUT)) continue;
         const xtx_row_input *x = columns + (op == XTX_EXPR_INPUT ? a : b);
         if ((x->real == NULL) == (x->integer == NULL)) return 0;
@@ -2900,6 +3110,12 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     /* The full program determines the row partition, even when the
        caller selects only a score or only an objective. */
     double work = (double)width+nodes;
+    for (int j = 0; j < nodes; j++) if (ops[3*j] == XTX_EXPR_QUAD) {
+        double active = base[ops[3*j+1]].active;
+        if (!base[ops[3*j+1]].columns) return XTX_ROW_DECLINED;
+        work += active*active;
+    }
+    p.block = block;
     double panel_bytes = (double)width*(sizeof(row_column)+(double)block*(sizeof(int)+sizeof(double)));
     int T = xtx_reduce_threads(threads,n,(double)n*work,stream ? 0 : panel_bytes/sizeof(double));
     p.error_scale = xtx_dot_error_scale(n);
@@ -2924,7 +3140,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     for (int j = 0; j < nodes; j++) if (p.use.live[j] && ops[3*j] == XTX_EXPR_ETA && !p.zero[j]) {
         int a = ops[3*j+1];
         if (base[a].columns || d[a].matrix) p.linear[j] = bind_linear(d+a,base+a,columns+ops[3*j+2]);
-    }
+    } else if (ops[3*j] == XTX_EXPR_QUAD)
+        p.quadratic[j] = bind_quadratic(base+ops[3*j+1],d[ops[3*j+1]].p,columns[ops[3*j+2]].real);
     /* Columns are never a power of two apart, which would map a row of
        them to a few sets of the cache. */
     xtx_len lead = ((xtx_len)block+7)/8*8+8, tile = 0, row = 0;
@@ -2952,8 +3169,12 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             /* A block of columns is padded to whole vectors. */
             if (row) z->rows = xtx_alloc((XTX_TILE_ROWS+1)*((size_t)row+2*XTX_BLOCK_LANES),sizeof(double));
         }
-        for (int j = 0; j < nodes; j++) if (p.linear[j] && !panels[ops[3*j+1]].gather)
-            panels[ops[3*j+1]].gather = xtx_alloc(2*(size_t)d[ops[3*j+1]].p,sizeof(double));
+        for (int j = 0; j < nodes; j++) {
+            row_panel *x = panels+ops[3*j+1];
+            if ((p.linear[j] || p.quadratic[j]) && !x->gather)
+                x->gather = xtx_alloc(2*(size_t)d[ops[3*j+1]].p,sizeof(double));
+            if (p.quadratic[j]) x->work = xtx_alloc(quadratic_work(p.quadratic[j],block)+d[ops[3*j+1]].p,sizeof(double));
+        }
         for (int j = 0; j < nd; j++) if (base[j].columns || p.unpack[j]) {
             row_panel *x = panels+j;
             if (x->columns) {
@@ -3158,6 +3379,19 @@ int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
         if (first < k && xtx_check_interrupt) xtx_check_interrupt();
     }
     return k;
+}
+
+int xtx_reduce_quadratic(const xtx_row_design *d, const double *V, int threads, double *out)
+{
+    void *mark = xtx_mark();
+    xtx_row_input input = {V,NULL,(xtx_len)d->p*d->p};
+    int op[] = {XTX_EXPR_QUAD,0,0}, record[] = {0,XTX_ROW_OUTPUT,-1,0};
+    int blas = xtx_blas_begin();
+    int status = reduce_rows(1,d,1,&input,1,op,1,record,&out,threads,
+                             xtx_group_membership(NULL,d->n,1,0),0,0,NULL);
+    xtx_blas_end(blas);
+    xtx_release(mark);
+    return status == XTX_ROW_OK && xtx_core_all_finite(out,d->n);
 }
 
 /* select_view already borrows a plain matrix. Scores, Grams and
