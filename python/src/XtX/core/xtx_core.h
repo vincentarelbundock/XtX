@@ -330,16 +330,17 @@ typedef struct {
     xtx_len n;
     int origin, domain;
     int omit_zero;  /* selected group batches only, never an encoded reference level */
+    int checked;    /* every code is in the domain, or an excluded 0: the reducer need not look again */
 } xtx_partition;
 
 static inline xtx_partition xtx_group_membership(const int *codes, xtx_len n, int groups, int subset)
 {
-    return (xtx_partition){codes,n,1,groups,codes && subset};
+    return (xtx_partition){codes,n,1,groups,codes && subset,0};
 }
 
 static inline xtx_partition xtx_membership(const sterm *t, int f, xtx_len n)
 {
-    return (xtx_partition){t->code[f],n,1-t->adj[f],t->nrc[f],0};
+    return (xtx_partition){t->code[f],n,1-t->adj[f],t->nrc[f],0,0};
 }
 
 static inline int xtx_same_partition(xtx_partition a, xtx_partition b)

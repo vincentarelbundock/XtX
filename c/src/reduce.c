@@ -1771,7 +1771,8 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
                     xtx_partition by, int ordinary, int diagonal, xtx_layouts *layouts)
 {
     row_pass p = {.nd=nd,.nc=nc,.design=d,.columns=columns,.nodes=nodes,.ops=ops,
-                  .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK,.diagonal=diagonal,.layouts=layouts};
+                  .results=results,.by=by,.out=out,.threads=threads,.status=XTX_ROW_OK,.diagonal=diagonal,
+                  .groups_checked=by.checked,.layouts=layouts};
     if (!xtx_row_dependencies(&p.use,nd,nc,nodes,ops,nr,results) || !d || !out || (nc && !columns)) return 0;
     const int *codes = by.codes;
     int G = by.domain;

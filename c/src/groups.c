@@ -179,7 +179,9 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
 	    se += r;
 	} while (++i < m && (!codes || codes[i] == code));
 	c->s = s; c->se = se;
-	if (varies) flag[code - 1] |= VARIES;
+	/* (written once: the flags of the columns are neighbors, and a write per
+	   run takes their cache line from the other threads) */
+	if (varies && !(flag[code - 1] & VARIES)) flag[code - 1] |= VARIES;
     }
 }
 

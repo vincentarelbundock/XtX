@@ -1731,7 +1731,9 @@ static xtx_partition product_groups(const int *codes, xtx_len n, int G, int scor
         }
         normalized[i] = 0;
     }
-    return xtx_group_membership(normalized ? normalized : codes,n,codes ? G : 1,omitted);
+    xtx_partition by = xtx_group_membership(normalized ? normalized : codes,n,codes ? G : 1,omitted);
+    by.checked = codes != NULL;
+    return by;
 }
 
 static void row_tables(xtx_jrows *x)
