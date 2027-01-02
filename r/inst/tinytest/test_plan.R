@@ -258,8 +258,15 @@ local({
             M <- as.matrix(design_matrix(y ~ x + (f == "a"), d, na.action = na))
             expect_equal(unname(R)[, ], unname(M)[, ])
         }
-        ## (the levels are learned from the complete rows)
-        expect_error(as.matrix(design_matrix(y ~ x + f, con, table = "d", na.action = na.pass)), "new level")
+        ## The formula learns "b" from the retained row with missing x.
+        form <- y ~ x + f
+        ref <- model.matrix(form, model.frame(form, d, na.action = na.pass))
+        remote <- as.matrix(design_matrix(form, con, table = "d", na.action = na.pass))
+        expect_identical(colnames(remote), colnames(ref))
+        expect_identical(as.double(remote), as.double(ref))
+        ## A plan learned from complete rows has never seen "b".
+        trained <- design_matrix(form, d, na.action = na.omit, output = "plan")
+        expect_error(design_matrix(trained, con, table = "d", na.action = na.pass), "new level")
         expect_error(crossprod(design_matrix(y ~ x + f, con, table = "d", na.action = na.fail)), "missing values")
         expect_equal(nrow(design_matrix(y ~ x + f, con, table = "d")), 3L)
         DBI::dbDisconnect(con, shutdown = TRUE)

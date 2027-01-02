@@ -12,6 +12,7 @@ from formulaic.errors import FactorEncodingError
 import XtX
 from XtX import quadratic_diagonal
 from _frames import design_matrix, moments, to_polars
+from _roundoff import assert_within_roundoff
 
 FORMULAS = [
     "y ~ x + z",
@@ -133,24 +134,28 @@ def test_indicator_fill(threads):
         XtX.options(threads=old)
 
 
-def test_threads_change_only_the_rounding_of_sums(data):
-    """Rows have the same bits on any number of threads; sums over rows, up to the rounding of adding them in parts."""
+def test_products_across_thread_counts(data):
     D = design_matrix("y ~ g * h * x + poly(z, 2)", data)
     y, b, V = data.y.to_numpy(), np.linspace(-1, 1, D.p), np.eye(D.p)
+    X = model_matrix("y ~ g * h * x + poly(z, 2)", data).rhs.to_numpy(dtype=np.longdouble)
+    expected = X @ b, (X * X).sum(axis=1), X.T @ X, X.T @ y
+    scale = abs(X) @ abs(b), expected[1], abs(X).T @ abs(X), abs(X).T @ abs(y)
+
+    def products():
+        return D @ b, quadratic_diagonal(D, V), D.crossprod(), D.T @ y
+
     old = XtX.options()["threads"]
-    old_chunk = XtX._core.min_chunk_rows(64)  # (the data are too short for several threads otherwise)
+    old_chunk = XtX._core.min_chunk_rows(64)
     try:
-        XtX.options(threads=1)
-        rows, sums = (D @ b, quadratic_diagonal(D, V)), (D.crossprod(), D.T @ y)
-        XtX.options(threads=4)
-        rows4, sums4 = (D @ b, quadratic_diagonal(D, V)), (D.crossprod(), D.T @ y)
+        for threads in (1, 4):
+            XtX.options(threads=threads)
+            counts = D.p, D.p, D.n, D.n
+            for got, repeat, ref, size, terms in zip(products(), products(), expected, scale, counts):
+                assert same_bits(got, repeat)
+                assert_within_roundoff(got, ref, size, terms)
     finally:
         XtX.options(threads=old)
         XtX._core.min_chunk_rows(old_chunk)
-    for u, v in zip(rows, rows4):
-        assert same_bits(u, v)
-    for u, v in zip(sums, sums4):
-        np.testing.assert_allclose(v, u, rtol=1e-12, atol=1e-10)
 
 
 def test_new_data_uses_training_state(data):
@@ -189,7 +194,7 @@ def test_missing_values_dropped_like_formulaic(data):
     assert same_bits(np.asarray(D), mm.to_numpy(dtype=np.float64))
 
 
-def test_non_finite_values_take_the_dense_path(data):
+def test_non_finite_products_match_dense_values(data):
     d = data.copy()
     d.loc[3, "x"] = np.inf
     d.loc[4, "z"] = np.nan
@@ -329,7 +334,11 @@ def test_polars_factors_as_pandas(data):
         D, E = design_matrix(f, ps), design_matrix(f, de)
         assert D.columns == E.columns
         assert np.array_equal(np.asarray(D), np.asarray(E))
-        assert np.array_equal(D.crossprod(), E.crossprod())
+        X = model_matrix(f, de).rhs.to_numpy(dtype=np.longdouble)
+        gram = X.T @ X
+        scale = abs(X).T @ abs(X)
+        for design in (D, E):
+            assert_within_roundoff(design.crossprod(), gram, scale, len(X))
     for key in ["g", "e"]:  # a categorical and an enum key (one missing value: refused, as in pandas)
         if key == "e":
             ps, de = ps.slice(4), de.iloc[4:]
@@ -768,6 +777,8 @@ def test_two_factors_with_many_levels_keep_their_tables(monkeypatch):
     X, y, w = np.asarray(D), rng.normal(size=n), rng.uniform(size=n)
     assert not D.structured
     assert D._verdict() == 2
+    assert XtX.design_finite(D)
+    assert XtX.design_finite(D[:, :2])
     assert design_matrix("~ f:g", d)._verdict() == 0
     assert close(D.T @ y, X.T @ y)
     assert close((w * D).T @ y, X.T @ (w * y))

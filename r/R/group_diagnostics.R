@@ -16,8 +16,9 @@ xtx_group_diagnostic <- function(g, stat, h, weights) {
     if (stat == "nested") return(group_nested(g, h))
     if (is.null(h)) {
         xtx_groups_check(g, "x")
-        n <- tabulate(g$codes, g$G)
+        n <- xtx_membership_counts(g)
         if (stat == "counts") {
+            n <- .Call(C_xtx_snapshot, n)
             if (ncol(g$levels) == 1L) names(n) <- as.character(g$levels[[1L]])
             return(n)
         }
@@ -28,7 +29,8 @@ xtx_group_diagnostic <- function(g, stat, h, weights) {
             return(xtx_group_components(cells@i, rep.int(seq_len(h$G), diff(cells@p))))
         }
         n <- cells@x
-        if (stat == "balanced" && length(n) != sum(tabulate(g$codes) > 0) * as.double(sum(tabulate(h$codes) > 0))) {
+        if (stat == "balanced" && length(n) != sum(xtx_membership_counts(g) > 0) *
+            as.double(sum(xtx_membership_counts(h) > 0))) {
             return(FALSE)
         }
     }

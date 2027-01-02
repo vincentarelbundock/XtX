@@ -6,7 +6,11 @@ if (!at_home()) {
 source("helpers.R")
 library(XtX)
 old <- options(xtx.structured = TRUE, xtx.threads = 1L)
-close_to <- function(a, b, tol = 1e-10) isTRUE(all.equal(unname(as.matrix(a)), unname(as.matrix(b)), tolerance = tol))
+close_to <- function(a, b, tol = 1e-10) {
+    a <- unname(as.matrix(a))
+    b <- unname(as.matrix(b))
+    same_numbers(a, b, tol) && isTRUE(all.equal(a, b, tolerance = tol))
+}
 
 # range_scan() reads four values at a time, in two SSE lanes: a
 # value that is not finite is found wherever it is (0 * NaN is NaN)
@@ -30,7 +34,7 @@ d <- data.frame(x = rnorm(40))
 # a scale that is not finite makes zeros of the design NaN
 if (requireNamespace("Matrix", quietly = TRUE)) {
     D <- design_matrix(~ f + x, data.frame(f, x = as.numeric(1:n)))
-    for (s in c(Inf, NaN, -Inf)) {
+    for (s in c(Inf, NA_real_, NaN, -Inf)) {
         s <- replace(rep(2, n), 4, s)
         S <- methods::as(s * D, "CsparseMatrix")
         expect_identical(unname(as.matrix(S)), unname(as.matrix(s * D)))
@@ -43,15 +47,20 @@ n <- 65L
 dq <- data.frame(x = rnorm(n), w = runif(n))
 D <- design_matrix(~x, dq)
 b <- c(0.1, 0.2)
+step <- design_prepare(function(X, b, w, y) {
+    e <- y - drop(X %*% b)
+    list(g = crossprod(X, w * (0.3 - (e < 0))), n = sum(1.0 * (e < 0)))
+}, D, fixed = list(w = dq$w), rows = "y")
 for (i in c(1L, 2L, 64L, 65L)) {
     y <- replace(rnorm(n), i, NA)
-    out <- design_fuse({
+    expect_error(step(b = b, y = y), "non-finite")
+    out <- local({
         e <- y - D %*% b
         list(plain = crossprod(D, 0.3 - (e < 0)), weighted = crossprod(D, dq$w * (0.3 - (e < 0))))
     })
     expect_true(all(is.na(out$plain)), info = paste("plain, missing in row", i))
     expect_true(all(is.na(out$weighted)), info = paste("weighted, missing in row", i))
-    one <- design_fuse({
+    one <- local({
         e <- y - D %*% b
         list(g = crossprod(D, dq$w * (0.3 - (e < 0))), n = sum(e < 0))
     })
@@ -80,7 +89,15 @@ Z <- matrix(rnorm(60), 12)
 D <- design_matrix(Z)
 for (s in c(1e200, 1e308)) {
     for (B in list(c(0, 1, 2, 3, 0), cbind(0:4, 1))) {
-        expect_true(close_to((s * D) %*% B, (s * Z) %*% B), info = paste("scale", s))
+        # Keep any overflow in the scaled entries. On finite rows, bound
+        # the absolute dot by 10 * DBL_MAX / 16 before scaling back.
+        # A direct BLAS product can overflow even when the dot is finite.
+        scaled <- s * Z
+        finite <- rowSums(!is.finite(scaled)) == 0L
+        ref <- matrix(NA_real_, nrow(Z), NCOL(B))
+        ref[finite, ] <- ((scaled[finite, , drop = FALSE] / 16) %*% B) * 16
+        if (any(!finite)) ref[!finite, ] <- scaled[!finite, , drop = FALSE] %*% B
+        expect_true(close_to((s * D) %*% B, ref), info = paste("scale", s))
     }
 }
 

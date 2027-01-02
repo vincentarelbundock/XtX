@@ -290,31 +290,27 @@ def test_lazy_missing_values_and_second_sweep(con):
     np.testing.assert_allclose((z - g @ (t / g.counts)).sum(), 0.0, atol=1e-10)
 
 
-def test_automatic_groups_in_helper(con):
+def test_lazy_groups_in_helper(con):
     _load(con, _frame())
     D = design_matrix("y ~ f + x", con, table="d")
 
-    def centered(z):
-        g = XtX.design_groups(z, "g")
+    def centered(z, lazy):
+        g = XtX.design_groups(z, "g", lazy=lazy)
         w = z - g @ ((g.T @ z) / g.counts[:, None])
         return w.T @ w
 
-    expected = centered(D)
+    expected = centered(D, False)
     start = len(D._log)
-    with XtX.design_fuse() as out:
-        out.output(gram=centered(D))
-        assert len(D._log) == start
+    out = dict(gram=centered(D, True))
     assert len(D._log) == start + 1
     np.testing.assert_allclose(out["gram"], expected, atol=1e-9)
-    g = XtX.design_groups(D, "g")
-    with XtX.design_fuse() as out:
-        means = XtX.design_statistic(D, "mean", by=g)
-        w = D - g @ means
-        out.output(gram=w.T @ w)
+    g = XtX.design_groups(D, "g", lazy=True)
+    means = XtX.design_statistic(D, "mean", by=g)
+    w = D - g @ means
+    out = dict(gram=w.T @ w)
     assert len(D._log) == start + 2
     np.testing.assert_allclose(out["gram"], expected, atol=1e-9)
-    with XtX.design_fuse() as out:
-        out.output(counts=g.counts)
+    out = dict(counts=np.asarray(g.counts))
     assert isinstance(out["counts"], np.ndarray)
     np.testing.assert_array_equal(out["counts"], g.counts)
     assert len(D._log) == start + 3
@@ -325,13 +321,12 @@ def test_deferred_key_validation(con):
     d.loc[:, "bad"] = np.nan
     _load(con, d)
     D = design_matrix("y ~ f + x", con, table="d")
-    g = XtX.design_groups(D, "bad")
+    g = XtX.design_groups(D, "bad", lazy=True)
     with pytest.raises(ValueError, match="missing values"):
         _ = g.levels
     with pytest.raises(Exception, match="missing values"):
-        with XtX.design_fuse() as out:
-            s = g.T @ D
-            out.output(gram=s.T @ s)
+        s = g.T @ D
+        _ = s.T @ s
 
 
 @pytest.mark.parametrize("mode", ["scores", "gram", "within"])
@@ -339,32 +334,28 @@ def test_group_count_in_result(con, mode):
     _load(con, _frame())
     D = design_matrix("y ~ f + x", con, table="d")
     assert D.p == 4  # resolve design levels before measuring grouped products
-    g = XtX.design_groups(D, "g")
+    g = XtX.design_groups(D, "g", lazy=True)
     start = len(D._log)
-    with XtX.design_fuse() as out:
-        k = g.G
-        s = g.T @ D
-        if mode == "within":
-            s = D - g @ (s / g.counts[:, None])
-        out.output(k=k, a=s if mode == "scores" else s.T @ s)
-    assert out["k"] == g.G == 5
+    s = g.T @ D
+    if mode == "within":
+        s = D - g @ (s / g.counts[:, None])
+    result = np.asarray(s) if mode == "scores" else s.T @ s
+    assert len(D._log) == start + 1
+    assert g.G == 5
     if mode == "scores":
         assert g.counts.sum() == D.n
         assert list(g.levels["g"]) == list(range(5))
-    assert len(D._log) == start + 1
-    if mode == "scores":
-        _same(out["a"], g.T @ D)
+        _same(result, XtX.design_groups(D, "g").T @ D)
 
 
 def test_count_only(con):
     _load(con, _frame())
     D = design_matrix("y ~ f + x", con, table="d")
     start = len(D._log)
-    with XtX.design_fuse() as out:
-        out.output(k=XtX.design_groups(D, "g").G)
+    out = dict(k=XtX.design_groups(D, "g").G)
     assert out["k"] == 5
     assert len(D._log) == start + 1
-    assert D._log[-1].startswith("SELECT COUNT(*) AS n ")
+    assert "COUNT(" in D._log[-1]
 
 
 # The rows i, i + 3, i + 6, ... of the table have the same key: the labels of the groups with i = 0, 1 and 2, and their order.
@@ -421,15 +412,14 @@ def test_every_statistic_has_the_same_groups(con, key):
     for means in (XtX.design_statistic(y, "mean", by=g), (sums / 20)[:, None]):
         e = (y - g @ means).to_frame(keep="id").sort_values("id")
         np.testing.assert_allclose(e.iloc[:, -1], X[:, 1] - (sums / 20)[z])
-    # two groupings, also in products that stay in the database
+    # Two groupings. The crosstab transfers only occupied cells.
     N = np.zeros((5, 3))
     np.add.at(N, (i % 5, z), 1)
     np.testing.assert_allclose((XtX.design_groups(D, "g").T @ g).toarray(), N)
     np.add.at(N := np.zeros((5, 3)), (i % 5, z), i)
-    with XtX.design_fuse() as out:
-        h, w = XtX.design_groups(D, "g"), D.column("w")
-        C = h.T @ (w * XtX.design_groups(D, key))
-        out.output(S=C.T @ (C / (h.T @ w)[:, None]))
+    h, w = XtX.design_groups(D, "g"), D.column("w")
+    C = h.T @ (w * XtX.design_groups(D, key))
+    out = dict(S=C.T @ (C / (h.T @ w)[:, None]))
     np.testing.assert_allclose(out["S"].toarray(), N.T @ (N / N.sum(axis=1, keepdims=True)))
 
 

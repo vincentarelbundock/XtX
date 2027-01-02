@@ -88,8 +88,11 @@ xtx_remote <- function(
         object <- object$formula
     }
     if (inherits(object, "formula")) {
+        ## Fits and ordinary formulas learn from complete rows by default.
+        ## Scoring an existing specification below defaults to na.pass.
+        na <- if (missing(na.action)) "omit" else xtx_remote_na(na.action)
         return(xtx_remote_formula(
-            object, src, contrasts.arg, xlev, extra, drop_unused, override, engine, chunk_size, supplied, subset
+            object, src, contrasts.arg, xlev, extra, drop_unused, override, engine, chunk_size, supplied, subset, na
         ))
     } else {
         if (!is.null(contrasts.arg) || !is.null(xlev)) {
@@ -290,14 +293,7 @@ xtx_col_type <- function(x) {
     "other"
 }
 
-## Run a query (with the option xtx.remote_debug, print it; with the option
-## xtx.sql_log, record it). In design_fuse(), see xtx_queries().
 xtx_query <- function(D, sql) {
-    if (is.null(xtx_fusing$todo)) xtx_query_now(D, sql) else xtx_queries(D, as.character(sql))[[1L]]
-}
-
-xtx_query_now <- function(D, sql) {
-    if (!is.null(xtx_graph_context$inspect)) xtx_preview_queries(D, sql)
     if (isTRUE(getOption("xtx.remote_debug"))) {
         message(sql)
     }
@@ -508,9 +504,10 @@ xtx_remote_formula <- function(
     engine = "auto",
     chunk_size = 250000,
     supplied = FALSE,
-    subset = NULL
+    subset = NULL,
+    na = "omit"
 ) {
-    D <- list(src = src, na = "omit", chunk_size = as.integer(chunk_size), subset = subset)
+    D <- list(src = src, na = na, chunk_size = as.integer(chunk_size), subset = subset)
     tt <- stats::terms(formula, data = src$proto)
     tv <- xtx_terms_vars(tt)
     types <- src$types
@@ -548,7 +545,8 @@ xtx_remote_formula <- function(
         v <- D$vars[[j]]
         if (!xtx_is_number(D, v)) next
         keys <- xtx_remote_numbers(D, v$col)
-        if (all(grepl("^-?[0-9]+$", keys))) {
+        ## A missing key retained by na.pass does not determine the type.
+        if (all(is.na(keys) | grepl("^-?[0-9]+$", keys))) {
             v$found <- xtx_number_labels(keys)
         } else {
             v$kind <- "other"
@@ -627,7 +625,7 @@ xtx_pending_remote <- function(value, schema = NULL) {
         if (!ready) {
             old <- options(contrasts = contrasts)
             on.exit(options(old))
-            xtx_fuse_apart(value)
+            force(value)
             ready <<- TRUE
         }
         value
@@ -722,7 +720,8 @@ xtx_remote_learn <- function(D, tt, tv, contrasts.arg, xlev, drop_unused, engine
         xtx_no_rows()
     }
     plan <- xtx_plan_formula(
-        D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL
+        D$terms_full, sample, contrasts.arg = contrasts.arg, xlev = if (length(xlevels)) xlevels else NULL,
+        na.action = if (identical(D$na, "pass")) stats::na.pass else stats::na.omit
     )
     ## (the sample has factors for text: new data in memory must not take the
     ## order of their levels for that of a key, see xtx_groups_variable())
@@ -902,6 +901,29 @@ xtx_evaluated_expr <- function(f) {
 
 xtx_evaluated_matrix <- function(names, ...) matrix(c(...), ncol = ...length(), dimnames = list(NULL, names))
 
+## A numeric SQL key must identify exactly one declared factor level.
+## For example, joining both "1" and "01" would duplicate observations.
+## Accept R's scientific labels for whole doubles, and keep exact digit
+## strings for BIGINT values that a double cannot distinguish.
+xtx_check_numeric_levels <- function(levels, type, name) {
+    if (!length(levels) || !type %in% c("integer", "double")) return(invisible(NULL))
+    key <- as.character(levels)
+    digits <- grepl("^(0|-?[1-9][0-9]*)$", key)
+    if (type == "double" && any(!digits)) {
+        other <- key[!digits]
+        x <- suppressWarnings(as.numeric(other))
+        canonical <- sprintf("%.0f", x)
+        if (all(is.finite(x) & x == trunc(x)) && all(xtx_number_labels(canonical) == other)) {
+            key[!digits] <- canonical
+            digits[] <- TRUE
+        }
+    }
+    if (!all(digits) || anyDuplicated(key)) {
+        stop(sprintf("Factor `%s` requires distinct whole-number levels for a numeric column.", name), call. = FALSE)
+    }
+    invisible(NULL)
+}
+
 ## Levels, columns, term structures.
 xtx_remote_finish <- function(D, engine, learned = list()) {
     sample <- D$prototype_rows
@@ -924,9 +946,12 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
         if (is.null(lv) && !is.null(D$plan$model)) {
             xtx_stop_levels(v$name)
         }
+        if (!is.null(v$col) && !xtx_is_db(xtx_con(D)) && !identical(learned[[v$name]], lv)) {
+            xtx_check_numeric_levels(lv, D$src$types[[v$col]], v$name)
+        }
         D$vars[[j]]$levels <- lv
         ## No second DISTINCT when the plan kept exactly the levels just
-        ## read from these complete rows. Scoring new data still validates.
+        ## read from these rows. Scoring new data still validates.
         if (isTRUE(D$schema_only)) next
         if (!is.null(lv) && identical(learned[[v$name]], lv) &&
             identical(source, D$src$select) && identical(filter, D$filter)) next
@@ -957,7 +982,8 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
         D$schema_only <- FALSE
     }
     proto <- xtx_chunk_design(D, sample)$design
-    D$assign <- if (is.null(proto$setup)) attr(proto$dense, "assign") else proto$setup$assign
+    setup <- xtx_layout(proto)
+    D$assign <- if (is.null(setup)) attr(proto$dense, "assign") else setup$assign
     D$colnames <- colnames(proto)
     D$p <- length(D$colnames)
     D$cache <- D$cache %||% new.env(parent = emptyenv())
@@ -972,7 +998,7 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
     D$id <- D$id %||% xtx_tmp_name("xtx")
     D$terms <- xtx_remote_terms(D)
     D$engine <- "sql"
-    D <- xtx_sql_prepare(D, proto$setup)
+    D <- xtx_sql_prepare(D, setup)
     class(D) <- "xtx_remote"
     D
 }
@@ -1000,7 +1026,7 @@ xtx_remote_rows <- function(D) {
     n <- D$cache$n %||% D$n
     if (!is.null(n)) return(n)
     ## Never recurse into a busy driver to print dimensions in an error.
-    if (!is.null(xtx_graph_context$busy) && identical(xtx_graph_context$busy, xtx_con(D))) return(NA_real_)
+    if (!is.null(the$db_busy) && identical(the$db_busy, xtx_con(D))) return(NA_real_)
     xtx_remote_set_n(D, xtx_query(D, xtx_sql_count(D, D$src$select, D$filter))$n)
 }
 
@@ -1068,7 +1094,7 @@ xtx_remote_terms <- function(D) {
     for (t in seq_along(labels)) {
         vnames <- pv[fac[, t] > 0]
         L <- prod(vapply(D$vars[vnames], function(v) max(1L, length(v$levels)), 1L))
-        if (L * sum(D$assign == t) > the$table_cap) {
+        if (L > .Machine$integer.max %/% 2L) {
             stop(
                 sprintf(
                     "Term `%s` has %s combined levels: too many for a remote design (for a factor with many levels, use fixed effects: y ~ x | f).",
@@ -1110,10 +1136,6 @@ xtx_fmt_count <- function(n) format(n, big.mark = ",", scientific = FALSE, trim 
 
 #' @export
 dim.xtx_remote <- function(x) {
-    graph <- xtx_graph_context$current
-    if (!is.null(graph) && is.null(xtx_nrows(x))) {
-        return(xtx_graph_add(graph, "remote_dim", dim, list(x), TRUE))
-    }
     c(xtx_remote_rows(x), x$p)
 }
 
@@ -1236,9 +1258,6 @@ as.data.frame.xtx_remote_table <- function(x, ...) {
 
 #' @export
 `%*%.xtx_remote` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!inherits(x, "xtx_remote")) {
         return(xtx_left_mult(x, y))
     }
@@ -1307,10 +1326,8 @@ xtx_remote_weighted <- function(D, weights) {
 
 #' @export
 Ops.xtx_remote <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
+    if (op == "/" && xtx_matrix_divisor(e1, e2)) return(xtx_design_columns(e1) / e2)
     if (nargs() == 1L) {
         if (op == "+") {
             return(e1)
@@ -1370,17 +1387,7 @@ as.matrix.xtx_remote <- function(x, force = FALSE, ...) as.matrix(xtx_remote_col
 
 #' @method crossprod xtx_remote
 #' @export
-crossprod.xtx_remote <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
-    }
-    ## crossprod() is a primitive: its dispatch drops argument names, so
-    ## that `crossprod(D, weights = "w")` arrives as `y = "w"`: they are
-    ## read from the call (`by` is refused there for a remote design)
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
-    }
+crossprod.xtx_remote <- xtx_crossprod_method(function(x, y) {
     if (xtx_is_column(x)) {
         return(t(crossprod(y, x)))
     }
@@ -1429,7 +1436,7 @@ crossprod.xtx_remote <- function(x, y = NULL, ...) {
     out <- xtx_sql_moments(xtx_remote_unscaled(yc$D), yc$sql, yc$D$scale, gram = FALSE, response_gram = FALSE)$xty
     colnames(out) <- yc$names %||% colnames(y)
     out
-}
+})
 
 xtx_remote_colsums <- function(x, by, mean, weights = NULL) {
     if (!is.null(weights)) {
@@ -1455,37 +1462,19 @@ setOldClass(c("xtx_pending_remote", "xtx_remote"))
 
 #' @rdname design_methods
 #' @export
-setMethod("colSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_remote_colsums(x, NULL, FALSE)
-})
+setMethod("colSums", "xtx_remote", xtx_summary_method("colSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("colMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_remote_colsums(x, NULL, TRUE)
-})
+setMethod("colMeans", "xtx_remote", xtx_summary_method("colMeans"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowSums", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_column_label(xtx_p_mult(x, rep(1, x$p)), ".rowsum")
-})
+setMethod("rowSums", "xtx_remote", xtx_summary_method("rowSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowMeans", "xtx_remote", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_column_label(xtx_p_mult(x, rep(1 / x$p, x$p)), ".rowmean")
-})
+setMethod("rowMeans", "xtx_remote", xtx_summary_method("rowMeans"))
 
 ## The rows of a remote design where a logical remote column, or a
 ## DBI::SQL() predicate over its data, is TRUE (see xtx_p_subset()). Numeric

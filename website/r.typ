@@ -1,14 +1,14 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [XtX in R])
-#metadata((title: "Guide for R")) <website-metadata>
+#set document(title: [R])
+#metadata((title: "R")) <website-metadata>
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
 
 #calepin.chunk(echo: false, results: "hide")[
 ```r
-options(width = 82)
+options(width = 82, xtx.threads = 1L)
 ```
 ]
 
@@ -43,7 +43,7 @@ d$wage <- 10 + 0.2 * d$hours + 5 * (d$educ == "graduate") + rnorm(n, sd = 3)
 
 = Making a design
 
-#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. It returns a design: a small object that holds the variables and the coding of the factors, and stands for $X$. It does not copy the columns: code that changes values in place, such as `set()` or `:=` on some rows of a `data.table`, changes an existing design too.
+#link("reference/r/design_matrix.html")[`design_matrix()`] takes a formula and a data frame, as `model.matrix()` does. The design represents $X$ by its variables and factor encodings. XtX copies the vectors of the model frame. A matrix or matrix-valued term can share its source's storage. Keep it unchanged during each call.
 
 ```r
 D <- design_matrix(wage ~ hours * educ, d)
@@ -72,11 +72,11 @@ D_new <- design_matrix(fit, newdata = new)
 
 When new data come in many batches, prepare the coding once with `spec <- design_matrix(fit, output = "plan")`, then call `design_matrix(spec, new)` for each batch.
 
-*From a matrix.* `design_matrix(X)` makes a design from a numeric matrix, which has the same operations but saves nothing.
+*Without a formula.* `design_matrix(X)` wraps a dense numeric matrix. If you have group codes and numeric columns, #link("reference/r/design_blocks.html")[`design_blocks()`] can build a compact design. See #link("#columns-from-groups")[Columns from groups].
 
 = Products
 
-The operators and functions of base R work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. `weights` holds one number per row.
+The operators and functions of base R work on a design as on the matrix. Local products check for rounding error and can recover small values lost to cancellation in a dense product. `weights` holds one number per row.
 
 #table(
   columns: (1fr, 1fr),
@@ -117,7 +117,7 @@ se <- sqrt(quadratic_diagonal(effect, vcov(fit)))
 head(cbind(b, se), 3)
 ```
 
-See #link("recipes/prediction.html")[Predictions] for average effects.
+See #link("recipes.html#average-effects")[Average effects] for the average over the rows.
 
 = Least squares
 
@@ -132,7 +132,7 @@ all.equal(beta, coef(fit))
 
 A redundant column has the coefficient `NA`, as in `lm()`. `qr.Q()` and `qr.qty()` return the first `rank` columns or rows, and the signs of $Q$ and $R$ can differ from those of `qr(as.matrix(D))`. For weighted least squares, scale the rows of both sides by the square root of the weights: `qr.coef(qr(sqrt(w) * D), sqrt(w) * y)`.
 
-When no column is redundant, `solve(crossprod(D), crossprod(D, y))` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes/least_squares.html")[Least squares].
+When no column is redundant, `solve(crossprod(D), crossprod(D, y))` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes.html#estimation")[Estimation] for weights, missing values and wide factors.
 
 = Sums by group
 
@@ -172,9 +172,53 @@ The key is a data frame, a list, or a vector that is not character: a character 
   [`g$levels`, `g$codes`, `g$G`], [the groups, the number of the group of each row, how many groups],
 )
 
-Groups are sorted: numbers by value, factors in the order of their levels, and text in the C locale, with upper case before lower case. A text vector given as `by` follows the locale of the session instead, as in `rowsum()`. A missing key is an error, in a grouping and in `by`.
+By default, XtX sorts numbers by value, factors in level order and text in the C locale, with upper case before lower case. A text vector given as `by` follows the locale of the session instead, as in `rowsum()`.
 
-To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
+Missing keys normally raise an error. To match new observations to an existing grouping, supply `levels = g$levels` to `design_groups()`. Missing and unknown keys then get code `NA`. With any missing codes, only lookups such as `g %*% values` are available.
+
+To subtract the means of the groups, write `y - g %*% design_statistic(y, "mean", by = g)`. See #link("recipes.html#fixed-effects")[Fixed effects].
+
+== With sandwich
+
+The `sandwich` package computes these estimators from a fitted model, through its estimating functions: `estfun()`, the residuals times the rows of the model matrix, a dense $n times k$ matrix. A model class can return a design scaled by the residuals instead (`e * D`). With `sandwich` 3.1, `vcovOPG()` and the HAC estimators with a fixed lag or fixed weights (`vcovHAC(weights = )`, `NeweyWest(lag = , prewhite = FALSE)`) then run without forming the dense matrix; `meat()`, `sandwich()`, `vcovCL()` and `vcovPL()` give the same results but form it (they call `as.matrix()` or `apply()` on the estimating functions); `vcovHC()` and the clustered HC2 and HC3 stop, because they recover the residuals by dividing the estimating functions by the model matrix elementwise. Prewhitening and automatic bandwidths fit autoregressions to the columns with `ar()`, on the dense matrix. On a database, `sandwich` needs the residuals, and the cluster or time variable, as vectors in R with one value per row, which a remote design does not have: compute the estimators as in #link("recipes.html#duckdb")[DuckDB].
+
+== Columns from groups
+
+Suppose the college group's slope for hours is the average of the graduate and school slopes. Each group has its own intercept. We can fit that model with one grouping and two encodings. The groups, in order, are college, graduate and school.
+
+```r
+edu <- design_groups(d, "educ")
+h <- d$hours
+crossprod(edu, cbind(count = 1, hours = h, hours2 = h^2))
+```
+
+The same grouping that gave the counts and sums now supplies two indicators and a contrast. `positions` selects the indicators. `encoding` gives the multiplier of `h` in each group. R counts both positions and raw codes from 1.
+
+```r
+B <- design_blocks(list(
+    list(names = "intercept"),
+    list(names = c("graduate", "school"), codes = edu, positions = 2:3),
+    list(names = "hours:contrast", codes = edu, values = list(h),
+         encoding = matrix(c(0, 1, -1)))
+), n = n)
+B <- cbind(B, hours = h)
+```
+
+Here is a check against ordinary columns. Signed weights subtract the contribution of workers below 38 hours from the cross-product. The QR fit gives every worker equal weight.
+
+```r
+grad <- d$educ == "graduate"
+school <- d$educ == "school"
+X <- cbind(1, grad, school, h * (grad - school), h)
+s <- ifelse(h < 38, -1, 1)
+est <- qr.coef(qr(B), d$wage)
+stopifnot(
+    identical(unname(as.matrix(B)), unname(X)),
+    all.equal(unname(crossprod(B, B * s)), unname(crossprod(X, X * s))),
+    all.equal(unname(est), unname(qr.coef(qr(X), d$wage)))
+)
+round(est, 3)
+```
 
 = Rows, columns and scales
 
@@ -191,23 +235,28 @@ Each of these gives a design:
   [`within(D, hours <- 0)`], [new values of variables],
 )
 
-They have the operations of this page, except that `within()` and new data need a design without scale or combination. A combination holds at most two designs. Three functions return a dense matrix: #link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column, `cbind(D, y)` adds columns, and `rbind(D1, D2)` puts the rows of two designs together.
+`cbind(D, y)` adds numeric columns to a local design while keeping its factor codes. Selections can reorder or repeat columns. Keep the original formula design for `within()` and prediction on new data. A combination holds at most two designs.
+
+#link("reference/r/design_sweep.html")[`design_sweep(D, stats)`] subtracts one number per column. It returns a dense matrix, as does `rbind(D1, D2)`.
 
 = Several results at once
 
-#link("reference/r/design_fuse.html")[`design_fuse()`] runs a block of ordinary code, and computes its products together. In memory this avoids storing intermediate vectors. In a database it saves queries.
+Write the residual calculation as a function. Use `design_prepare()` to reuse it at other coefficients. The sum of squares and the middle matrix for robust standard errors share the residuals.
 
 ```r
-z <- design_fuse({
-    e <- d$wage - D %*% beta
-    list(rss = sum(e^2), meat = crossprod(D, weights = e^2))
-})
-sqrt(diag(bread %*% z$meat %*% bread))   # robust standard errors
+residuals_at <- function(X, b, y) {
+    e <- y - as.vector(X %*% b)
+    w <- e * e
+    list(rss = sum(w), meat = crossprod(X, X * w))
+}
+run <- design_prepare(residuals_at, D, fixed = list(y = d$wage))
+z <- run(b = as.vector(beta))
+sqrt(diag(bread %*% z$meat %*% bread))
 ```
 
-The value of the block is that of its last expression. Results can also be named, and then used by later ones: `design_fuse(xtx = crossprod(D), xty = crossprod(D, y), b = solve(xtx, xty))`. See #link("fused-operations.html")[Fused operations].
+Use `design_compile()` to bind the function to different datasets. See #link("fused-operations.html")[Fused operations].
 
-#link("reference/r/design_reduce.html")[`design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. Here `read(i)` returns the `i`-th piece, and `prototype` holds some rows with every level of the factors:
+#link("reference/r/design_reduce.html")[`design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that needs ordinary R control flow. Here `read(i)` returns the `i`-th piece, and `prototype` holds some rows with every level of the factors:
 
 ```r
 read <- function(i) d[(500 * i - 499):(500 * i), ]
@@ -241,9 +290,8 @@ Database rows have no order, so a vector of R cannot be matched with them. Give 
 y <- with(R, wage)
 e <- y - R %*% beta
 e
-z <- design_fuse({
-    list(rss = sum(e^2), meat = crossprod(R, weights = e^2))
-})
+remote <- design_prepare(residuals_at, R, fixed = list(y = "wage"))
+z <- remote(b = as.vector(beta))
 z$rss
 head(design_statistic(R, "mean", by = "firm", weights = "w"), 3)
 ```
@@ -289,16 +337,15 @@ DBI::dbDisconnect(con, shutdown = TRUE)
   columns: (auto, auto, 1fr),
   align: (left, left, left),
   [*Option*], [*Default*], [*Meaning*],
-  [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. See #link("performance.html#threads")[Threads].],
+  [`xtx.threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. #link("explorer/index.html")[Performance] compares one and four threads.],
   [`xtx.dedup`], [`"auto"`], [Whether products are computed once for equal rows: `"auto"`, `TRUE` or `FALSE`. The results are the same.],
   [`xtx.structured`], [`TRUE`], [`FALSE` computes products row by row, without the methods that use the structure of the columns.],
   [`xtx.chunk_size`], [`250000`], [Rows per batch when R evaluates variables of a database in batches.],
   [`xtx.remote_max_rows`], [`1e5`], [The most rows that `as.matrix()` reads from a database without `force = TRUE`.],
-  [`xtx.remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.],
+  [`xtx.remote_compress_max`], [`1e6`], [The most distinct rows that `design_reduce(compress = TRUE)` may have.],
 )
 
 = What the R package does not have
 
-- A design from factor codes, without a formula (`from_blocks()` in Python).
 - The rows of a query without a view.
 - Formulas other than those of R. The Python package uses formulaic, whose column names and transformations differ, so that the same formula can give another matrix.

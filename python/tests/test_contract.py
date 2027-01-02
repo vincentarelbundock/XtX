@@ -1,5 +1,4 @@
-"""The contraction of the core's moments with the contrasts into finished
-products (core/contract.c), against the dense matrix."""
+"""Ordinary products on structured designs against the dense matrix."""
 
 import numpy as np
 import pandas as pd
@@ -7,7 +6,6 @@ import pytest
 from _frames import design_matrix
 
 import XtX
-from XtX import _ops
 
 FORMULAS = [
     "y ~ x + z",
@@ -57,23 +55,16 @@ def test_contracted_products_match_dense(data, formula):
     V = rng.normal(size=(p, p))
     w = rng.uniform(0.5, 2, n)
     grp = rng.integers(1, 8, n).astype(np.int32)
-    assert close(_ops.xty(D, Y1), X.T @ Y1)
-    assert close(_ops.xty(D, Y3), X.T @ Y3)
-    assert close(_ops.xty(D, None), X.sum(axis=0)[:, None])
-    assert close(_ops.mult(D, B), X @ B)
-    assert close(_ops.mult(D, B[:, :1]), X @ B[:, :1])
-    assert close(_ops.quad(D, V), np.sum((X @ V) * X, axis=1))
+    assert close(D.T @ Y1, X.T @ Y1)
+    assert close(D.T @ Y3, X.T @ Y3)
+    assert close(D.sum(), X.sum(axis=0))
+    assert close(D @ B, X @ B)
+    assert close(D @ B[:, :1], X @ B[:, :1])
+    assert close(XtX.quadratic_diagonal(D, V), np.sum((X @ V) * X, axis=1))
     for ww in (None, w):
         Xw = X if ww is None else X * ww[:, None]
         expected = np.vstack([Xw[grp == g].sum(axis=0) for g in range(1, 8)])
-        assert close(_ops.gsum(D, grp, 7, ww), expected)
-
-
-def test_quad_over_the_cap_is_none(data, monkeypatch):
-    D = design_matrix("y ~ g * h + x", data)
-    V = np.eye(D.p)
-    monkeypatch.setattr(_ops, "QUAD_CAP", -1)
-    assert _ops.quad(D, V) is None
+        assert close(XtX.design_statistic(D, "sum", by=grp, weights=ww).values, expected)
 
 
 def test_contracted_products_threads(data):
@@ -82,8 +73,8 @@ def test_contracted_products_threads(data):
     old = XtX.options()["threads"]
     try:
         XtX.options(threads=2)
-        a = _ops.xty(D, Y)
-        b = _ops.xty(D, Y)
+        a = D.T @ Y
+        b = D.T @ Y
     finally:
         XtX.options(threads=old)
     assert np.array_equal(a.view(np.int64), b.view(np.int64))

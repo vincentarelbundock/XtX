@@ -1,6 +1,3 @@
-## What design_fuse() refuses. Behind most of these errors is a result that
-## would be wrong without a word: sums over the rows that remain, the product
-## of another design, an unweighted product, a mean that ignores `trim`.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -28,67 +25,28 @@ X <- as.matrix(D)
 y <- with(R, y)
 b <- c(1, -1, 0.5, 2)
 
-## compress = TRUE: the products that it takes, then what it does not
-expect_equal(design_fuse({ crossprod(R, y - R %*% b) }, compress = TRUE), crossprod(X, d$y - X %*% b), check.attributes = FALSE)
-expect_equal(design_fuse({ mean(y, trim = 0) }, compress = TRUE), mean(d$y))
-refused <- list(
-    "missing row operands" = quote(crossprod(R, "yn")),
-    "non-finite cell moments" = quote(crossprod(R, "yi")),
-    "multiple designs" = quote(list(crossprod(R), crossprod(other))),
-    "a pre-scaled or joined design" = quote(crossprod(scaled)),
-    "missing cluster keys" = quote(crossprod(missing_keys, y * R)),
-    "individual row outputs" = quote(R %*% b),
-    "mean" = quote(mean(y, trim = 0.2)),
-    "exp" = quote(sum(exp(y))),
-    "/" = quote(crossprod(R, y / 0)),
-    "this power" = quote(sum(y^40)),
-    "a block without a remote design" = quote(crossprod(D))
-)
-scaled <- "w" * R
-missing_keys <- design_groups(R, "gn")
-for (what in names(refused)) {
-    block <- call("{", refused[[what]])
-    expect_error(eval(bquote(design_fuse(.(block), compress = TRUE))), paste("cannot compress", what), fixed = TRUE, info = what)
-}
+a <- design_cells(R, y = y)
+expect_equal(crossprod(a$X, a$totals$y - a$n * drop(a$X %*% b)),
+             crossprod(X, d$y - X %*% b), check.attributes = FALSE)
+expect_equal(sum(a$totals$y) / sum(a$n), mean(d$y))
+expect_error(design_cells(R, yn = with(R, yn)), "missing row operands")
+expect_error(design_cells(R, yi = with(R, yi)), "non-finite cell moments")
+expect_error(design_cells(R, y = with(other, y)), "multiple designs")
+expect_error(design_cells("w" * R), "pre-scaled")
+expect_error(design_cells(R, by = "gn"), "missing cluster keys")
+expect_error(design_cells(D), "DuckDB")
+expect_error(design_cells(R, y), "uniquely named")
+expect_error(design_cells(R, y = y, y = y), "uniquely named")
+expect_error(design_cells(R, y = d$y), "remote column")
+expect_error(design_cells(R, y = cbind(y, y)), "matrix column")
+expect_error(design_cells(R, g = with(R, g)), "nonnumeric")
+expect_error(design_cells(R, by = c("f", "i")), "column name")
+expect_error(design_cells(R, by = "no_such_key"), "no column")
+expect_error(design_cells(R, by = DBI::SQL("g")), "column name")
+pass <- design_matrix(~ i, con, table = "d", na.action = na.pass)
+expect_error(design_cells(pass), "retaining missing")
 old <- options(xtx.remote_compress_max = 4)
-expect_error(design_fuse({ crossprod(R) }, compress = TRUE), "more cells than xtx.remote_compress_max")
+expect_error(design_cells(R), "more cells than xtx.remote_compress_max")
 options(old)
-
-## a block in a block, a result of one as an operand of the next, and a block
-## after an error
-expect_equal(design_fuse({ design_fuse({ crossprod(D) }) }), crossprod(D))
-kept <- NULL
-invisible(design_fuse({ kept <<- crossprod(D); 1 }))
-expect_equal(design_fuse({ kept + crossprod(D) }), 2 * crossprod(D))
-expect_equal(design_fuse({ crossprod(D) }), crossprod(X), check.attributes = FALSE)
-
-## integers overflow in a block as they do in R: NA with a warning
-top <- rep(.Machine$integer.max, n)
-over <- function(X) {
-    eta <- X %*% b
-    e <- exp(eta)
-    r <- (e < 1e6) + top
-    list(crossprod(X, e * X), crossprod(X, e * r))
-}
-expect_warning(got <- design_fuse({ over(D) }), "integer overflow")
-expect_true(all(is.na(got[[2L]])))
+expect_equal(sum(design_cells(R)$n), n)
 test_con_done(con)
-
-## two linear predictors with different coefficients in one block: the
-## compiled tiles hold one, so the block is computed otherwise
-n2 <- 4000
-d2 <- data.frame(x = rnorm(n2), z = rnorm(n2))
-D2 <- design_matrix(~ x + z, d2)
-X2 <- unname(as.matrix(D2))
-v <- rnorm(n2)
-got <- design_fuse({
-    e1 <- D2 %*% c(0.1, 0.2, 0.3)
-    e2 <- D2 %*% c(0, 1, -1)
-    w <- exp(e1) * exp(e2)
-    r <- v - e2
-    list(gram = crossprod(D2, w * D2), rhs = crossprod(D2, w * r))
-})
-e1 <- drop(X2 %*% c(0.1, 0.2, 0.3))
-e2 <- drop(X2 %*% c(0, 1, -1))
-expect_equal(unname(got$gram), crossprod(X2, exp(e1 + e2) * X2), info = "two linear predictors: gram")
-expect_equal(unname(got$rhs), crossprod(X2, exp(e1 + e2) * (v - e2)), info = "two linear predictors: rhs")

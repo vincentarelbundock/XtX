@@ -1,0 +1,101 @@
+--- a/c/src/tiles.c
++++ b/c/src/tiles.c
+@@ -1082,0 +1083 @@
++    if ((g && !xtx_core_safe_product(g,n)) || (h && !xtx_core_safe_product(h,n))) return NAN;
+@@ -1273,0 +1275 @@
++        if(!isfinite(value)) goto skip;
+--- a/c/src/structured.c
++++ b/c/src/structured.c
+@@ -1143,2 +1143,2 @@
+-    double **acc;
+-    double *Gd, *WB, *wN, *yt;
++    double **acc, **err;
++    double *Gd, *gd_err, *WB, *wN, *yt;
+@@ -1161,0 +1162,2 @@
++    ws->err = NULL;
++    ws->gd_err = NULL;
+@@ -1164,0 +1167,52 @@
++
++static inline void two_add(double *s,double *e,double v)
++{
++    double a=*s, t=a+v, z=t-a;
++    *e += (a-(t-z))+(v-z);
++    *s=t;
++}
++static inline void compensated_cells(double *s,double *e,const int *F,int shift,
++                                    const double *a,const double *b,int n)
++{
++    for(int r=0;r<n;r++) {
++        int k=F[r]+shift;
++        two_add(s+k,e+k,b?a[r]*b[r]:a[r]);
++    }
++}
++static inline void compensated_dot(double *s,double *e,const double *x,const double *y,int n)
++{
++    double a[4]={0},b[4]={0};
++    int r=0;
++    for(;r<=n-4;r+=4) for(int i=0;i<4;i++)
++        two_add(a+i,b+i,x?x[r+i]*y[r+i]:y[r+i]);
++    for(;r<n;r++) two_add(a,b,x?x[r]*y[r]:y[r]);
++    for(int i=0;i<4;i++){two_add(s,e,a[i]);*e+=b[i];}
++}
++static void residuals(mws *ws,int T,int count,const xtx_len *len,xtx_len dense)
++{
++    for(int t=0;t<T;t++) {
++        ws[t].err=xtx_alloc(count,sizeof(double *));
++        for(int a=0;a<count;a++) {
++            ws[t].err[a]=xtx_alloc(len[a]+1,sizeof(double));
++            xtx_zero(ws[t].err[a],len[a]);
++        }
++        if(dense) {
++            ws[t].gd_err=xtx_alloc(dense,sizeof(double));
++            xtx_zero(ws[t].gd_err,dense);
++        }
++    }
++}
++static void combine_cells(mws *ws,int T,int count,const xtx_len *len,xtx_len dense)
++{
++    for(int a=0;a<=count;a++) {
++        xtx_len n=a==count?dense:len[a];
++        for(xtx_len j=0;j<n;j++){
++            double sum=0,err=0;
++            for(int t=0;t<T;t++) {
++                two_add(&sum,&err,a==count?ws[t].Gd[j]:ws[t].acc[a][j]);
++                err+= a==count?ws[t].gd_err[j]:ws[t].err[a][j];
++            }
++            (a==count?ws[0].Gd:ws[0].acc[a])[j]=sum+err;
++        }
++    }
++}
+@@ -1491 +1545,6 @@
+-	    else if (m && qd > G->qa) product_tile(&p, m, 0, 0, m, qd - G->qa);
++	    else if (ws->gd_err) {
++                for(int j=0;j<m;j++) for(int k=0;k<=j;k++){
++                    xtx_len id=k+(xtx_len)j*m;
++                    compensated_dot(ws->Gd+id,ws->gd_err+id,P->buf+k*BLOCK,right+j*BLOCK,nb);
++                }
++            } else if (m && qd > G->qa) product_tile(&p, m, 0, 0, m, qd - G->qa);
+@@ -1540 +1599,2 @@
+-		add_cells(M, F, shift, a, b, lo, hi);
++		if(ws->err) compensated_cells(M,ws->err[0]+m->off,F,shift,a,b,hi);
++                else add_cells(M, F, shift, a, b, lo, hi);
+@@ -1903 +1963 @@
+-    moment_sums(q->S.n, q->ws, T, q->G.scalar, 1, &q->G.len, 0);
++    residuals(q->ws,T,1,&q->G.len,q->lg);
+@@ -1920 +1980 @@
+-    moment_combine(q->ws, q->T, 1, &q->G.len, q->lg);
++    combine_cells(q->ws, q->T, 1, &q->G.len, q->lg);
+@@ -2019 +2079,2 @@
+-		M[u + (xtx_len) ns * k] += block_dot(x ? x + i0 : NULL, y + (i0 - i0s), nb);
++		if(ws->err) compensated_dot(M+u,ws->err[t]+u,x?x+i0:NULL,y+(i0-i0s),nb);
++                else M[u + (xtx_len) ns * k] += block_dot(x ? x + i0 : NULL, y + (i0 - i0s), nb);
+@@ -2060 +2121,2 @@
+-		    add_cells(ws->acc[t] + (xtx_len) L * u, F, shift, y, x, lo, hi);
++		    if(ws->err) compensated_cells(ws->acc[t]+(xtx_len)L*u,ws->err[t]+(xtx_len)L*u,F,shift,y,x,hi);
++                    else add_cells(ws->acc[t] + (xtx_len) L * u, F, shift, y, x, lo, hi);
+@@ -2338 +2400 @@
+-    moment_sums(S->n, q->ws, T, S->nt, S->nt, q->len, 1);
++    residuals(q->ws,T,S->nt,q->len,q->lg);
+@@ -2368 +2430 @@
+-    moment_combine(q->ws, q->T, S->nt, q->len, q->lg);
++    combine_cells(q->ws, q->T, S->nt, q->len, q->lg);

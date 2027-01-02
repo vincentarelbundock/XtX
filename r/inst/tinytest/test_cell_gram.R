@@ -4,13 +4,12 @@ library(XtX)
 
 d <- data.frame(x = rep(1:3, 4), z = rep(c(1, 2), each = 6),
                 y = c(4, 1, -2, 8, 2, 0, -3, 1, 8, 2, -4, 2))
-compressed <- function(D, y, g, analyze = FALSE) {
-    design_fuse({
-        S <- crossprod(g, cbind(1, D, y, y * y))
-        G <- crossprod(S[, 2:5, drop = FALSE] / sqrt(S[, 1]))
-        out <- list(G = G, n = sum(S[, 1]), yy = sum(S[, 6]))
-        if (analyze) list(out = out, plan = design_explain(out, analyze = TRUE)) else out
-    })
+compressed <- function(D, y, g) {
+    S <- crossprod(g, cbind(1, D, y, y * y))
+    G <- if (is.matrix(S)) crossprod(S[, 2:5] / sqrt(S[, 1])) else
+        crossprod(S, columns = 2:5, normalize = 1)
+    totals <- colSums(S)
+    list(G = G, n = unname(totals[1]), yy = unname(totals[6]))
 }
 D <- design_matrix(~x + z, d)
 ref <- compressed(D, d$y, design_groups(D, d[c("x", "z")]))
@@ -21,50 +20,34 @@ check <- function(con, duck) {
     DBI::dbWriteTable(con, "d", d)
     R <- design_matrix(~x + z, con, table = "d")
     y <- with(R, y)
-    g <- design_groups(R, c("x", "z"))
+    g <- design_groups(R, c("x", "z"), lazy = TRUE)
     if (!duck) invisible(g$G)
-    fit <- compressed(R, y, g, TRUE)
-    expect_identical(fit$plan$statements$host_rows, 1L)
-    expect_true("compressed Gram" %in% fit$plan$optimizations)
-    expect_equal(fit$out$n, nrow(d))
-    fit$out$G[4, 4] <- fit$out$yy
-    expect_equal(fit$out$G, ref$G)
+    probe <- record_queries(compressed(R, y, g))
+    expect_identical(probe$log$rows[probe$log$fn == "dbGetQuery"], c(1L, 1L))
+    fit <- probe$value
+    expect_equal(fit$n, nrow(d))
+    fit$G[4, 4] <- fit$yy
+    expect_equal(fit$G, ref$G)
     expect_equal(g$G, 6L)
 
-    ## Repeated and reordered columns retain labels.
-    a <- design_fuse({
-        S <- design_statistic(R, "sum", by = g)
-        crossprod(S[, c(3, 2, 2), drop = FALSE] / sqrt(S[, 1]))
-    })
+    S <- design_statistic(R, "sum", by = g)
+    a <- crossprod(S, columns = c(3, 2, 2), normalize = 1)
     expect_equal(a, crossprod(as.matrix(D)[, c(3, 2, 2)]))
+    expect_error(crossprod(S, columns = 4, normalize = 1))
+    expect_error(crossprod(S, normalize = 1:2))
 
-    ## Missing values invalidate only products of their own columns.
     missing <- with(R, ifelse(x == 1, NA_real_, y))
-    a <- design_fuse({
-        S <- crossprod(g, cbind(1, R, missing))
-        list(G = crossprod(S / sqrt(S[, 1])), total = sum(S[, 5]))
-    })
-    expect_true(is.na(a$total))
-    expect_true(all(is.na(a$G[, 5])) && all(is.na(a$G[5, ])))
-    expect_equal(a$G[2:4, 2:4], crossprod(as.matrix(D)))
+    S <- crossprod(g, cbind(1, R, missing))
+    G <- crossprod(S, normalize = 1)
+    expect_true(is.na(colSums(S)[5]))
+    expect_true(all(is.na(G[, 5])) && all(is.na(G[5, ])))
+    expect_equal(G[2:4, 2:4], crossprod(as.matrix(D)))
 
-    ## A zero total is not a valid cell count. Fall back to ordinary
-    ## division, including 0/0, instead of dropping the cell.
     zero <- with(R, x - 1)
-    plain <- crossprod(g, cbind(zero, R))
-    a <- design_fuse({
-        S <- crossprod(g, cbind(zero, R))
-        crossprod(S / sqrt(S[, 1]))
-    })
-    expect_equal(a, crossprod(plain / sqrt(plain[, 1])))
-
-    ## A column from a different reduction need not have matching rows.
-    plan <- design_fuse({
-        S <- crossprod(g, R)
-        T <- crossprod(g, cbind(1, y))
-        design_explain(crossprod(S / sqrt(T[, 1])))
-    })
-    expect_false("cell_gram" %in% plan$operation)
+    S <- crossprod(g, cbind(zero, R))
+    plain <- as.matrix(S)
+    expect_equal(crossprod(S, normalize = 1), crossprod(plain / sqrt(plain[, 1])))
+    expect_error(crossprod(S, normalize = plain[, 1]))
 }
 if (requireNamespace("duckdb", quietly = TRUE)) {
     con <- test_con()

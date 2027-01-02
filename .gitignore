@@ -82,6 +82,7 @@ vignettes/*.pdf
 
 # local library
 /.rlib/
+/.arch/
 
 # python
 /python/build/

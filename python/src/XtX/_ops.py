@@ -1,66 +1,11 @@
-"""Products with a structured design (a port of r/R/structured.R).
-
-Term t of a design has X_t[i, cols_t[u, k]] = N_t(i)[u] C_t[F_t(i), k], with
-F_t(i) the combined level of its factors, N_t(i) the products of its numeric
-columns and C_t the Kronecker product of its contrasts (the first factor
-varying fastest). The C core computes sums of N's within levels (moments)
-and contracts them with the C_t, one factor (mode) at a time
-(core/contract.c), as R does.
-
-Arrays exchanged with the core are column-major (Fortran) and flattened in
-that order, as R's arrays are: a moment table [L, ns, K] is the flat
-vector with L varying fastest.
-"""
+"""Bounded materialization of a design."""
 
 from __future__ import annotations
 
 from . import _core
 
-# The tables of the quadratic kernel above this many doubles: the dense path.
-QUAD_CAP = _core.TABLE_CAP
-# Rows per chunk of the dense path (products of designs that the structured
-# kernels decline: a non-finite value, a magnitude that could overflow).
-CHUNK = _core.DENSE_CHUNK
 
-
-def xty(D, Y):
-    """X'Y (p x K); Y None: the column sums (p x 1)."""
-    return _core.contract_xty(D._core_design(), Y, D._threads())
-
-
-def gram(D, w=None, Y=None, *, pair=False):
-    """Augmented Gram, or just the pair X'WX and X'WY."""
-    return _core.gram(D._core_design(), w, Y, D._threads(), pair)
-
-
-def mult(D, B):
-    """X B (n x K), B p x K."""
-    return _core.contract_mult(D._core_design(), B, D._threads())
-
-
-def quad(D, V):
-    """diag(X V X') (n), or None when the tables would be too large."""
-    out = _core.contract_predict(D._core_design(), None, V, float(QUAD_CAP), D._threads())
-    return None if out is None else out[1]
-
-
-def quad_sparse_rows(D):
-    """Is the row kernel better than the tables for diag(X V X')? (R's
-    xtx_quad_sparse_rows(): a wide design with few non-zeros per row.)"""
-    ok = D._cache.get("quad_sparse")
-    if ok is None:
-        ok = _core.contract_quad_sparse(D._core_design())
-        D._cache["quad_sparse"] = ok
-    return ok
-
-
-def gsum(D, codes, G, w=None):
-    """Sums of the columns of X by group (G x p), weighted by w; None when the core prefers the row entries."""
-    cells = _core.gsum(D._core_design(), codes, G, w, D._threads())
-    return None if cells is None else _core.contract_gsum(D._core_design(), cells)
-
-
-def dense_chunks(D, chunk=CHUNK):
+def dense_chunks(D, chunk=_core.DENSE_CHUNK):
     """The dense matrix, chunk by chunk of rows: (start, stop, X)."""
     # Bound each materialized block to about 8 MiB (or one wide row).
     chunk = min(chunk, _core.block_rows(D.p))

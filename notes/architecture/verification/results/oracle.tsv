@@ -1,0 +1,9 @@
+revision	adapter	host	threads	families	cells	exact_checks	max_relative_error
+ccaad2db	native	R	1	14	3862	2834	7.77156e-16
+ccaad2db	native	Python	1	14	3862	2834	7.77156e-16
+ccaad2db	native	R	4	14	3862	2834	7.77156e-16
+ccaad2db	native	Python	4	14	3862	2834	7.77156e-16
+ccaad2db	gsl	R	1	14	3862	2834	7.77156e-16
+ccaad2db	gsl	Python	1	14	3862	2834	7.77156e-16
+ccaad2db	gsl	R	4	14	3862	2834	7.77156e-16
+ccaad2db	gsl	Python	4	14	3862	2834	7.77156e-16

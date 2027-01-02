@@ -1,0 +1,1169 @@
+build	seed	threads	resolved	case	n	p	layout	digest	outputs	nodes	ops	roots	trace	method	calls	rep	order	wall_s	cpu_s	max_scaled_error	status
+local	33	1	1	chain_plan	0	0	-	-	-	3	3	1	-	plan	0	0	0	1.8706e-07	2.1971e-07		ok
+local	33	1	1	chain_plan	0	0	-	-	-	3	3	1	-	plan	0	1	0	1.7804e-07	1.9777e-07		ok
+local	33	1	1	chain_plan	0	0	-	-	-	18	18	1	-	plan	0	0	0	5.2249e-07	5.2719e-07		ok
+local	33	1	1	chain_plan	0	0	-	-	-	18	18	1	-	plan	0	1	0	5.1668e-07	5.2028e-07		ok
+local	33	1	1	chain_plan	0	0	-	-	-	66	66	1	-	plan	0	0	0	1.97173e-06	1.92772e-06		ok
+local	33	1	1	chain_plan	0	0	-	-	-	66	66	1	-	plan	0	1	0	2.03244e-06	2.0348100000000003e-06		ok
+local	33	1	1	chain_plan	0	0	-	-	-	128	128	1	-	plan	0	0	0	5.25273e-06	5.25514e-06		ok
+local	33	1	1	chain_plan	0	0	-	-	-	128	128	1	-	plan	0	1	0	7.21996e-06	7.2088e-06		ok
+local	33	1	1	chain_plan	0	0	-	-	-	129	0	0	-	limit	0	0	0				expected rejection
+local	33	1	1	chain_plan	0	0	-	-	-	1000	0	0	-	limit	0	0	0				expected rejection
+local	33	1	1	prefix_plan	0	0	-	-	-	9	6	4	-	plan	0	0	0	2.657e-07	2.6869999999999996e-07		ok
+local	33	1	1	prefix_plan	0	0	-	-	-	9	6	4	-	plan	0	1	0	2.631e-07	2.6529e-07		ok
+local	33	1	1	prefix_plan	0	0	-	-	-	65	34	32	-	plan	0	0	0	1.35757e-06	1.33691e-06		ok
+local	33	1	1	prefix_plan	0	0	-	-	-	65	34	32	-	plan	0	1	0	1.30506e-06	1.30705e-06		ok
+local	33	1	1	prefix_plan	0	0	-	-	-	201	102	100	-	plan	0	0	0	4.37828e-06	4.38191e-06		ok
+local	33	1	1	prefix_plan	0	0	-	-	-	201	102	100	-	plan	0	1	0	5.99153e-06	5.95906e-06		ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	plan	0	0	0	3.6609e-07	3.8893000000000003e-07		ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	compile	0	0	0	0.00023098	0.00023024433333333335		ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	bind	0	0	0	2.6530333333333336e-05	2.6713333333333334e-05		ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	plan	0	1	0	3.5497e-07	3.5777e-07		ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	compile	0	1	0	0.000221933	0.00022100766666666667		ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	bind	0	1	0	1.5278666666666667e-05	1.5429e-05		ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	numpy	1	0	0	2.7803e-05	2.9084e-05	0.0	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	1	0	1	4.1338e-05	4.1808e-05	8.225036294125531e-16	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	warm	1	0	2	2.2573e-05	2.2923e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	bind_loop	1	0	3	3.8963e-05	3.9374e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	1	0	4	0.000284217	0.000285195	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	1	1	0	0.000255834	0.000252043	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	bind_loop	1	1	1	3.8112e-05	3.8572e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	warm	1	1	2	1.6451e-05	1.6781e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	1	1	3	3.4976e-05	3.5346e-05	8.225036294125531e-16	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	numpy	1	1	4	1.2263e-05	1.2544e-05	0.0	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	numpy	5	0	0	2.8864e-05	2.9155e-05	0.0	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	5	0	1	0.000111791	0.00011207	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	warm	5	0	2	8.3638e-05	8.3967e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	bind_loop	5	0	3	8.8147e-05	8.8536e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	5	0	4	0.000320436	0.000321232	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	5	1	0	0.000314956	0.000312225	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	bind_loop	5	1	1	8.7306e-05	8.7735e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	warm	5	1	2	7.0243e-05	7.0723e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	5	1	3	0.000107824	0.000108213	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	numpy	5	1	4	3.2491e-05	3.2791e-05	0.0	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	numpy	25	0	0	0.00013754	0.000137828	0.0	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	25	0	1	0.000505416	0.00050165	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	warm	25	0	2	0.000418792	0.000419126	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	bind_loop	25	0	3	0.000425064	0.000419604	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	25	0	4	0.000683642	0.000679996	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	25	1	0	0.000655629	0.00065648	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	bind_loop	25	1	1	0.00042322	0.000420108	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	T	warm	25	1	2	0.000389316	0.00038972	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	25	1	3	0.000488845	0.000486422	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	borrowed	bb114aa5b7e08892	score	11	12	1	-	numpy	25	1	4	0.000135196	0.000135524	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	plan	0	0	0	2.8684e-07	2.9765e-07		ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	compile	0	0	0	0.00021403466666666666	0.00020759200000000001		ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	bind	0	0	0	1.5045333333333335e-05	1.5195333333333333e-05		ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	plan	0	1	0	2.8524e-07	2.8853999999999996e-07		ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	compile	0	1	0	0.00017767599999999998	0.00017653733333333334		ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	bind	0	1	0	1.3485666666666667e-05	1.3629e-05		ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	1	0	0	2.0619e-05	2.2513e-05	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	1	0	1	5.6277e-05	5.6696e-05	3.485552935832682e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	1	0	2	2.5338e-05	2.5689e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	1	0	3	4.0036e-05	4.0405e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	1	0	4	0.000277515	0.000278412	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	1	0	5	4.0346e-05	4.0887e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	1	1	0	3.2572e-05	3.2911e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	1	1	1	0.000264941	0.000265858	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	1	1	2	5.7318e-05	5.326e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	1	1	3	2.0589e-05	2.0939e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	1	1	4	5.3872e-05	5.4291e-05	3.485552935832682e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	1	1	5	1.5058e-05	1.5389e-05	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	5	0	0	3.7631e-05	3.7871e-05	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	5	0	1	0.000170883	0.000171271	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	5	0	2	9.4138e-05	9.4988e-05	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	5	0	3	0.000106	0.000106399	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	5	0	4	0.000363868	0.000359294	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	5	0	5	0.000155293	0.000155742	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	5	1	0	0.000145065	0.000145452	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	5	1	1	0.000336957	0.000337803	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	5	1	2	0.000115117	0.000110859	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	5	1	3	8.4811e-05	8.524e-05	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	5	1	4	0.000171194	0.000171641	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	5	1	5	4.4624e-05	4.5005e-05	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	25	0	0	0.000182856	0.000183284	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	25	0	1	0.000739809	0.000732192	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	25	0	2	0.000455531	0.00045374	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	25	0	3	0.00045486	0.000455273	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	25	0	4	0.000732165	0.000730007	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	25	0	5	0.000747474	0.000744045	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	25	1	0	0.000733447	0.000731982	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	25	1	1	0.000722677	0.000719728	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	25	1	2	0.00046028	0.000460824	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	25	1	3	0.00042807	0.000428483	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	25	1	4	0.000739919	0.000738094	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	25	1	5	0.000182946	0.000183363	0.0	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	plan	0	0	0	1.8145e-07	1.9286000000000002e-07		ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	compile	0	0	0	9.7314e-05	9.756266666666667e-05		ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	bind	0	0	0	1.2797666666666668e-05	1.2947666666666666e-05		ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	plan	0	1	0	1.7563000000000002e-07	1.7924e-07		ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	compile	0	1	0	8.0776e-05	8.0955e-05		ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	bind	0	1	0	1.0579999999999999e-05	1.0706666666666665e-05		ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	1	0	0	9.017e-06	1.0099e-05	0.0	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	0	1	5.5104e-05	5.5565e-05	6.648634509286767e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	1	0	2	1.7052e-05	1.7392e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	1	0	3	2.9035e-05	2.9375e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	1	0	4	0.0001482	0.00014897	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	1	0	5	5.1878e-05	5.2288e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	1	1	0	4.7319e-05	4.765e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	1	1	1	0.000135446	0.000136015	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	1	1	2	3.3653e-05	3.0057e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	1	1	3	1.3967e-05	1.4277e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	1	4	5.5805e-05	5.6165e-05	6.648634509286767e-16	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	1	1	5	8.365e-06	8.656e-06	0.0	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	5	0	0	2.9356e-05	2.9666e-05	0.0	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	0	1	0.000234384	0.00023468	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	5	0	2	6.8259e-05	6.8588e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	5	0	3	7.7136e-05	7.7465e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	5	0	4	0.000192344	0.000192982	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	5	0	5	0.000244683	0.00024036	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	5	1	0	0.000233021	0.000233327	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	5	1	1	0.000192734	0.000193442	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	5	1	2	7.7827e-05	7.8186e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	5	1	3	6.2509e-05	6.2848e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	1	4	0.000235475	0.000232505	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	5	1	5	2.7693e-05	2.7983e-05	0.0	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	25	0	0	0.000136297	0.000136546	0.0	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	0	1	0.001138213	0.001135797	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	25	0	2	0.000336406	0.000334446	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	25	0	3	0.000332399	0.000332764	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	25	0	4	0.000478124	0.000476693	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	25	0	5	0.001172167	0.001167787	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	25	1	0	0.00115322	0.001150474	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	25	1	1	0.000464008	0.000464801	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	25	1	2	0.000330986	0.000327964	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	25	1	3	0.00030688	0.000307185	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	1	4	0.001109579	0.001104538	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	25	1	5	0.00012699	0.000127779	0.0	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	plan	0	0	0	3.1439999999999996e-07	3.2551e-07		ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	compile	0	0	0	0.00011582566666666666	0.00011471133333333334		ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	bind	0	0	0	1.3983e-05	1.411e-05		ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	plan	0	1	0	3.1129e-07	3.1418e-07		ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	compile	0	1	0	9.700666666666667e-05	9.724233333333332e-05		ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	bind	0	1	0	1.2053e-05	1.2183e-05		ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	1	0	0	1.2644e-05	1.3746e-05	0.0	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	0	1	5.816e-05	5.855e-05	3.651149769927621e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	1	0	2	3.5347e-05	3.5676e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	1	0	3	4.9644e-05	4.9994e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	0	4	0.000181554	0.000182231	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	1	0	5	5.5765e-05	5.6146e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	1	1	0	5.0115e-05	5.0424e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	1	1	0.000179439	0.00017622	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	1	1	2	4.9714e-05	5.0114e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	1	1	3	3.2471e-05	3.2781e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	1	4	5.7719e-05	5.8059e-05	3.651149769927621e-15	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	1	1	5	1.0129e-05	1.038e-05	0.0	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	5	0	0	3.3293e-05	3.3603e-05	0.0	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	0	1	0.000272044	0.00027239	1.2298528212900192e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	5	0	2	0.000178708	0.000179036	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	5	0	3	0.000184409	0.000181371	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	0	4	0.000320516	0.000321232	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	5	0	5	0.000257547	0.000257943	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	5	1	0	0.000250664	0.000247953	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	1	1	0.00031225	0.000312966	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	5	1	2	0.000173989	0.000174397	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	5	1	3	0.000155935	0.000156303	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	1	4	0.000252958	0.000248888	1.2298528212900192e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	5	1	5	3.5697e-05	3.6248e-05	0.0	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	25	0	0	0.00015849	0.000158807	0.0	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	0	1	0.001301982	0.001300346	1.7022694946992962e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	25	0	2	0.000955397	0.000952655	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	25	0	3	0.000960807	0.000958835	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	0	4	0.001121902	0.001119798	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	25	0	5	0.001388515	0.001383051	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	25	1	0	0.001371814	0.001369735	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	1	1	0.001121421	0.001118104	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	25	1	2	0.000986015	0.000984544	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	25	1	3	0.000941892	0.000936234	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	1	4	0.001318784	0.001317188	1.7022694946992962e-14	ok
+local	33	1	1	distinct	256	16	borrowed	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	25	1	5	0.000163298	0.000161583	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	-	numpy	1	0	0	8.195e-06	9.308e-06	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	1	0	1	2.667e-05	2.7101e-05	3.3286688649875667e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	warm	1	0	2	1.8014e-05	1.8384e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	bind_loop	1	0	3	3.206e-05	3.2401e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	1	0	4	0.000271734	0.000272591	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	1	1	0	0.000255022	0.000255889	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	bind_loop	1	1	1	3.204e-05	3.2481e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	warm	1	1	2	1.4498e-05	1.4837e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	1	1	3	2.6169e-05	2.649e-05	3.3286688649875667e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	-	numpy	1	1	4	6.553e-06	6.812e-06	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	-	numpy	5	0	0	1.3556e-05	1.3816e-05	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	5	0	1	9.5371e-05	8.9417e-05	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	warm	5	0	2	7.0844e-05	7.1214e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	bind_loop	5	0	3	7.956e-05	7.9889e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	5	0	4	0.000314805	0.000315732	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	5	1	0	0.000295529	0.000296446	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	bind_loop	5	1	1	7.899e-05	7.9449e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	warm	5	1	2	6.6315e-05	6.3098e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	5	1	3	8.8287e-05	8.8686e-05	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	-	numpy	5	1	4	1.6561e-05	1.6882e-05	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	-	numpy	25	0	0	6.1667e-05	6.1926e-05	0.0	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	25	0	1	0.000404775	0.000405049	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	warm	25	0	2	0.000330314	0.000327182	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	bind_loop	25	0	3	0.00032743	0.000327754	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	25	0	4	0.000590657	0.000588313	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	25	1	0	0.000570459	0.000571371	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	bind_loop	25	1	1	0.000334473	0.00033064	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	T	warm	25	1	2	0.000307211	0.000307587	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	25	1	3	0.000390028	0.000390392	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	borrowed	bb114aa5b7e08892	score	10	6	1	-	numpy	25	1	4	6.5284e-05	6.5663e-05	0.0	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	plan	0	0	0	3.6008e-07	3.726e-07		ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	compile	0	0	0	0.00020064933333333336	0.00019939033333333332		ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	bind	0	0	0	1.0423e-05	1.0569666666666666e-05		ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	plan	0	1	0	3.4684999999999996e-07	3.4996e-07		ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	compile	0	1	0	0.00017484366666666666	0.00017363899999999998		ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	bind	0	1	0	9.331000000000001e-06	9.464333333333334e-06		ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	numpy	1	0	0	1.2543e-05	1.3655e-05	0.0	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	1	0	1	3.1219e-05	3.1659e-05	8.225036294125531e-16	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	warm	1	0	2	1.9758e-05	2.0098e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	bind_loop	1	0	3	2.8804e-05	2.9155e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	1	0	4	0.000241337	0.000242184	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	1	1	0	0.000240966	0.000237244	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	bind_loop	1	1	1	2.9055e-05	2.9496e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	warm	1	1	2	1.587e-05	1.6171e-05	1.2141720243709116e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	1	1	3	3.1339e-05	3.171e-05	8.225036294125531e-16	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	numpy	1	1	4	9.418e-06	9.739e-06	0.0	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	numpy	5	0	0	2.7192e-05	2.7461e-05	0.0	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	5	0	1	0.000107313	0.000107641	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	warm	5	0	2	8.3468e-05	8.3837e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	bind_loop	5	0	3	8.444e-05	8.4849e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	5	0	4	0.000311018	0.000306814	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	5	1	0	0.000291301	0.000292067	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	bind_loop	5	1	1	8.3017e-05	8.3396e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	warm	5	1	2	7.0043e-05	7.0372e-05	2.1429861185596773e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	5	1	3	0.00010607	0.000106429	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	numpy	5	1	4	3.0097e-05	3.0427e-05	0.0	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	numpy	25	0	0	0.000128032	0.00012836	0.0	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	25	0	1	0.000510896	0.000504986	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	warm	25	0	2	0.000420615	0.000420949	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	bind_loop	25	0	3	0.000422158	0.000419878	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	25	0	4	0.000668454	0.000665325	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	prepare_loop	25	1	0	0.00065045	0.00065123	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	bind_loop	25	1	1	0.000416237	0.000413615	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	T	warm	25	1	2	0.000388565	0.000388919	4.1597016822354376e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	P/T	ordinary	25	1	3	0.000489075	0.000486721	2.357284730415645e-15	ok
+local	33	1	1	chain	256	16	owned	bb114aa5b7e08892	score	11	12	1	-	numpy	25	1	4	0.000129746	0.000130043	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	plan	0	0	0	2.8734e-07	2.9866e-07		ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	compile	0	0	0	0.00021280233333333335	0.0002071913333333333		ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	bind	0	0	0	1.1097666666666667e-05	1.1237666666666667e-05		ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	plan	0	1	0	2.7502e-07	2.7803e-07		ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	compile	0	1	0	0.00017506133333333336	0.00017402933333333332		ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	bind	0	1	0	9.922e-06	1.0035333333333334e-05		ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	1	0	0	2.0368e-05	2.1531e-05	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	1	0	1	5.3421e-05	5.324e-05	3.485552935832682e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	1	0	2	2.4717e-05	2.5748e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	1	0	3	3.4856e-05	3.5186e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	1	0	4	0.000291111	0.000292037	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	1	0	5	4.1168e-05	4.1768e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	1	1	0	3.2211e-05	3.2581e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	1	1	1	0.000256265	0.000257142	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	1	1	2	3.5137e-05	3.5517e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	1	1	3	2.092e-05	2.127e-05	3.4855529358326698e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	1	1	4	5.1006e-05	5.1457e-05	3.485552935832682e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	1	1	5	1.6581e-05	1.7092e-05	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	5	0	0	3.68e-05	3.7129e-05	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	5	0	1	0.00016391	0.000164328	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	5	0	2	9.3266e-05	9.3646e-05	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	5	0	3	0.000100349	0.000100709	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	5	0	4	0.000347427	0.000348293	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	5	0	5	0.000163319	0.000158597	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	5	1	0	0.00014782	0.000148147	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	5	1	1	0.000328912	0.000329738	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	5	1	2	0.000101482	0.000102021	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	5	1	3	8.5612e-05	8.5981e-05	5.022394696282702e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	5	1	4	0.000168218	0.000168726	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	5	1	5	4.3191e-05	4.3601e-05	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	25	0	0	0.000180411	0.000180869	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	25	0	1	0.000746021	0.000737212	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	25	0	2	0.000459729	0.000460212	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	25	0	3	0.000456673	0.000457137	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	25	0	4	0.000748366	0.000742279	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	25	0	5	0.000747274	0.000744755	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	S/T/G	split	25	1	0	0.00072967	0.000727853	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	prepare_loop	25	1	1	0.000744027	0.000738914	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	bind_loop	25	1	2	0.000452375	0.000452929	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	STG	warm	25	1	3	0.000430404	0.000428582	1.2479637413095416e-14	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	P/T/G	ordinary	25	1	4	0.00072934	0.000727492	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	loss,score,gram	10	6	3	-	numpy	25	1	5	0.000186944	0.000187441	0.0	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	plan	0	0	0	1.8215e-07	1.9206e-07		ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	compile	0	0	0	9.724066666666667e-05	9.748266666666667e-05		ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	bind	0	0	0	9.728333333333333e-06	9.868333333333333e-06		ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	plan	0	1	0	1.7573e-07	1.7934000000000002e-07		ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	compile	0	1	0	7.916966666666667e-05	7.9362e-05		ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	bind	0	1	0	7.951666666666667e-06	8.075e-06		ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	1	0	0	9.257e-06	1.0259e-05	0.0	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	0	1	5.5064e-05	5.5434e-05	6.648634509286767e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	1	0	2	1.6692e-05	1.7021e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	1	0	3	2.5428e-05	2.5748e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	1	0	4	0.000136718	0.000137437	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	1	0	5	5.1929e-05	5.2328e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	1	1	0	4.7781e-05	4.807e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	1	1	1	0.000133833	0.000134502	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	1	1	2	2.5258e-05	2.5648e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	1	1	3	1.4016e-05	1.4367e-05	7.598439439184877e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	1	4	5.315e-05	5.346e-05	6.648634509286767e-16	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	1	1	5	7.834e-06	8.115e-06	0.0	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	5	0	0	3.3964e-05	2.9906e-05	0.0	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	0	1	0.000231227	0.000231464	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	5	0	2	7.0013e-05	7.0261e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	5	0	3	7.5322e-05	7.5642e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	5	0	4	0.000191773	0.00019243	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	5	0	5	0.000240876	0.000237855	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	5	1	0	0.00023268	0.000232997	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	5	1	1	0.000184249	0.000184906	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	5	1	2	7.3379e-05	7.3718e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	5	1	3	6.2328e-05	6.2657e-05	2.301097499407802e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	1	4	0.000236377	0.000233347	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	5	1	5	2.6641e-05	2.6971e-05	0.0	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	25	0	0	0.000125608	0.000125886	0.0	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	0	1	0.00114236	0.001139964	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	25	0	2	0.000340003	0.000338134	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	25	0	3	0.000330725	0.00033108	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	25	0	4	0.000472884	0.000470021	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	25	0	5	0.001165634	0.001163421	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T/T/T/T	split	25	1	0	0.001152409	0.001150816	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	prepare_loop	25	1	1	0.000456694	0.000457407	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	bind_loop	25	1	2	0.00032796	0.000324679	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	T	warm	25	1	3	0.000308573	0.000308908	3.055930668564599e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	1	4	0.001108827	0.001107095	3.221536499170923e-15	ok
+local	33	1	1	repeated	256	16	owned	bb114aa5b7e08892	a,b1,c,d	3	3	1	-	numpy	25	1	5	0.000119446	0.000119794	0.0	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	plan	0	0	0	3.2963e-07	3.3973999999999994e-07		ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	compile	0	0	0	0.00011326433333333334	0.000112117		ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	bind	0	0	0	1.1231e-05	1.1361e-05		ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	plan	0	1	0	3.1449999999999996e-07	3.1748999999999997e-07		ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	compile	0	1	0	9.573766666666666e-05	9.594300000000001e-05		ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	bind	0	1	0	9.240666666666666e-06	9.347666666666667e-06		ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	1	0	0	1.1351e-05	1.2463e-05	0.0	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	0	1	5.7478e-05	5.7869e-05	3.651149769927621e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	1	0	2	3.4856e-05	3.5226e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	1	0	3	4.4905e-05	4.5235e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	0	4	0.000177065	0.000177833	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	1	0	5	5.5495e-05	5.5854e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	1	1	0	5.0035e-05	5.0344e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	1	1	0.000167286	0.000167964	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	1	1	2	4.5425e-05	4.5776e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	1	1	3	3.2221e-05	3.2551e-05	3.4276099880953175e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	1	4	5.8601e-05	5.8941e-05	3.651149769927621e-15	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	1	1	5	9.668e-06	9.959e-06	0.0	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	5	0	0	3.6489e-05	3.2883e-05	0.0	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	0	1	0.000269099	0.000269405	1.2298528212900192e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	5	0	2	0.000178928	0.000179246	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	5	0	3	0.000177386	0.000177703	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	0	4	0.000330165	0.000326792	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	5	0	5	0.000256535	0.000256932	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	5	1	0	0.000246005	0.000246312	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	1	1	0.000314414	0.000311143	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	5	1	2	0.000171845	0.000172202	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	5	1	3	0.000156205	0.000156503	1.2502371221953785e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	1	4	0.000247368	0.000247684	1.2298528212900192e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	5	1	5	3.3573e-05	3.3873e-05	0.0	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	25	0	0	0.000151486	0.000149529	0.0	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	0	1	0.001307483	0.001305826	1.7022694946992962e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	25	0	2	0.000953052	0.000951322	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	25	0	3	0.000952221	0.000949448	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	0	4	0.001111762	0.001108086	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	25	0	5	0.001395669	0.001394303	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	T/T/T/T	split	25	1	0	0.001363478	0.001357663	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	1	1	0.001126922	0.001123464	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	bind_loop	25	1	2	0.000965055	0.000962674	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	TTTT	warm	25	1	3	0.00094153	0.000938377	1.415370141660089e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	1	4	0.001317972	0.001315735	1.7022694946992962e-14	ok
+local	33	1	1	distinct	256	16	owned	bb114aa5b7e08892	a,b1,c,d	9	9	4	-	numpy	25	1	5	0.000152349	0.000152656	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	-	numpy	1	0	0	8.075e-06	9.417e-06	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	1	0	1	2.6701e-05	2.707e-05	3.3286688649875667e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	warm	1	0	2	1.7774e-05	1.8093e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	bind_loop	1	0	3	2.7862e-05	2.8183e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	1	0	4	0.000272305	0.00026683	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	1	1	0	0.00024851	0.000249477	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	bind_loop	1	1	1	2.8104e-05	2.8533e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	warm	1	1	2	1.4197e-05	1.4497e-05	2.7342637105255014e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	1	1	3	2.5989e-05	2.633e-05	3.3286688649875667e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	-	numpy	1	1	4	6.832e-06	7.153e-06	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	-	numpy	5	0	0	1.3395e-05	1.3655e-05	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	5	0	1	8.8467e-05	8.8777e-05	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	warm	5	0	2	6.7859e-05	6.8158e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	bind_loop	5	0	3	7.38e-05	7.4128e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	5	0	4	0.00031726	0.000314029	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	5	1	0	0.000293024	0.00029384	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	bind_loop	5	1	1	7.5001e-05	7.5501e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	warm	5	1	2	6.2358e-05	6.2708e-05	3.2829341895635788e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	5	1	3	8.9088e-05	8.9487e-05	4.452198421462936e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	-	numpy	5	1	4	1.6702e-05	1.6991e-05	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	-	numpy	25	0	0	5.8901e-05	5.9241e-05	0.0	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	25	0	1	0.000413963	0.00041076	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	warm	25	0	2	0.000325506	0.00032586	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	bind_loop	25	0	3	0.00032802	0.000325659	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	25	0	4	0.000575989	0.000576871	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	prepare_loop	25	1	0	0.000564738	0.00056098	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	bind_loop	25	1	1	0.000324042	0.000324468	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	T	warm	25	1	2	0.000308995	0.000306865	8.385283855074043e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	P/T	ordinary	25	1	3	0.000390308	0.000390662	7.470258881534425e-15	ok
+local	33	1	1	diamond	256	16	owned	bb114aa5b7e08892	score	10	6	1	-	numpy	25	1	4	6.1566e-05	6.1906e-05	0.0	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	plan	0	0	0	3.6680000000000003e-07	3.8252e-07		ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	compile	0	0	0	0.00020908533333333332	0.0002079763333333333		ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	bind	0	0	0	2.434266666666667e-05	2.4512666666666667e-05		ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	plan	0	1	0	3.4795e-07	3.5146e-07		ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	compile	0	1	0	0.00017845066666666667	0.00017872133333333333		ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	bind	0	1	0	2.049233333333333e-05	2.0628666666666664e-05		ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	numpy	1	0	0	1.4117e-05	1.5328e-05	0.0	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	P/T	ordinary	1	0	1	2.6069e-05	2.6479e-05	3.979342181803153e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	warm	1	0	2	1.3786e-05	1.4086e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	bind_loop	1	0	3	4.0907e-05	4.1258e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	prepare_loop	1	0	4	0.000260162	0.000260959	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	prepare_loop	1	1	0	0.000257868	0.000255148	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	bind_loop	1	1	1	3.716e-05	3.759e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	warm	1	1	2	1.0169e-05	1.0479e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	P/T	ordinary	1	1	3	2.5418e-05	2.5758e-05	3.979342181803153e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	numpy	1	1	4	9.738e-06	1.0039e-05	0.0	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	numpy	5	0	0	2.8184e-05	2.8454e-05	0.0	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	P/T	ordinary	5	0	1	6.7327e-05	6.7637e-05	3.979342181803153e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	warm	5	0	2	4.9233e-05	4.9573e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	bind_loop	5	0	3	6.5274e-05	6.5623e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	prepare_loop	5	0	4	0.000286702	0.000287549	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	prepare_loop	5	1	0	0.000292994	0.000287679	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	bind_loop	5	1	1	6.858e-05	6.9099e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	warm	5	1	2	4.1218e-05	4.1628e-05	5.305789575737537e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	P/T	ordinary	5	1	3	7.6816e-05	7.7205e-05	3.979342181803153e-16	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	numpy	5	1	4	3.1058e-05	3.1398e-05	0.0	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	numpy	25	0	0	0.000130366	0.000130625	0.0	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	P/T	ordinary	25	0	1	0.000309295	0.000306173	1.2394457239310606e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	warm	25	0	2	0.000217852	0.000218149	1.5813617857051464e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	bind_loop	25	0	3	0.000229303	0.00022964	1.5813617857051464e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	prepare_loop	25	0	4	0.000471151	0.000467515	1.5813617857051464e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	prepare_loop	25	1	0	0.00046518	0.000466103	1.5813617857051464e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	bind_loop	25	1	1	0.000230916	0.000231354	1.5813617857051464e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	T	warm	25	1	2	0.000209366	0.000204002	1.5813617857051464e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	P/T	ordinary	25	1	3	0.000321308	0.000321713	1.2394457239310606e-15	ok
+local	33	1	1	chain	256	16	factor	50c7c38a210b8f68	score	11	12	1	-	numpy	25	1	4	0.000133182	0.00013347	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	plan	0	0	0	2.7792e-07	2.8853999999999996e-07		ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	compile	0	0	0	0.00019744	0.00019775033333333336		ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	bind	0	0	0	2.3745e-05	2.3918e-05		ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	plan	0	1	0	2.7773e-07	2.8092e-07		ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	compile	0	1	0	0.00018001366666666667	0.00017910533333333333		ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	bind	0	1	0	2.148066666666667e-05	2.1647333333333335e-05		ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	numpy	1	0	0	2.0859e-05	2.2071e-05	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	P/T/G	ordinary	1	0	1	4.3692e-05	4.4133e-05	5.770851371658818e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	warm	1	0	2	1.6331e-05	1.6731e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	bind_loop	1	0	3	4.2571e-05	4.2991e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	prepare_loop	1	0	4	0.000277074	0.000278031	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	S/T/G	split	1	0	5	2.9506e-05	2.9986e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	S/T/G	split	1	1	0	2.3103e-05	2.3423e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	prepare_loop	1	1	1	0.000274258	0.000269013	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	bind_loop	1	1	2	4.0727e-05	4.1217e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	warm	1	1	3	1.1281e-05	1.1631e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	P/T/G	ordinary	1	1	4	4.1819e-05	4.2259e-05	5.770851371658818e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	numpy	1	1	5	1.4747e-05	1.5118e-05	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	numpy	5	0	0	3.714e-05	3.744e-05	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	P/T/G	ordinary	5	0	1	0.000113384	0.000113763	6.303501151274925e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	warm	5	0	2	4.8242e-05	4.8661e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	bind_loop	5	0	3	6.9321e-05	6.9691e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	prepare_loop	5	0	4	0.000313082	0.000308728	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	S/T/G	split	5	0	5	0.000107653	0.000108102	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	S/T/G	split	5	1	0	9.9568e-05	9.9937e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	prepare_loop	5	1	1	0.000295549	0.000296345	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	bind_loop	5	1	2	7.2768e-05	7.3257e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	warm	5	1	3	4.3312e-05	4.3752e-05	8.655595068570702e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	P/T/G	ordinary	5	1	4	0.000131579	0.00012824	6.303501151274925e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	numpy	5	1	5	4.3763e-05	4.4113e-05	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	numpy	25	0	0	0.000182415	0.000182872	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	P/T/G	ordinary	25	0	1	0.000490157	0.000487372	1.85803942805321e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	warm	25	0	2	0.000214095	0.000214632	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	bind_loop	25	0	3	0.000235856	0.000236263	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	prepare_loop	25	0	4	0.000505005	0.000501972	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	S/T/G	split	25	0	5	0.000503001	0.000499577	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	S/T/G	split	25	1	0	0.000488584	0.000488946	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	prepare_loop	25	1	1	0.000494405	0.000492462	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	bind_loop	25	1	2	0.000238541	0.000239098	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	STG	warm	25	1	3	0.000219475	0.000211637	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	P/T/G	ordinary	25	1	4	0.000508973	0.000509444	1.85803942805321e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	loss,score,gram	10	6	3	-	numpy	25	1	5	0.000189498	0.000185536	0.0	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	plan	0	0	0	1.8655e-07	1.9717e-07		ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	compile	0	0	0	9.866e-05	9.8912e-05		ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	bind	0	0	0	2.1456999999999998e-05	2.1597e-05		ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	plan	0	1	0	1.7714e-07	1.7994e-07		ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	compile	0	1	0	8.661366666666667e-05	8.529e-05		ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	bind	0	1	0	1.8451333333333334e-05	1.8594666666666667e-05		ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	numpy	1	0	0	9.017e-06	9.938e-06	0.0	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	0	1	3.3974e-05	3.4314e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	warm	1	0	2	1.1071e-05	1.1451e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	bind_loop	1	0	3	3.4225e-05	3.4585e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	prepare_loop	1	0	4	0.000155174	0.000151904	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T/T/T/T	split	1	0	5	3.0758e-05	3.1109e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T/T/T/T	split	1	1	0	2.607e-05	2.6369e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	prepare_loop	1	1	1	0.000139695	0.000140353	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	bind_loop	1	1	2	3.199e-05	3.2331e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	warm	1	1	3	8.716e-06	8.996e-06	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	1	4	3.3634e-05	3.3994e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	numpy	1	1	5	8.266e-06	8.536e-06	0.0	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	numpy	5	0	0	2.5989e-05	2.6229e-05	0.0	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	0	1	0.00012171	0.000122008	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	warm	5	0	2	3.9264e-05	3.9574e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	bind_loop	5	0	3	5.814e-05	5.8469e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	prepare_loop	5	0	4	0.0001796	0.000175809	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T/T/T/T	split	5	0	5	0.00012722	0.000127589	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T/T/T/T	split	5	1	0	0.000122341	0.00012268	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	prepare_loop	5	1	1	0.000170101	0.00017075	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	bind_loop	5	1	2	5.9533e-05	5.9932e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	warm	5	1	3	4.6468e-05	4.6857e-05	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	1	4	0.000133713	0.000128851	1.3373584332857958e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	numpy	5	1	5	2.9566e-05	2.9886e-05	0.0	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	numpy	25	0	0	0.000125688	0.000125976	0.0	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	0	1	0.000578864	0.000575919	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	warm	25	0	2	0.000179159	0.000179527	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	bind_loop	25	0	3	0.00019599	0.000196317	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	prepare_loop	25	0	4	0.000330275	0.000328315	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T/T/T/T	split	25	0	5	0.000608712	0.000605855	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T/T/T/T	split	25	1	0	0.000599905	0.000600204	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	prepare_loop	25	1	1	0.000339803	0.000337402	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	bind_loop	25	1	2	0.000196271	0.000196699	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	T	warm	25	1	3	0.000175051	0.000171371	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	1	4	0.000586088	0.000586469	6.027050751198271e-15	ok
+local	33	1	1	repeated	256	16	factor	50c7c38a210b8f68	a,b1,c,d	3	3	1	-	numpy	25	1	5	0.000128062	0.000126458	0.0	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	plan	0	0	0	3.1649999999999996e-07	3.2631e-07		ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	compile	0	0	0	0.000112987	0.00011325533333333335		ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	bind	0	0	0	2.4302666666666667e-05	2.322366666666667e-05		ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	plan	0	1	0	3.2131e-07	3.2441000000000003e-07		ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	compile	0	1	0	9.990900000000001e-05	0.000100131		ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	bind	0	1	0	2.0054666666666666e-05	2.0174333333333334e-05		ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	numpy	1	0	0	1.2965e-05	1.4026e-05	0.0	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	0	1	3.8653e-05	3.9063e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	warm	1	0	2	1.4818e-05	1.5168e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	bind_loop	1	0	3	4.1278e-05	4.1648e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	0	4	0.000176363	0.000177152	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	T/T/T/T	split	1	0	5	3.4555e-05	3.4915e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	T/T/T/T	split	1	1	0	2.8254e-05	2.8523e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	1	1	0.000165343	0.000166041	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	bind_loop	1	1	2	3.6549e-05	3.6949e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	warm	1	1	3	1.1833e-05	1.2203e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	1	4	4.232e-05	3.8692e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	numpy	1	1	5	1.028e-05	1.0589e-05	0.0	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	numpy	5	0	0	3.2291e-05	3.2581e-05	0.0	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	0	1	0.000129395	0.000129693	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	warm	5	0	2	5.3982e-05	5.4342e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	bind_loop	5	0	3	7.2346e-05	7.2687e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	0	4	0.000207994	0.000208691	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	T/T/T/T	split	5	0	5	0.000135857	0.000136205	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	T/T/T/T	split	5	1	0	0.000135716	0.000132547	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	1	1	0.00020631	0.000207088	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	bind_loop	5	1	2	7.4801e-05	7.5171e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	warm	5	1	3	4.8892e-05	4.9222e-05	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	1	4	0.000138061	0.000138419	1.3373584332857958e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	numpy	5	1	5	3.4856e-05	3.5166e-05	0.0	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	numpy	25	0	0	0.000154221	0.00015453	0.0	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	0	1	0.000610495	0.000610864	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	warm	25	0	2	0.000245184	0.000243576	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	bind_loop	25	0	3	0.000263578	0.000263984	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	0	4	0.000415205	0.000412303	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	T/T/T/T	split	25	0	5	0.000650701	0.000648987	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	T/T/T/T	split	25	1	0	0.000641744	0.000642093	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	1	1	0.000416187	0.000416921	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	bind_loop	25	1	2	0.000267015	0.000267531	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	TTTT	warm	25	1	3	0.000237829	0.000238257	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	1	4	0.000629871	0.000628077	6.027050751198271e-15	ok
+local	33	1	1	distinct	256	16	factor	50c7c38a210b8f68	a,b1,c,d	9	9	4	-	numpy	25	1	5	0.000158559	0.000158858	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	-	numpy	1	0	0	8.136e-06	9.438e-06	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	P/T	ordinary	1	0	1	2.1721e-05	2.2142e-05	5.770851371658818e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	warm	1	0	2	1.3255e-05	1.3646e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	bind_loop	1	0	3	3.9534e-05	3.9915e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	prepare_loop	1	0	4	0.000276052	0.000276969	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	prepare_loop	1	1	0	0.000279288	0.000276748	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	bind_loop	1	1	1	3.8433e-05	3.8903e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	warm	1	1	2	1.0229e-05	1.057e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	P/T	ordinary	1	1	3	2.1009e-05	2.137e-05	5.770851371658818e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	-	numpy	1	1	4	6.763e-06	7.084e-06	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	-	numpy	5	0	0	1.3787e-05	1.4067e-05	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	P/T	ordinary	5	0	1	5.4463e-05	5.4773e-05	6.303501151274925e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	warm	5	0	2	3.8933e-05	3.9243e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	bind_loop	5	0	3	5.9102e-05	5.9482e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	prepare_loop	5	0	4	0.000295819	0.000296716	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	prepare_loop	5	1	0	0.000292563	0.000289443	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	bind_loop	5	1	1	6.3159e-05	6.369e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	warm	5	1	2	3.6118e-05	3.6568e-05	7.69446849554509e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	P/T	ordinary	5	1	3	6.0214e-05	6.0584e-05	6.303501151274925e-16	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	-	numpy	5	1	4	1.6531e-05	1.6851e-05	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	-	numpy	25	0	0	6.1506e-05	6.1836e-05	0.0	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	P/T	ordinary	25	0	1	0.000234844	0.00023517	1.85803942805321e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	warm	25	0	2	0.000173829	0.000170349	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	bind_loop	25	0	3	0.000189599	0.000189966	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	prepare_loop	25	0	4	0.000426647	0.000427541	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	prepare_loop	25	1	0	0.000429191	0.000424244	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	bind_loop	25	1	1	0.000193025	0.000193463	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	T	warm	25	1	2	0.000165914	0.000166282	1.7837178509310812e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	P/T	ordinary	25	1	3	0.000248069	0.000244839	1.85803942805321e-15	ok
+local	33	1	1	diamond	256	16	factor	50c7c38a210b8f68	score	10	6	1	-	numpy	25	1	4	6.4422e-05	6.4791e-05	0.0	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	plan	0	0	0	3.6489000000000003e-07	3.8021e-07		ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	compile	0	0	0	0.00020315733333333333	0.00020213866666666668		ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	bind	0	0	0	0.0005544783333333333	0.000551473		ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	plan	0	1	0	3.4675999999999996e-07	3.4995e-07		ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	compile	0	1	0	0.00019981766666666667	0.00020013833333333333		ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	bind	0	1	0	0.00032074666666666665	0.00031934199999999997		ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	numpy	1	0	0	0.000107753	0.000109916	0.0	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	1	0	1	0.000541193	0.000539491	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	warm	1	0	2	0.000646934	0.000647523	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	1	0	3	0.000777681	0.00077409	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	1	0	4	0.001047621	0.001042404	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	1	1	0	0.001023345	0.001020963	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	1	1	1	0.000779895	0.000777357	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	warm	1	1	2	0.000636113	0.000634288	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	1	1	3	0.0005293	0.000529783	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	numpy	1	1	4	0.00010038	0.000100849	0.0	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	numpy	5	0	0	0.000477022	0.000473356	0.0	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	5	0	1	0.002589417	0.002584271	3.5286725726780638e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	warm	5	0	2	0.003275383	0.003270538	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	5	0	3	0.003520908	0.003491643	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	5	0	4	0.003937216	0.003927789	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	5	1	0	0.00372324	0.003712327	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	5	1	1	0.003396373	0.003388105	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	warm	5	1	2	0.003266257	0.003260008	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	5	1	3	0.00264407	0.002637851	3.5286725726780638e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	numpy	5	1	4	0.000491098	0.000491671	0.0	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	numpy	25	0	0	0.002381294	0.002378075	0.0	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	25	0	1	0.012953255	0.012929775	9.950504447506419e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	warm	25	0	2	0.016431212	0.016401951	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	25	0	3	0.016581727	0.016542995	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	25	0	4	0.017024654	0.016987624	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	25	1	0	0.01702272	0.016983807	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	25	1	1	0.016729426	0.016695772	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	T	warm	25	1	2	0.016492118	0.016465489	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	25	1	3	0.013097708	0.013064127	9.950504447506419e-15	ok
+local	33	1	1	chain	16385	16	borrowed	acf7c3bd97f3edf6	score	11	12	1	-	numpy	25	1	4	0.002399277	0.002394435	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	plan	0	0	0	3.0318e-07	3.175e-07		ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	compile	0	0	0	0.00023603666666666666	0.00023637966666666666		ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	bind	0	0	0	0.00045620933333333333	0.000454177		ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	plan	0	1	0	2.7903e-07	2.8253e-07		ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	compile	0	1	0	0.00020764933333333334	0.00020676400000000001		ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	bind	0	1	0	0.00031567333333333336	0.00031368133333333333		ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	1	0	0	0.000409113	0.000412413	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	1	0	1	0.000789352	0.000787434	2.263558846716996e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	1	0	2	0.00074574	0.000743964	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	1	0	3	0.000891015	0.000889666	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	1	0	4	0.001250324	0.001244852	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	1	0	5	0.000926552	0.000924592	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	1	1	0	0.000906795	0.000905256	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	1	1	1	0.001164642	0.001161697	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	1	1	2	0.000872771	0.000868418	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	1	1	3	0.000738647	0.00073695	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	1	1	4	0.000763675	0.000761676	2.263558846716996e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	1	1	5	0.000331176	0.000331772	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	5	0	0	0.001589826	0.001582225	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	5	0	1	0.003634804	0.00362995	8.127890317716853e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	5	0	2	0.003731827	0.003717684	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	5	0	3	0.003853908	0.003845595	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	5	0	4	0.004238134	0.004226026	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	5	0	5	0.004570583	0.004559932	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	5	1	0	0.004562908	0.004554191	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	5	1	1	0.004274964	0.004263878	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	5	1	2	0.003817649	0.00380947	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	5	1	3	0.003664359	0.003659187	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	5	1	4	0.003719785	0.003713137	8.127890317716853e-14	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	5	1	5	0.001620645	0.001617331	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	25	0	0	0.007910218	0.007897124	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	25	0	1	0.018175872	0.018138268	1.5290536284953248e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	25	0	2	0.018413981	0.018367918	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	25	0	3	0.018547845	0.018512908	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	25	0	4	0.018998837	0.018951479	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	25	0	5	0.022897521	0.022846377	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	25	1	0	0.022791851	0.022748073	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	25	1	1	0.019197293	0.019155105	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	25	1	2	0.01860359	0.018563409	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	25	1	3	0.018461221	0.018420604	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	25	1	4	0.018452213	0.018416486	1.5290536284953248e-13	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	25	1	5	0.008528448	0.008511804	0.0	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	plan	0	0	0	1.9947999999999998e-07	2.124e-07		ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	compile	0	0	0	0.00011772933333333333	0.00011800766666666668		ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	bind	0	0	0	0.000186546	0.00018531066666666667		ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	plan	0	1	0	1.9216e-07	2.0367999999999998e-07		ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	compile	0	1	0	9.787533333333334e-05	9.8097e-05		ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	bind	0	1	0	0.00012731733333333335	0.000126103		ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	1	0	0	0.000187695	0.000191549	0.0	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	0	1	0.001690076	0.001685958	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	1	0	2	0.000436325	0.000436968	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	1	0	3	0.000608541	0.000605164	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	1	0	4	0.000826864	0.000823743	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	1	0	5	0.001723089	0.001720823	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	1	1	0	0.001718429	0.001713763	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	1	1	1	0.000741462	0.000738404	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	1	1	2	0.000574136	0.000569066	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	1	1	3	0.000428711	0.000429194	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	1	4	0.001663065	0.00165968	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	1	1	5	0.000122662	0.000123141	0.0	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	5	0	0	0.000574086	0.000574516	0.0	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	0	1	0.00825493	0.008236371	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	5	0	2	0.002166577	0.002163133	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	5	0	3	0.002301632	0.002298024	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	5	0	4	0.002477345	0.00247126	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	5	0	5	0.008589173	0.008574911	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	5	1	0	0.00857717	0.008562979	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	5	1	1	0.002553329	0.002546312	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	5	1	2	0.002312554	0.002305768	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	5	1	3	0.002149214	0.00214559	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	1	4	0.008287733	0.008266982	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	5	1	5	0.000580467	0.000580848	0.0	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	25	0	0	0.002879215	0.002859219	0.0	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	0	1	0.041269803	0.041187973	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	25	0	2	0.010894943	0.010871065	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	25	0	3	0.011071186	0.01101818	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	25	0	4	0.011293527	0.011267558	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	25	0	5	0.042871952	0.042785482	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	25	1	0	0.042902591	0.042802907	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	25	1	1	0.011680498	0.011652593	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	25	1	2	0.011011744	0.010987204	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	25	1	3	0.010805383	0.01078197	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	1	4	0.040871559	0.040790946	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	25	1	5	0.002673225	0.002668196	0.0	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	plan	0	0	0	3.4764999999999997e-07	3.5968e-07		ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	compile	0	0	0	0.00014728166666666667	0.00014626433333333333		ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	bind	0	0	0	0.000161098	0.00016147933333333334		ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	plan	0	1	0	3.1680000000000003e-07	3.202e-07		ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	compile	0	1	0	0.00011009133333333332	0.00011033666666666668		ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	bind	0	1	0	0.00012750766666666668	0.00012647333333333334		ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	1	0	0	0.000135697	0.000138009	0.0	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	0	1	0.001701027	0.001685659	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	1	0	2	0.001593864	0.001592363	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	1	0	3	0.001738438	0.001735291	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	0	4	0.001945318	0.001939254	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	1	0	5	0.001745281	0.001741584	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	1	1	0	0.001734189	0.001729963	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	1	1	0.001918548	0.001913834	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	1	1	2	0.001728199	0.001726645	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	1	1	3	0.001611988	0.00160676	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	1	4	0.001684565	0.00168137	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	1	1	5	0.000129064	0.000129543	0.0	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	5	0	0	0.000606848	0.000606948	0.0	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	0	1	0.008364799	0.008349996	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	5	0	2	0.008024965	0.008009834	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	5	0	3	0.008171082	0.008157853	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	0	4	0.008415213	0.008393631	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	5	0	5	0.008740879	0.008726651	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	5	1	0	0.008724328	0.008706541	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	1	1	0.008466511	0.008445792	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	5	1	2	0.008151224	0.008137586	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	5	1	3	0.007984338	0.007970852	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	1	4	0.008397009	0.008380931	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	5	1	5	0.000614442	0.000613229	0.0	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	25	0	0	0.003020512	0.003013756	0.0	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	0	1	0.042328184	0.042189514	3.867318725444782e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	25	0	2	0.040138633	0.040067218	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	25	0	3	0.041227091	0.041126759	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	0	4	0.040800094	0.040710991	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	25	0	5	0.043723803	0.043639367	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	25	1	0	0.043677205	0.043596804	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	1	1	0.040846322	0.04076095	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	25	1	2	0.040274681	0.040192942	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	25	1	3	0.040443621	0.040346873	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	1	4	0.041850681	0.041743651	3.867318725444782e-14	ok
+local	33	1	1	distinct	16385	16	borrowed	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	25	1	5	0.003020421	0.0030149	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	-	numpy	1	0	0	7.0373e-05	7.2806e-05	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	1	0	1	0.000493915	0.000490869	5.468429345889983e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	warm	1	0	2	0.000472684	0.000473156	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	1	0	3	0.000609222	0.000606828	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	1	0	4	0.000929517	0.000925614	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	1	1	0	0.000863673	0.000860363	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	1	1	1	0.000603071	0.000603611	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	warm	1	1	2	0.000471822	0.000469388	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	1	1	3	0.000491599	0.000492042	5.468429345889983e-16	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	-	numpy	1	1	4	6.5644e-05	6.6134e-05	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	-	numpy	5	0	0	0.000297232	0.000294772	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	5	0	1	0.002410678	0.002405889	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	warm	5	0	2	0.002373499	0.002366414	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	5	0	3	0.002513883	0.002506838	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	5	0	4	0.002838047	0.002829983	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	5	1	0	0.002772813	0.002766142	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	5	1	1	0.002492394	0.002489153	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	warm	5	1	2	0.002353641	0.002348878	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	5	1	3	0.002424465	0.002421094	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	-	numpy	5	1	4	0.000295339	0.000295875	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	-	numpy	25	0	0	0.001435815	0.001432414	0.0	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	25	0	1	0.012009701	0.011983585	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	warm	25	0	2	0.011850139	0.0118254	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	25	0	3	0.012026252	0.012005576	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	25	0	4	0.012462787	0.012437031	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	25	1	0	0.012403526	0.012372873	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	25	1	1	0.012006103	0.01197773	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	T	warm	25	1	2	0.011826725	0.011806511	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	25	1	3	0.01202523	0.012003373	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	borrowed	acf7c3bd97f3edf6	score	10	6	1	-	numpy	25	1	4	0.001433721	0.001432394	0.0	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	plan	0	0	0	3.6469e-07	3.8862e-07		ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	compile	0	0	0	0.00022692233333333333	0.00022582966666666665		ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	bind	0	0	0	1.8875666666666666e-05	1.9029e-05		ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	plan	0	1	0	3.4396e-07	3.4745e-07		ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	compile	0	1	0	0.00018074533333333333	0.00017920933333333332		ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	bind	0	1	0	1.2824333333333334e-05	1.2947666666666666e-05		ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	numpy	1	0	0	0.000120127	0.000121347	0.0	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	1	0	1	0.000549649	0.000547186	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	warm	1	0	2	0.000648908	0.000647513	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	1	0	3	0.000661581	0.00066207	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	1	0	4	0.000937663	0.000932027	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	1	1	0	0.000915361	0.00091245	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	1	1	1	0.000663665	0.000661359	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	warm	1	1	2	0.000636263	0.00063476	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	1	1	3	0.000546082	0.000546584	1.5915983751783776e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	numpy	1	1	4	0.000125367	0.000125836	0.0	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	numpy	5	0	0	0.00052883	0.000526286	0.0	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	5	0	1	0.002673947	0.002669953	3.5286725726780638e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	warm	5	0	2	0.003302074	0.003292859	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	5	0	3	0.003308827	0.00330421	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	5	0	4	0.003672275	0.003662131	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	5	1	0	0.003576403	0.003570138	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	5	1	1	0.003305431	0.003296487	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	warm	5	1	2	0.00327881	0.003273475	3.6503509372531694e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	5	1	3	0.002684457	0.00267956	3.5286725726780638e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	numpy	5	1	4	0.000561421	0.000561873	0.0	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	numpy	25	0	0	0.002606859	0.002593528	0.0	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	25	0	1	0.013256168	0.013231703	9.950504447506419e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	warm	25	0	2	0.016510572	0.016477531	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	25	0	3	0.016532644	0.016500613	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	25	0	4	0.016937289	0.016888493	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	prepare_loop	25	1	0	0.016810829	0.016776549	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	bind_loop	25	1	1	0.016455689	0.016424074	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	T	warm	25	1	2	0.016438686	0.016408099	1.4947437463143323e-14	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	P/T	ordinary	25	1	3	0.013175154	0.013105663	9.950504447506419e-15	ok
+local	33	1	1	chain	16385	16	owned	acf7c3bd97f3edf6	score	11	12	1	-	numpy	25	1	4	0.002478587	0.002474997	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	plan	0	0	0	2.9245e-07	3.0377e-07		ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	compile	0	0	0	0.00021605866666666665	0.000214769		ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	bind	0	0	0	1.659466666666667e-05	1.6754666666666667e-05		ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	plan	0	1	0	2.7813e-07	2.8112e-07		ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	compile	0	1	0	0.00017699800000000002	0.0001772653333333333		ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	bind	0	1	0	1.2757666666666666e-05	1.2904333333333333e-05		ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	1	0	0	0.000456974	0.000457175	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	1	0	1	0.00088812	0.000885449	2.263558846716996e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	1	0	2	0.000801315	0.000801963	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	1	0	3	0.000789073	0.000786293	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	1	0	4	0.001271364	0.001263818	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	1	0	5	0.000929057	0.000926526	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	1	1	0	0.000910231	0.000910807	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	1	1	1	0.001112864	0.001111052	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	1	1	2	0.000790495	0.000791543	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	1	1	3	0.000786608	0.000782546	2.987897677666435e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	1	1	4	0.000818098	0.000815097	2.263558846716996e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	1	1	5	0.000457034	0.000454452	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	5	0	0	0.001597852	0.001595971	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	5	0	1	0.003703815	0.003695293	8.127890317716853e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	5	0	2	0.003716919	0.00370908	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	5	0	3	0.003686581	0.003678253	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	5	0	4	0.004118057	0.004106163	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	5	0	5	0.004545275	0.004535116	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	5	1	0	0.004576184	0.004563338	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	5	1	1	0.004093712	0.004081606	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	5	1	2	0.00369618	0.003687007	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	5	1	3	0.003687914	0.003662986	8.803752616329897e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	5	1	4	0.003934771	0.00392778	8.127890317716853e-14	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	5	1	5	0.00187201	0.001869994	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	25	0	0	0.007914536	0.007897547	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	25	0	1	0.018282473	0.018243489	1.5290536284953248e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	25	0	2	0.018502549	0.018460775	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	25	0	3	0.018404053	0.018368488	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	25	0	4	0.018913956	0.018877773	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	25	0	5	0.022782002	0.022731531	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	S/T/G	split	25	1	0	0.022831095	0.022776548	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	prepare_loop	25	1	1	0.018955625	0.018920088	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	bind_loop	25	1	2	0.018416196	0.018379852	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	STG	warm	25	1	3	0.01836576	0.018313675	1.6402575287495304e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	P/T/G	ordinary	25	1	4	0.018627165	0.018578888	1.5290536284953248e-13	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	loss,score,gram	10	6	3	-	numpy	25	1	5	0.008331064	0.008311062	0.0	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	plan	0	0	0	1.9437e-07	2.117e-07		ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	compile	0	0	0	0.000120845	0.00012137066666666667		ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	bind	0	0	0	1.6952e-05	1.7105666666666664e-05		ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	plan	0	1	0	1.7694e-07	1.7994e-07		ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	compile	0	1	0	9.023066666666666e-05	8.881966666666666e-05		ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	bind	0	1	0	1.1502e-05	1.1658333333333335e-05		ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	1	0	0	0.000202663	0.000205586	0.0	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	0	1	0.001800975	0.001789913	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	1	0	2	0.000459879	0.000456936	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	1	0	3	0.00047029	0.000470712	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	1	0	4	0.000762362	0.000756987	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	1	0	5	0.001733227	0.00172907	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	1	1	0	0.001718079	0.001716035	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	1	1	1	0.000637356	0.000634549	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	1	1	2	0.000455932	0.000451255	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	1	1	3	0.000434201	0.000434575	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	1	4	0.001677412	0.001672934	3.6731859852592655e-16	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	1	1	5	0.000168057	0.000168526	0.0	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	5	0	0	0.000574055	0.000574446	0.0	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	0	1	0.008262154	0.008244108	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	5	0	2	0.002181676	0.002177459	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	5	0	3	0.002192706	0.002188369	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	5	0	4	0.00242709	0.00241869	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	5	0	5	0.008599342	0.008582081	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	5	1	0	0.0086251	0.008605571	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	5	1	1	0.002436217	0.002430602	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	5	1	2	0.002182167	0.002176386	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	5	1	3	0.002153152	0.002149586	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	1	4	0.008367574	0.008348922	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	5	1	5	0.000709572	0.000707895	0.0	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	25	0	0	0.002895225	0.002891737	0.0	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	0	1	0.041276235	0.041155973	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	25	0	2	0.011007866	0.010977047	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	25	0	3	0.010913868	0.010888783	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	25	0	4	0.011219947	0.011191476	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	25	0	5	0.04291277	0.042822006	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T/T/T/T	split	25	1	0	0.042888023	0.042805413	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	prepare_loop	25	1	1	0.011162057	0.011142577	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	bind_loop	25	1	2	0.010833637	0.010810278	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	T	warm	25	1	3	0.01079313	0.010773732	4.56852835673756e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	1	4	0.04094061	0.040858977	5.2211752648429254e-15	ok
+local	33	1	1	repeated	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	3	3	1	-	numpy	25	1	5	0.00299822	0.002993017	0.0	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	plan	0	0	0	3.181e-07	3.3742999999999997e-07		ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	compile	0	0	0	0.000142653	0.00014155866666666668		ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	bind	0	0	0	1.6885333333333332e-05	1.7022e-05		ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	plan	0	1	0	3.1169e-07	3.1499e-07		ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	compile	0	1	0	0.000102504	0.00010273233333333334		ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	bind	0	1	0	1.242e-05	1.2556666666666666e-05		ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	1	0	0	0.000186804	0.000189355	0.0	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	0	1	0.001715013	0.001710615	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	1	0	2	0.001595047	0.00158976	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	1	0	3	0.001609864	0.001607842	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	0	4	0.00184004	0.001836248	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	1	0	5	0.00175584	0.001748655	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	1	1	0	0.001740582	0.001736132	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	1	1	0.001789454	0.001784484	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	1	1	2	0.001605386	0.001603695	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	1	1	3	0.001590267	0.001585983	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	1	4	0.001682261	0.001677091	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	1	1	5	0.000155615	0.000156103	0.0	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	5	0	0	0.000610735	0.000611175	0.0	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	0	1	0.008368185	0.008347959	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	5	0	2	0.008076914	0.00804466	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	5	0	3	0.008052428	0.008036506	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	0	4	0.00841874	0.008400319	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	5	0	5	0.008759173	0.008740587	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	5	1	0	0.008744947	0.008723923	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	1	1	0.008371721	0.008346225	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	5	1	2	0.008034814	0.008015204	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	5	1	3	0.008009327	0.007976983	3.764220136634189e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	1	4	0.008558224	0.008543166	3.7538788725225567e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	5	1	5	0.000769125	0.000767739	0.0	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	25	0	0	0.003047273	0.003041728	0.0	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	0	1	0.041797761	0.041718747	3.867318725444782e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	25	0	2	0.04016875	0.040086042	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	25	0	3	0.040173781	0.040101805	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	0	4	0.040547016	0.040467326	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	25	0	5	0.04385947	0.043761761	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	T/T/T/T	split	25	1	0	0.043780221	0.043692624	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	1	1	0.040545843	0.04046316	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	bind_loop	25	1	2	0.04014737	0.040042949	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	TTTT	warm	25	1	3	0.040100782	0.040022314	4.0134174328504736e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	1	4	0.04209856	0.042012568	3.867318725444782e-14	ok
+local	33	1	1	distinct	16385	16	owned	acf7c3bd97f3edf6	a,b1,c,d	9	9	4	-	numpy	25	1	5	0.003203578	0.003198512	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	-	numpy	1	0	0	7.7696e-05	7.9168e-05	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	1	0	1	0.000495788	0.000496511	5.468429345889983e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	warm	1	0	2	0.000478675	0.000476172	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	1	0	3	0.000489305	0.000489828	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	1	0	4	0.000801676	0.000799047	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	1	1	0	0.000748195	0.000743012	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	1	1	1	0.000487102	0.000487654	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	warm	1	1	2	0.000470991	0.000468588	4.3037097031570653e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	1	1	3	0.000489585	0.000490018	5.468429345889983e-16	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	-	numpy	1	1	4	7.2127e-05	7.2586e-05	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	-	numpy	5	0	0	0.000303343	0.000301164	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	5	0	1	0.002399037	0.002395408	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	warm	5	0	2	0.002361947	0.002356855	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	5	0	3	0.002369551	0.002366522	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	5	0	4	0.002686761	0.002678728	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	5	1	0	0.00264971	0.002643141	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	5	1	1	0.002378408	0.002373506	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	warm	5	1	2	0.0023534	0.002349019	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	5	1	3	0.002451536	0.002445514	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	-	numpy	5	1	4	0.000343519	0.000343945	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	-	numpy	25	0	0	0.001484797	0.001483359	0.0	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	25	0	1	0.012047683	0.012022697	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	warm	25	0	2	0.011874966	0.011847245	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	25	0	3	0.011909902	0.011889118	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	25	0	4	0.012417492	0.012375766	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	prepare_loop	25	1	0	0.012324265	0.012294745	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	bind_loop	25	1	1	0.01189283	0.011870693	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	T	warm	25	1	2	0.011837165	0.011813684	5.997703877438665e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	P/T	ordinary	25	1	3	0.012222783	0.012198769	6.1690668453654844e-15	ok
+local	33	1	1	diamond	16385	16	owned	acf7c3bd97f3edf6	score	10	6	1	-	numpy	25	1	4	0.001638118	0.001636285	0.0	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	plan	0	0	0	3.7030000000000003e-07	3.8632e-07		ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	compile	0	0	0	0.000232226	0.000231103		ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	bind	0	0	0	4.533566666666667e-05	4.5538666666666665e-05		ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	plan	0	1	0	3.3924999999999997e-07	3.4244e-07		ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	compile	0	1	0	0.00018403466666666666	0.00018431866666666666		ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	bind	0	1	0	3.7768e-05	3.7934333333333334e-05		ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	numpy	1	0	0	0.000128653	0.000129873	0.0	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	P/T	ordinary	1	0	1	0.000154272	0.00015478	1.6965660414198733e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	warm	1	0	2	0.00028062	0.000281006	1.6843020937749196e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	bind_loop	1	0	3	0.000320526	0.000318376	1.6843020937749196e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	prepare_loop	1	0	4	0.000579416	0.000580278	1.6843020937749196e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	prepare_loop	1	1	0	0.000563165	0.000559478	1.6843020937749196e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	bind_loop	1	1	1	0.000314906	0.00031544	1.6843020937749196e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	warm	1	1	2	0.00025875	0.000259135	1.6843020937749196e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	P/T	ordinary	1	1	3	0.000155884	0.000153167	1.6965660414198733e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	numpy	1	1	4	0.000114536	0.000115176	0.0	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	numpy	5	0	0	0.00053377	0.000534201	0.0	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	P/T	ordinary	5	0	1	0.000691508	0.000689202	9.102272527141179e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	warm	5	0	2	0.001398865	0.001397518	1.0619317948331375e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	bind_loop	5	0	3	0.001434924	0.001430689	1.0619317948331375e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	prepare_loop	5	0	4	0.001682111	0.001677893	1.0619317948331375e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	prepare_loop	5	1	0	0.001710324	0.001707057	1.0619317948331375e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	bind_loop	5	1	1	0.001457797	0.001456618	1.0619317948331375e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	warm	5	1	2	0.001398505	0.001393391	1.0619317948331375e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	P/T	ordinary	5	1	3	0.000701656	0.000699751	9.102272527141179e-16	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	numpy	5	1	4	0.000545592	0.000543369	0.0	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	numpy	25	0	0	0.002708802	0.002706172	0.0	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	P/T	ordinary	25	0	1	0.003436589	0.003426809	4.204076636219016e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	warm	25	0	2	0.007010898	0.007001057	4.372239701667776e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	bind_loop	25	0	3	0.006997122	0.00698718	4.372239701667776e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	prepare_loop	25	0	4	0.007468844	0.007452887	4.372239701667776e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	prepare_loop	25	1	0	0.007360149	0.007349689	4.372239701667776e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	bind_loop	25	1	1	0.007037047	0.007024941	4.372239701667776e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	T	warm	25	1	2	0.006981422	0.006969826	4.372239701667776e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	P/T	ordinary	25	1	3	0.003430907	0.003423889	4.204076636219016e-15	ok
+local	33	1	1	chain	16385	16	factor	00cb76e8ba872b28	score	11	12	1	-	numpy	25	1	4	0.00272304	0.002720028	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	plan	0	0	0	2.9315e-07	3.0827999999999995e-07		ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	compile	0	0	0	0.00020582933333333333	0.00020482066666666665		ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	bind	0	0	0	4.310166666666667e-05	4.329466666666667e-05		ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	plan	0	1	0	2.8003e-07	2.8323e-07		ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	compile	0	1	0	0.00018045133333333333	0.00018075199999999998		ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	bind	0	1	0	4.0597e-05	3.9417e-05		ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	numpy	1	0	0	0.000366193	0.000369903	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	P/T/G	ordinary	1	0	1	0.000225596	0.000226133	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	warm	1	0	2	0.000210198	0.000207427	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	bind_loop	1	0	3	0.000258008	0.000258505	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	prepare_loop	1	0	4	0.000601638	0.000599043	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	S/T/G	split	1	0	5	0.000335154	0.000335578	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	S/T/G	split	1	1	0	0.000324744	0.000325069	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	prepare_loop	1	1	1	0.000588603	0.000585756	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	bind_loop	1	1	2	0.000253158	0.000253735	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	warm	1	1	3	0.000201771	0.000202158	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	P/T/G	ordinary	1	1	4	0.00023243	0.000228919	5.265945513758963e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	numpy	1	1	5	0.000415766	0.00041627	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	numpy	5	0	0	0.001706707	0.001700268	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	P/T/G	ordinary	5	0	1	0.000961328	0.000959758	9.025282040593322e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	warm	5	0	2	0.001002246	0.001000666	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	bind_loop	5	0	3	0.001044004	0.001040619	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	prepare_loop	5	0	4	0.001350353	0.001345581	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	S/T/G	split	5	0	5	0.001627578	0.001622679	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	S/T/G	split	5	1	0	0.001615976	0.00161208	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	prepare_loop	5	1	1	0.00132715	0.001322487	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	bind_loop	5	1	2	0.001055496	0.001053784	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	warm	5	1	3	0.001000182	0.000998742	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	P/T/G	ordinary	5	1	4	0.000982287	0.000975859	9.025282040593322e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	numpy	5	1	5	0.001777612	0.001774164	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	numpy	25	0	0	0.008537194	0.008520216	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	P/T/G	ordinary	25	0	1	0.004691272	0.00466431	9.025282040593322e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	warm	25	0	2	0.005020174	0.005012493	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	bind_loop	25	0	3	0.00510301	0.005082832	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	prepare_loop	25	0	4	0.005554835	0.005540988	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	S/T/G	split	25	0	5	0.008116919	0.008101352	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	S/T/G	split	25	1	0	0.008115777	0.008100536	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	prepare_loop	25	1	1	0.005505492	0.005482492	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	bind_loop	25	1	2	0.00505527	0.005046215	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	STG	warm	25	1	3	0.005070148	0.005057626	1.0763484507670554e-14	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	P/T/G	ordinary	25	1	4	0.00479104	0.004783541	9.025282040593322e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	loss,score,gram	10	6	3	-	numpy	25	1	5	0.008768301	0.008752247	0.0	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	plan	0	0	0	1.8474e-07	1.9757000000000001e-07		ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	compile	0	0	0	0.00010506866666666667	0.000105344		ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	bind	0	0	0	4.411333333333333e-05	4.4096e-05		ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	plan	0	1	0	1.7674e-07	1.7972999999999998e-07		ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	compile	0	1	0	9.025066666666668e-05	9.047266666666667e-05		ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	bind	0	1	0	3.533033333333333e-05	3.5493e-05		ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	numpy	1	0	0	0.000125187	0.000126568	0.0	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	0	1	0.000275782	0.0002727	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	warm	1	0	2	7.5874e-05	7.6283e-05	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	bind_loop	1	0	3	0.000118294	0.000118673	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	prepare_loop	1	0	4	0.000251696	0.000252493	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T/T/T/T	split	1	0	5	0.000281463	0.000281818	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T/T/T/T	split	1	1	0	0.000280239	0.000277059	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	prepare_loop	1	1	1	0.000238181	0.000238907	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	bind_loop	1	1	2	0.000113845	0.000114254	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	warm	1	1	3	7.2657e-05	7.2967e-05	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	1	1	4	0.000271393	0.000271749	2.554245258243639e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	numpy	1	1	5	0.000140166	0.000137266	0.0	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	numpy	5	0	0	0.000599844	0.000600295	0.0	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	0	1	0.00129538	0.00129107	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	warm	5	0	2	0.000357326	0.00035773	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	bind_loop	5	0	3	0.000402301	0.000402775	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	prepare_loop	5	0	4	0.000545151	0.00054407	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T/T/T/T	split	5	0	5	0.001387404	0.001382731	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T/T/T/T	split	5	1	0	0.001419464	0.001379035	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	prepare_loop	5	1	1	0.000529542	0.000530273	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	bind_loop	5	1	2	0.000394236	0.00039483	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	warm	5	1	3	0.000350372	0.000350778	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	5	1	4	0.001304628	0.001299095	6.465003378630148e-16	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	numpy	5	1	5	0.000600807	0.000601267	0.0	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	numpy	25	0	0	0.002985876	0.002979532	0.0	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	0	1	0.006399852	0.006388939	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	warm	25	0	2	0.001757313	0.001753414	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	bind_loop	25	0	3	0.001791798	0.001789693	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	prepare_loop	25	0	4	0.001952603	0.001946015	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T/T/T/T	split	25	0	5	0.006893004	0.006881483	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T/T/T/T	split	25	1	0	0.00688476	0.006872577	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	prepare_loop	25	1	1	0.001945679	0.001935405	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	bind_loop	25	1	2	0.001790186	0.001787568	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	T	warm	25	1	3	0.001744229	0.00173951	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	P/T/T/T/T	ordinary	25	1	4	0.006417115	0.006406892	2.854412565434422e-15	ok
+local	33	1	1	repeated	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	3	3	1	-	numpy	25	1	5	0.003006385	0.003001914	0.0	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	plan	0	0	0	3.3633e-07	3.4855e-07		ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	compile	0	0	0	0.00011610633333333332	0.00011637466666666666		ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	bind	0	0	0	4.2116e-05	4.228266666666666e-05		ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	plan	0	1	0	3.182e-07	3.213e-07		ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	compile	0	1	0	0.00010069033333333333	0.000100889		ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	bind	0	1	0	3.843933333333333e-05	3.739e-05		ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	numpy	1	0	0	0.000142019	0.000139992	0.0	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	0	1	0.000278166	0.000278672	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	warm	1	0	2	0.000222361	0.000222678	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	bind_loop	1	0	3	0.000263688	0.000264054	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	0	4	0.000420886	0.000418514	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	T/T/T/T	split	1	0	5	0.000298564	0.000299	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	T/T/T/T	split	1	1	0	0.000289798	0.000290084	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	prepare_loop	1	1	1	0.000412971	0.000410849	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	bind_loop	1	1	2	0.000260994	0.00026153	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	warm	1	1	3	0.000218783	0.00021919	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	1	1	4	0.000280861	0.000278061	2.554245258243639e-16	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	numpy	1	1	5	0.000131679	0.000132077	0.0	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	numpy	5	0	0	0.000623138	0.000623518	0.0	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	0	1	0.001324816	0.001321334	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	warm	5	0	2	0.00109499	0.001093559	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	bind_loop	5	0	3	0.001133153	0.001131331	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	0	4	0.001296001	0.001293363	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	T/T/T/T	split	5	0	5	0.001456684	0.001452504	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	T/T/T/T	split	5	1	0	0.001448338	0.001446971	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	prepare_loop	5	1	1	0.001298135	0.001295358	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	bind_loop	5	1	2	0.001137531	0.001135907	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	warm	5	1	3	0.001088428	0.001086236	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	5	1	4	0.001343972	0.001338998	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	numpy	5	1	5	0.000690145	0.000690804	0.0	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	numpy	25	0	0	0.003145508	0.003136976	0.0	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	0	1	0.006536952	0.006526317	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	warm	25	0	2	0.005401915	0.005389026	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	bind_loop	25	0	3	0.005430289	0.005420655	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	0	4	0.005674801	0.005664893	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	T/T/T/T	split	25	0	5	0.007239941	0.007223995	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	T/T/T/T	split	25	1	0	0.007240873	0.007227561	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	prepare_loop	25	1	1	0.005671134	0.005659291	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	bind_loop	25	1	2	0.00542526	0.005415787	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	TTTT	warm	25	1	3	0.005361829	0.005355614	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	P/T/T/T/T	ordinary	25	1	4	0.006555777	0.006541096	9.84166394395415e-15	ok
+local	33	1	1	distinct	16385	16	factor	00cb76e8ba872b28	a,b1,c,d	9	9	4	-	numpy	25	1	5	0.00316209	0.003156032	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	-	numpy	1	0	0	7.9861e-05	7.7475e-05	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	P/T	ordinary	1	0	1	0.000108094	0.000108564	3.902970650803974e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	warm	1	0	2	0.000115638	0.000116068	2.60340600558162e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	bind_loop	1	0	3	0.000159822	0.00016023	2.60340600558162e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	prepare_loop	1	0	4	0.000410476	0.000411351	2.60340600558162e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	prepare_loop	1	1	0	0.000399826	0.000396743	2.60340600558162e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	bind_loop	1	1	1	0.000157458	0.000157966	2.60340600558162e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	warm	1	1	2	0.000112002	0.00011233	2.60340600558162e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	P/T	ordinary	1	1	3	0.000104618	0.000104906	3.902970650803974e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	-	numpy	1	1	4	6.8019e-05	6.8458e-05	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	-	numpy	5	0	0	0.000309185	0.000305933	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	P/T	ordinary	5	0	1	0.000469749	0.000470111	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	warm	5	0	2	0.000556553	0.000552676	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	bind_loop	5	0	3	0.000583514	0.000583904	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	prepare_loop	5	0	4	0.000844327	0.000841256	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	prepare_loop	5	1	0	0.000830571	0.000827301	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	bind_loop	5	1	1	0.00059218	0.000590626	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	warm	5	1	2	0.000545762	0.000546174	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	P/T	ordinary	5	1	3	0.000482272	0.00048043	5.561769323938297e-16	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	-	numpy	5	1	4	0.000310187	0.000310652	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	-	numpy	25	0	0	0.001510106	0.001506873	0.0	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	P/T	ordinary	25	0	1	0.00230587	0.002300772	1.9564242311316198e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	warm	25	0	2	0.002728941	0.002725035	2.2824949363202234e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	bind_loop	25	0	3	0.00277106	0.002765501	2.2824949363202234e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	prepare_loop	25	0	4	0.003049907	0.003043471	2.2824949363202234e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	prepare_loop	25	1	0	0.003054677	0.003047198	2.2824949363202234e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	bind_loop	25	1	1	0.002781189	0.002774517	2.2824949363202234e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	T	warm	25	1	2	0.002730253	0.002727811	2.2824949363202234e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	P/T	ordinary	25	1	3	0.002332521	0.00232611	1.9564242311316198e-15	ok
+local	33	1	1	diamond	16385	16	factor	00cb76e8ba872b28	score	10	6	1	-	numpy	25	1	4	0.001542087	0.001540727	0.0	ok

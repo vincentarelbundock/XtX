@@ -51,6 +51,8 @@ Requesting the diagonal, preconditioner or layout
 information builds the full state once. Later products reuse that state.
 Supplying \code{rhs} builds the state immediately. Reusing the design
 across calls reuses its layout, even when weights change.
+The operator captures its design, weights and penalty at construction.
+It shares owned design columns and copies borrowed inputs.
 }
 \details{
 For treatment-coded factors with an intercept and main
@@ -58,7 +60,9 @@ effects, the plan groups observations by their factor levels. Each
 numeric term needs a main effect. Numeric predictors, products and
 matrix-valued terms such as polynomial or spline bases can vary by
 group or be shared. Rebuild the operator when weights change. The
-prepared plan reuses the row map and basis across weight updates.
+plan reuses the basis and level map across weight updates. If
+the full grid fits the cell budget, the map stores one integer per
+possible combination of levels. Otherwise it stores one per row.
 For a pairwise Gram the plan also caches the sparse pattern and the
 group map for each pair, using the smaller of one integer per possible
 pair of levels and one per row. Only weighted sums are recomputed.

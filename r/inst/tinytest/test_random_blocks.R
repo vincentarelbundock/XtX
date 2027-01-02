@@ -1,9 +1,5 @@
-## Random blocks of design_fuse() against the same code outside of a block:
-## products of two designs (one of them a changed copy of the other) with
-## integer, logical and double vectors, which share their weights and
-## operands so that the planner of the core has passes to choose. A block
-## that does not end is a failure (time limit). XTX_TESTS=full runs more
-## seeds, XTX_SEEDS=1000:3000 those that you choose.
+## Random products over a design and a changed copy, checked against their
+## dense matrix-backed counterparts. Include vector overflow and shape errors.
 if (!at_home()) exit_file("at home only: not run on CRAN")
 source("helpers.R")
 library(XtX)
@@ -67,11 +63,6 @@ random_block <- function(seed) {
             lines <- c(lines, sprintf("v%d <- %s", k, new))
         }
     }
-    ## What nothing reads does not run in a block, where its error is not one: every vector is read.
-    for (v in paste0("v", seq_len(k))) {
-        made <- max(grep(paste0("^", v, " <- "), lines), 0L)
-        if (made && !any(grepl(paste0("<- .*\\b", v, "\\b"), lines[-seq_len(made)]))) result(v)
-    }
     if (!length(out)) result("crossprod(X, v%d)", k)
     code <- c(lines, sprintf("list(%s)", paste(out, collapse = ", ")))
     list(code = code, f = eval(parse(text = c("function() {", code, "}")), env))
@@ -92,8 +83,10 @@ for (seed in seeds) {
     want <- within_time(block$f())
     errors <- errors + is.character(want)
     f <- block$f
-    got <- within_time(design_fuse({ f() }))
-    ## (an error outside is one in a block, perhaps that of another operation)
+    env <- environment(f)
+    env$X <- design_matrix(as.matrix(env$X))
+    env$X2 <- design_matrix(as.matrix(env$X2))
+    got <- within_time(f())
     same <- if (is.character(want)) is.character(got) else all.equal(got, want, tolerance = 1e-8)
     if (isTRUE(same)) next
     expect_true(FALSE, info = paste(c(sprintf("random_block(%d):", seed), block$code, if (is.character(got)) got else same), collapse = "\n"))

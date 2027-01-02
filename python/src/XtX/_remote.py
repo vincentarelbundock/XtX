@@ -37,7 +37,6 @@ duckdb is an optional dependency (``pip install XtX[remote]``).
 
 from __future__ import annotations
 
-from ._graph import active, record
 
 import ast
 import itertools
@@ -50,7 +49,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import _core, _explain, _fuse
+from . import _core
 from ._design import _reduction_axis
 from ._groups import GroupStatistics, _na_msg
 from ._remote_dialects import dialect_of, driver_error
@@ -169,7 +168,6 @@ class _RemoteRows:
         """The transposed design: ``D.T @ y`` is X'y."""
         return RemoteTransposed(self)
 
-    @record
     def __mul__(self, s: Any):
         """``D * s`` (and ``s * D``): the design with row i scaled by ``s[i]``, ``s`` a number or a one-column
         :class:`~XtX._remote_columns.RemoteColumn` of this design: a :class:`~XtX._remote_scaled.RemoteScaled`,
@@ -180,11 +178,13 @@ class _RemoteRows:
 
     __rmul__ = __mul__
 
-    @record
     def __truediv__(self, s: Any):
-        """``D / s``: rows scaled by ``1 / s``."""
+        """Divide by a row scale, or entrywise by matching remote columns."""
+        from ._remote_columns import RemoteColumn
         from ._remote_scaled import scaled
 
+        if isinstance(s, RemoteColumn) and s.k > 1:
+            return self._arithmetic("/", s)
         return scaled(self, s, "/")
 
     def __neg__(self):
@@ -195,7 +195,6 @@ class _RemoteRows:
     def __pos__(self):
         return self
 
-    @record
     def crossprod(self, other: Any = None, *, weights: Any = None, by: Any = None) -> np.ndarray:
         """X'X, or X' diag(weights) X with ``weights`` a column or SQL expression of the table (or a column of the
         design): p x p. On scaled rows, ``s * D``, that is X' diag(s^2 weights) X.
@@ -239,14 +238,12 @@ class _RemoteRows:
         X = design_columns(self)
         return X._binary(op, other, X) if reflected else X._binary(op, X, other)
 
-    @record
     def __add__(self, other: Any) -> Any:
         return self._arithmetic("+", other)
 
     def __radd__(self, other: Any) -> Any:
         return self._arithmetic("+", other, True)
 
-    @record
     def __sub__(self, other: Any) -> Any:
         return self._arithmetic("-", other)
 
@@ -277,11 +274,16 @@ class RemoteTransposed:
     def shape(self) -> tuple[int, int]:
         return self.design.shape[::-1]
 
-    @record
     def __matmul__(self, y: Any) -> np.ndarray:
         D = self.design
-        if unwrap(y) is D:
+        other = unwrap(y)
+        if other is D:
             return D.crossprod()
+        if isinstance(other, _RemoteRows) and other._base is D._base:
+            # One scale on each side. A single scaled operand must
+            # contribute its weight once, including its sign.
+            w = other._s if D._s is None else D._s if other._s is None else D._s * other._s
+            return D._base.crossprod(weights=w)
         ys, vec = _responses(y)
         if not ys:
             raise ValueError("`y` must name at least one column or SQL expression.")
@@ -325,7 +327,7 @@ class _Translator:
             raise NotImplementedError(
                 f"`{expr}` has no SQL translation for a remote design: {e}. Remote designs support "
                 "numeric columns, + - * / **, log, exp, sqrt, abs (also np.log ...), I() and numeric "
-                "constants; categorical variables are a bare column or C(column).") from None
+                "constants; use a bare column or C(column) with literal levels and Formulaic contrasts.") from None
 
     def numeric_column(self, name: str) -> str:
         ty = self.types.get(name)
@@ -387,6 +389,7 @@ class _Var:
     levels: list = field(default_factory=list)
     texts: list = field(default_factory=list)  # the key of each level, as the database prints it
     inputs: list = field(default_factory=list)  # the columns a numeric variable reads (as translated)
+    fixed_levels: bool = False
 
 
 @dataclass
@@ -456,8 +459,6 @@ class RemoteDesign(_RemoteRows):
     * ``D.sum(weights=None)``, ``D.mean(weights=None)`` and
       ``design_statistic(D, "sum" | "mean", by=..., weights=...)``: column sums,
       also within the values of a column (or SQL expression) ``by``.
-    * :func:`XtX.design_fuse` can combine ``D.crossprod(weights=w)``, ``D.T @ (w * y)`` and
-      ``(w * y * y).sum()`` in one scan when w and y are remote columns.
     * ``XtX.design_reduce(D, FUN, ...)``: a function of the design and columns in memory, a batch of rows at a time.
     * ``XtX.design_groups(D, "g")``: a reusable grouping by a column (a :class:`RemoteGroups`), for
       ``design_statistic(D, by=g)``, ``g.T @ D``, ``g.T @ y``, ``g @ values`` and ``g1.T @ g2``.
@@ -486,8 +487,7 @@ class RemoteDesign(_RemoteRows):
     n, p : int
         The rows used (those with no missing variable) and the columns.
         Products and level queries cache the number of rows. Asking for ``n``
-        before it is known sends one count query. Within ``design_fuse()``,
-        ``n`` can be a deferred result supplied by another operation.
+        before it is known sends one count query.
     columns : list of str
         The column names, those of formulaic's matrix.
     model_spec : formulaic.ModelSpec
@@ -614,27 +614,14 @@ class RemoteDesign(_RemoteRows):
         if self._n is None:
             self._n = int(count)
 
-    def _row_count(self) -> int:
+    @property
+    def n(self) -> int:
         if self._n is None:
-            if _explain.previewing.get():
-                raise _explain.Pending()
             df = self._query(_core.sql_text("count", self._source, self._filter))
             self._remember_n(df["n"].iloc[0])
         return self._n
 
-    @property
-    def n(self):
-        graph = active()
-        if graph is not None and self._n is None:
-            return graph.add("row_count", RemoteDesign._row_count, (self,), {}, scan=True)
-        return self._row_count()
-
     def _query(self, sql: str) -> pd.DataFrame:
-        return _fuse.queries(self, [sql])[0]
-
-    def _query_now(self, sql: str) -> pd.DataFrame:
-        if _explain.previewing.get():
-            raise _explain.Pending()
         self._log.append(sql)
         try:
             with in_turn(self._con):
@@ -653,7 +640,6 @@ class RemoteDesign(_RemoteRows):
             if re.search(r"exp\(1001\)", text, re.IGNORECASE):  # (MySQL and MariaDB)
                 raise ValueError("A factor has a value that is not one of its levels: " + _CHANGED) from e
             raise
-        _explain.observe(self._con, self._source, sql, frame)
         return frame
 
     def _nodes(self, *xs: Any) -> tuple:
@@ -736,7 +722,8 @@ class RemoteDesign(_RemoteRows):
             raise ValueError("This operation needs several scans and a SQL expression can change between them. "
                              "Store its values in a column first.")
         results = []
-        for df in _fuse.queries(self, sqls, base):
+        for sql in sqls:
+            df = self._query(sql)
             # The keys, then the sums. (A NaN sum stays NaN; that of no rows is already 0 in SQL.)
             keys = [nm for nm in df.columns if not nm.startswith("__xtx_m")]
             sums = df.iloc[:, len(keys):].to_numpy(dtype=np.float64, na_value=np.nan)
@@ -881,7 +868,6 @@ class RemoteDesign(_RemoteRows):
                 out = out / den[:, None]
         return ug, out, rows
 
-    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column sums (axis=0), weighted by `weights` (a column or SQL expression of the table), or row sums
         (axis=1, unweighted): a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
@@ -891,7 +877,6 @@ class RemoteDesign(_RemoteRows):
             return row_sums(self)
         return self._colsums(None, weights, False)
 
-    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> np.ndarray:
         """Column means (axis=0), weighted by `weights` (sum(w x) / sum(w)), or row means (axis=1, unweighted):
         a lazy :class:`~XtX._remote_columns.RemoteColumn`."""
@@ -951,7 +936,6 @@ class RemoteDesign(_RemoteRows):
         out._held = (self._held, nodes)
         return out
 
-    @record
     def __matmul__(self, B: Any):
         """``D @ b``: a lazy :class:`~XtX._remote_columns.RemoteColumn` (b a vector of p coefficients, or a p x K
         matrix for K columns)."""
@@ -998,7 +982,7 @@ class RemoteDesign(_RemoteRows):
         return w
 
     def __len__(self) -> int:
-        return self._row_count()
+        return self.n
 
     def __repr__(self) -> str:
         return f"<RemoteDesign {self.n} x {self.p}: {', '.join(self.columns[:6])}{', ...' if self.p > 6 else ''}>"
@@ -1059,10 +1043,37 @@ def _response(formula: Any, types: dict[str, str], duckdb: bool) -> list:
     return out
 
 
+def _categorical_call(tree: ast.AST | None) -> bool:
+    """Only Formulaic's contrast registry and literal arguments may reach the prototype."""
+    if not (isinstance(tree, ast.Call) and isinstance(tree.func, ast.Name) and tree.func.id == "C"
+            and 1 <= len(tree.args) <= 2 and isinstance(tree.args[0], ast.Name)):
+        return False
+    args = dict(zip(("contrasts",), tree.args[1:]))
+    for kw in tree.keywords:
+        if kw.arg not in ("contrasts", "levels", "spans_intercept") or kw.arg in args:
+            return False
+        args[kw.arg] = kw.value
+    for key, value in args.items():
+        if key == "contrasts":
+            name = value.func if isinstance(value, ast.Call) else value
+            if (isinstance(name, ast.Attribute) and isinstance(name.value, ast.Name) and name.value.id == "contr"
+                    and name.attr in {"sum", "helmert", "poly", "SAS", "diff", "treatment", "custom"}):
+                if not isinstance(value, ast.Call):
+                    continue
+                if any(kw.arg is None for kw in value.keywords):
+                    return False
+                value = ast.Tuple(elts=[*value.args, *(kw.value for kw in value.keywords)])
+        try:
+            ast.literal_eval(value)
+        except (ValueError, TypeError):
+            return False
+    return True
+
+
 def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = False) -> _Var:
     """What a factor of the formula is: a categorical variable (a bare column that is text or an ENUM,
-    or C(column)), or a numeric expression. `lookup`: formulaic looks the factor up by name (a bare name, or
-    a backticked one such as `my col`)."""
+    or C(column) with optional contrasts and levels), or a numeric expression.
+    `lookup`: formulaic uses a bare or backticked name such as `my col`."""
     e = expr if lookup else expr.strip()
     if lookup and not e.isidentifier() and e not in types:
         raise _NoColumn(e)
@@ -1078,8 +1089,7 @@ def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = Fal
         tree = ast.parse(ue, mode="eval").body
     except SyntaxError:
         tree = None
-    if (isinstance(tree, ast.Call) and isinstance(tree.func, ast.Name) and tree.func.id == "C" and len(tree.args) == 1
-            and not tree.keywords and isinstance(tree.args[0], ast.Name)):
+    if _categorical_call(tree):
         col = aliases.get(tree.args[0].id, tree.args[0].id)
         if col not in types:
             raise _NoColumn(col)
@@ -1087,7 +1097,8 @@ def _classify(expr: str, types: dict[str, str], duckdb: bool, lookup: bool = Fal
         if k not in ("text", "bool", "int"):
             raise NotImplementedError(f"C({col}): column `{col}` has type {types[col]}; remote designs make "
                                       "factors of text, boolean and integer columns.")
-        return _Var("factor", expr, col=col, coltype=2 if k == "text" else 0)
+        return _Var("factor", expr, col=col, coltype=2 if k == "text" else 0,
+                    fixed_levels=any(kw.arg == "levels" for kw in tree.keywords))
     tr = _Translator(types, duckdb)
     sql = tr(e)
     return _Var("numeric", expr, sql=sql, inputs=tr.columns)
@@ -1114,12 +1125,9 @@ def remote_design(spec: Any, con: Any, table: str | None = None, *, response: An
     log: Any = [] if _LOG_SQL else deque(maxlen=0)
 
     def run(q: str):
-        if _explain.previewing.get():
-            raise _explain.Pending()
         log.append(q)
         with in_turn(con):
             rows = con.execute(q).fetchall()
-        _explain.observe(con, None, q)
         return rows
 
     duckdb = dialect_of(con) == "duckdb"
@@ -1176,22 +1184,57 @@ def _included(include, types, duckdb):
     return [_classify(name, types, duckdb, True) for name in include]
 
 
+def _level_keys(expr, levels, observed, column_type):
+    """Check the database keys before using them in equality tests or a join.
+
+    In particular an integer column compares 1 and '01' as equal. An invalid
+    numeric literal would instead generate NULL and poison a sum contrast.
+    """
+    kind = _colkind(column_type)
+    keys = []
+    for x in levels:
+        if kind == "int":
+            if isinstance(x, (bool, np.bool_)) or not (
+                isinstance(x, (int, np.integer))
+                or (isinstance(x, (float, np.floating)) and x.is_integer())
+            ):
+                raise ValueError(f"Factor `{expr}` requires whole-number levels for an integer column.")
+            key = str(int(x))
+        elif kind == "bool":
+            if not isinstance(x, (bool, np.bool_)):
+                raise ValueError(f"Factor `{expr}` requires Boolean levels for a Boolean column.")
+            key = str(x).lower()
+        else:
+            if not isinstance(x, str):
+                raise ValueError(f"Factor `{expr}` requires string levels for a text column.")
+            key = x
+        keys.append(observed.get(x, key))
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"Factor `{expr}` has distinct levels with the same database key.")
+    return keys
+
+
 def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);
     # the numeric variables are not evaluated (their SQL is): F.design() gives them columns of ones
     n = None
     proto: dict[str, Any] = {}
     texts: dict[str, tuple[list, list]] = {}
+    # ENUM order is the declared domain. With fixed levels only retained
+    # values can be new, so do not fabricate observations of unused labels.
+    fixed = {v.col for v in variables if v.expr in spec.encoder_state or v.fixed_levels}
     for v in variables:
         if v.kind != "factor" or v.col in proto:
             continue
         q = _sql_column(v.col)
+        cats = None
         if types[v.col].startswith("ENUM"):
             rng = run(_sql_fn("enum", q, select))
             cats = [str(x) for x in rng[0][0]] if rng else []
-            proto[v.col] = pd.Categorical(cats, categories=cats)
-            texts[v.col] = (cats, cats)
-            continue
+            if v.col not in fixed:
+                proto[v.col] = pd.Categorical(cats, categories=cats)
+                texts[v.col] = (cats, cats)
+                continue
         key = f'{q} COLLATE "binary"' if _binary_key(duckdb, types[v.col]) else q
         rows = run(_core.sql_text("reduce", "sum", f"({select})", filt, [key, key], [], None, "duckdb", False, False,
                                   [False, True]))
@@ -1199,8 +1242,9 @@ def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
             n = sum(int(r[2]) for r in rows)
         if not rows:
             raise ValueError("The remote data has no rows with every variable of the formula present.")
-        proto[v.col] = pd.Series([r[0] for r in rows])
-        texts[v.col] = ([r[0] for r in rows], [r[1] for r in rows])
+        observed = [r[0] for r in rows]
+        proto[v.col] = pd.Series(observed) if cats is None else pd.Categorical(observed, categories=cats)
+        texts[v.col] = (observed, [r[1] for r in rows])
     n_rows = max([len(x) for x in proto.values()] + [1])
     frame = {}
     for c, x in proto.items():
@@ -1240,7 +1284,7 @@ def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
                 vals, txt = texts[v.col]
                 tx = dict(zip(vals, txt))
                 v.levels = list(c.levels)
-                v.texts = [tx[x] if x in tx else str(x) for x in c.levels]
+                v.texts = _level_keys(v.expr, c.levels, tx, types[v.col]) if v.col in fixed else [tx[x] for x in c.levels]
     ids = {}
     for pos, v in enumerate(order):
         for var, ex in seen.items():

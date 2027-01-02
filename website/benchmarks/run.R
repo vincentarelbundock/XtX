@@ -1,7 +1,8 @@
-# Run the website benchmarks and save their results in results/.
+# Run the benchmarks of the xtx.fit pages (not on the site) and save
+# their results in results/.
 #
 #   Rscript website/benchmarks/run.R              # every benchmark
-#   Rscript website/benchmarks/run.R crossprod qr # only these
+#   Rscript website/benchmarks/run.R lm glm       # only these
 #   BENCH_SIZE=quick Rscript website/benchmarks/run.R   # quick check
 #
 # Each benchmark runs in a fresh R process, on top of setup.R, and returns
@@ -10,8 +11,8 @@
 # the script saved its own files). The website reads these files and never
 # runs a benchmark itself.
 #
-# BENCH_SIZE is "full" (the default: the published results) or "quick"
-# (make bench-quick): fewer rows and iterations (setup.R) and a small
+# BENCH_SIZE is "full" (the default: the published results) or "quick":
+# fewer rows and iterations (setup.R) and a small
 # fixed-effects grid (fixed_effects.R), to check that the scripts run. Quick
 # results never go to results/: they go to $BENCH_OUT/website (default
 # $TMPDIR/xtx-bench-quick, or /tmp/...), printed at the end. The
@@ -20,7 +21,7 @@
 # The BLAS runs on one thread (OMP_NUM_THREADS=1, since OpenBLAS built with
 # OpenMP ignores OPENBLAS_NUM_THREADS). The option xtx.threads is capped by the same
 # OpenMP limit, so the benchmarks that time several threads run without it.
-multithreaded <- c("threads")
+multithreaded <- character()
 
 args <- commandArgs(trailingOnly = FALSE)
 here <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", args, value = TRUE))))
@@ -59,18 +60,13 @@ if (!capabilities("profmem")) {
 
 # (the chart helpers, chart.R and *_chart.R, are sourced by the pages, not
 # benchmarks; lmXtX.R defines the function of the least squares page and of
-# bench/ols; datasets.R defines the data of workflow.R and of bench/ols)
+# bench/ols; datasets.R defines the data of bench/ols)
 scripts <- setdiff(sub("\\.R$", "", list.files(".", "\\.R$")), c("setup", "run", "lmXtX", "datasets"))
 scripts <- scripts[!grepl("(^|_)chart$", scripts)]
-# The model-fitting benchmarks are not on the site: they run only when
-# named (Rscript run.R lm)
-fit_only <- c("lm", "glm", "fixed_effects", "bootstrap")
 if (length(wanted) > 0) {
     unknown <- setdiff(wanted, scripts)
     if (length(unknown) > 0) stop("unknown benchmark(s): ", paste(unknown, collapse = ", "))
     scripts <- wanted
-} else {
-    scripts <- setdiff(scripts, fit_only)
 }
 results <- if (bench_size == "full") file.path(here, "results") else {
     tmp <- Sys.getenv("TMPDIR")

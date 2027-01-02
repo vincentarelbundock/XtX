@@ -4,6 +4,10 @@ if (!at_home() || !requireNamespace("duckdb", quietly = TRUE) || !requireNamespa
     exit_file("requires DuckDB at home")
 }
 library(XtX)
+cell_gram <- function(D) {
+    cells <- design_cells(D)
+    crossprod(cells$X, cells$n * cells$X)
+}
 source("helpers.R")
 con <- test_con()
 same <- function(a, b, tol = 1e-12) expect_equal(unname(as.matrix(a)), unname(as.matrix(b)), tolerance = tol)
@@ -37,7 +41,7 @@ for (type in c("INTEGER", "BIGINT", "HUGEINT", "DOUBLE", "FLOAT", "DECIMAL(12, 2
         same(design_statistic(D, "sum", by = "g"), rowsum(M, m$g))
         b <- rnorm(ncol(M))
         expect_equal(sum((D %*% b)^2), sum((M %*% b)^2))
-        r <- design_fuse(a = crossprod(D), w = crossprod(D, weights = "w"), s = colSums(D),
+        r <- list(a = crossprod(D), w = crossprod(D, weights = "w"), s = colSums(D),
                          k = design_statistic(D, "sum", by = "k"))
         same(r$a, crossprod(M))
         same(r$w, crossprod(M, m$w * M))
@@ -46,10 +50,10 @@ for (type in c("INTEGER", "BIGINT", "HUGEINT", "DOUBLE", "FLOAT", "DECIMAL(12, 2
     }
     D <- design_matrix(~ factor(k) + g, con, table = "t")
     M <- model.matrix(~ factor(k) + g, m)
-    same(design_fuse({ crossprod(D) }, compress = TRUE), crossprod(M))
-    ## one statement for two products
-    log <- queries(design_fuse(a = crossprod(D), b = crossprod(D, "y")))
-    expect_equal(length(log), 1L)
+    same(cell_gram(D), crossprod(M))
+    ## Each product runs once.
+    log <- queries(list(a = crossprod(D), b = crossprod(D, "y")))
+    expect_equal(length(log), 2L)
     ## a specification from memory, and new levels
     S <- design_matrix(~ factor(k) * x, m)
     same(crossprod(design_matrix(S, con, table = "t", na.action = na.omit)), crossprod(model.matrix(~ factor(k) * x, m)))
@@ -77,7 +81,7 @@ expect_identical(colnames(D), paste0("factor(k)900719925474099", 2:4))
 expect_equal(unname(crossprod(D)), diag(3, 3))
 expect_equal(unname(as.numeric(crossprod(D, "x"))), c(9, 12, 15))
 expect_equal(sum(D %*% c(1, 10, 100)), 333)
-expect_equal(unname(design_fuse({ crossprod(D) }, compress = TRUE)), diag(3, 3))
+expect_equal(unname(cell_gram(D)), diag(3, 3))
 ## R would read two of them as one number
 expect_error(as.matrix(D), "2^53", fixed = TRUE)
 D <- design_matrix(~ x, con, table = "big")

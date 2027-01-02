@@ -1,0 +1,129 @@
+"""One case per Linux worker. See bench.sh for arguments and output columns."""
+import gc
+import os
+from pathlib import Path
+from statistics import median
+import sys
+from time import perf_counter
+
+import numpy as np
+import pandas as pd
+import scipy
+from scipy.special import expit
+from formulaic import model_matrix
+import XtX
+
+label, n, reps = sys.argv[1:]
+tag = label.removeprefix("smoke-")
+n, reps = int(n), int(reps)
+threads = int(os.environ["OMP_NUM_THREADS"])
+XtX.options(threads=threads)
+print("Python", XtX.__file__, label, "threads", XtX.options()["threads"], file=sys.stderr)
+rng = np.random.default_rng(33)
+dense = tag in ("10", "128", "512")
+if dense:
+    data = rng.normal(size=(n, int(tag)))
+else:
+    k = 20 if tag == "small" else 100
+    data = pd.DataFrame(dict(x=rng.normal(size=n), f=pd.Categorical(rng.permutation(np.arange(n) % k))))
+    if tag.startswith("fg"):
+        data["g"] = pd.Categorical(rng.integers(30, size=n))
+    formula = "~ x + f + g" if tag.startswith("fg") else "~ x + f"
+start = perf_counter()
+X = XtX.from_array(data) if dense else model_matrix(formula, data, materializer=XtX.FormulaicMaterializer)
+construct = 1000 * (perf_counter() - start)
+p = X.shape[1]
+b = rng.normal(size=p) / 30
+y = rng.integers(2, size=n).astype(float)
+methods = os.environ["METHODS"].split()
+outputs = os.environ["OUTPUTS"].split()
+
+
+def logistic(X, b, y):
+    mu = expit(X @ b)
+    u = y - mu
+    w = mu * (1 - mu)
+    return dict(gradient=X.T @ u, hessian=X.T @ (w[:, None] * X))
+
+
+if "plain" in methods:
+    M = data if dense else np.asarray(X)
+
+if {"prepared", "split"}.intersection(methods):
+    from XtX import design_prepare
+
+    start = perf_counter()
+    step = design_prepare(logistic, X, fixed={"y": y}, coefficients="b")
+    prep = 1000 * (perf_counter() - start)
+
+
+def dispatch(full):
+    if full:
+        return logistic(X, b, y)
+    return dict(gradient=X.T @ (y - expit(X @ b)))
+
+
+def prepared(full):
+    return step(b=b) if full else step(b=b, outputs="gradient")
+
+
+def plain(full):
+    return logistic(M, b, y) if full else dict(gradient=M.T @ (y - expit(M @ b)))
+
+
+def split(full):
+    assert full
+    return {**step(b=b, outputs="gradient"), **step(b=b, outputs="hessian")}
+
+
+calls = dict(dispatch=dispatch, prepared=prepared, plain=plain, split=split)
+if not methods or set(methods) - calls.keys():
+    raise ValueError(f"Expected methods from {list(calls)}.")
+assert set(outputs) <= {"gradient", "full"} and reps > 0
+jobs = [(method, output) for output in outputs for method in methods]
+if dense and os.getenv("SKIP_SLOW") == "1" and ("dispatch", "full") in jobs:
+    jobs.remove(("dispatch", "full"))
+    print("Skipped Python dense dispatch full", label, file=sys.stderr)
+    if not jobs:
+        sys.exit(0)
+times = {job: [] for job in jobs}
+results = {}
+gc.collect()
+for i in range(reps + 1):
+    for job in reversed(jobs) if i % 2 else jobs:
+        method, output = job
+        full = output == "full"
+        fn = calls[method]
+        start = perf_counter()
+        value = fn(full)
+        times[job].append(1000 * (perf_counter() - start))
+        if i == 0:
+            results[job] = value
+        del value  # Keep releasing the previous result outside the next measurement.
+
+# Whole-process high-water mark before computing the reference.
+peak = next(int(s.split()[1]) / 1024 for s in Path("/proc/self/status").read_text().splitlines()
+            if s.startswith("VmHWM:"))
+A = data if dense else X
+mu = expit(A @ b)
+ref = dict(gradient=A.T @ (y - mu))
+if "full" in outputs:
+    # Avoid a dense n by p copy of the factor design.
+    scaled = np.sqrt(mu * (1 - mu))[:, None] * A
+    ref["hessian"] = scaled.T @ scaled if dense else scaled.crossprod()
+versions = "/".join((sys.version.split()[0], XtX.__version__, np.__version__, scipy.__version__))
+for job, z in results.items():
+    method, output = job
+    full = output == "full"
+    assert set(z) == (set(ref) if full else {"gradient"})
+    error = 0.
+    for name, result in z.items():
+        assert result.shape == ref[name].shape
+        diff = np.abs(result - ref[name]) / (1 + np.abs(ref[name]))
+        assert np.max(diff) < 1e-8, (job, name, np.max(diff))
+        error = max(error, np.max(diff))
+    first, *raw = times[job]
+    print(os.environ["REVISION"], "Python", versions, threads, label, n, p, method, output,
+          construct, prep if method in ("prepared", "split") else "NA", first, median(raw), min(raw), max(raw), peak,
+          np.sum(z["gradient"]**2), np.sum(z["hessian"]**2) if full else "NA", error,
+          ",".join(map(str, raw)), sep="\t")

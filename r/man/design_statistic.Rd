@@ -2,6 +2,7 @@
 % Please edit documentation in R/statistic.R
 \name{design_statistic}
 \alias{design_statistic}
+\alias{colSums,xtx_group_stat-method}
 \title{Column statistics of a design and grouping diagnostics}
 \usage{
 design_statistic(x, stat = "sum", by = NULL, weights = NULL)
@@ -48,6 +49,8 @@ even with a grouping. With \code{by} a list of groupings the result is a
 list with one matrix or vector per grouping.
 With a remote grouping made by \code{\link[=design_groups]{design_groups()}} with \code{lazy = TRUE},
 the matrix can be a lazy \code{xtx_group_stat}. Use \code{as.matrix()} to read it.
+Calling \code{colSums()} on that result with its default arguments sums the
+groups in SQL and returns just the column totals.
 Later sweeps can share the preceding rows through common table expressions.
 Weighted means outside DuckDB return an ordinary matrix.
 }
@@ -63,6 +66,11 @@ are read into R. Products across columns go through \code{\%*\%} (see
 \code{"max"} give the extremes, or \code{NA} without rows. \code{"nobs"} counts
 nonmissing values, excluding both \code{NA} and \code{NaN}.
 
+In memory, sums use the same arithmetic checks with or without groups.
+An unweighted mean can remain finite even when the sum overflows.
+For example, averaging two copies of \code{.Machine$double.xmax} gives that
+same value.
+
 \code{"var"} and \code{"sd"} give the sample variance and standard deviation.
 Both use centered differences and divide the sum of squared deviations
 by the sample size minus one. A sample with fewer than two observations
@@ -76,11 +84,21 @@ contains missing values, or if there are no observations.
 
 \section{Weights versus scaling}{
 
-Scaling a design changes its data; \code{weights} weights the statistic. With
-\code{weights = w}, \code{"sum"} is \code{sum(w * x)}, the same value as the statistic of
-the scaled design \code{w * D} without \code{weights}, and \code{"mean"} is \code{sum(w * x) / sum(w)} (within each group; a zero total weight gives \code{NaN}). So
-\code{design_statistic(w * D, "mean", by = g)} is \code{sum(w * x) / n_g}, and
-\code{design_statistic(D, "mean", by = g, weights = w)} is \code{sum(w * x) / sum(w)}.
+For \code{"sum"} and \code{"mean"}, weights may have either sign. In memory,
+\code{weights = w} computes a dot product of each column with \code{w}. Writing
+\code{w * D} rounds each product before summation. The totals can differ
+when large terms cancel or a product overflows. The means also use
+different divisors within each group.
+\itemize{
+\item \code{design_statistic(w * D, "mean", by = g)} divides by the group size.
+\item \code{design_statistic(D, "mean", by = g, weights = w)} divides by \code{sum(w)}.
+In memory, a zero divisor gives \code{NaN} for a zero total and \code{Inf} or
+\code{-Inf} for a nonzero finite total.
+}
+
+In memory, grouped sums and means use the same cancellation checks
+as \code{crossprod(g, x)}. Results can differ from \code{base::rowsum()} when
+large terms nearly cancel. See \code{\link[=design_groups]{design_groups()}}.
 
 For \code{"var"} and \code{"sd"}, weights are frequencies. They must be finite
 nonnegative integers. Zero weights exclude a row, even when its value is
@@ -91,11 +109,10 @@ do not take weights.
 
 \section{Missing values}{
 
-Except for \code{"nobs"}, missing values propagate. A column (of a
-group) with a missing value gives \code{NA}. There is no \code{na.rm}: replace the
-missing values first, with \code{with(D, ifelse(is.na(v), 0, v))} (see
-\link{design_methods}), and count the values that are present with
-\code{!is.na(v)}. A group without rows has the mean \code{NaN}.
+Missing values can give \code{NA} or \code{NaN} in sums and means. A group without
+rows has mean \code{NaN}. Use \code{"nobs"} to count values that are present.
+There is no \code{na.rm} argument. To replace missing values first, use
+\code{with(D, ifelse(is.na(v), 0, v))} (see \link{design_methods}).
 }
 
 \section{Grouping diagnostics}{

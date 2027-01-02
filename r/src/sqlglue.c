@@ -79,75 +79,6 @@ SEXP xtx_c_sql_volatile(SEXP sql, SEXP names, SEXP texts)
     return ScalarLogical(out);
 }
 
-/* Can the statement be put with others (fuse.c)? */
-SEXP xtx_c_sql_fusible(SEXP sql, SEXP base_only)
-{
-    int ok = xtx_sql_fusible(cstr(sql, 0), asLogical(base_only));
-    if (ok < 0) core_error("out of memory");
-    return ScalarLogical(ok);
-}
-
-static void fusion_finalize(SEXP p)
-{
-    xtx_sql_fusion_free((xtx_sql_fusion *) R_ExternalPtrAddr(p));
-    R_ClearExternalPtr(p);
-}
-
-/* The plan of several statements (levels: a list of the numbers of levels of the variables of the design of each):
-   the statements to run (NA: not used), and for each of the statements NULL (it is run alone), or the number of the
-   one that has its result, whether its rows are summed, and the names, columns, kinds and NULL columns of its own,
-   then the values of GROUPING() of its grouping sets, and which columns each has. */
-SEXP xtx_c_sql_fuse(SEXP sql, SEXP levels, SEXP dialect)
-{
-    int n = LENGTH(sql), i, j, k;
-    const char **q = (const char **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(char *));
-    const int **lev = (const int **) R_alloc((size_t) (n > 0 ? n : 1), sizeof(int *));
-    int *nlev = (int *) R_alloc((size_t) (n > 0 ? n : 1), sizeof(int));
-    xtx_sql_fusion *f;
-    SEXP p, out, s, r;
-    for (i = 0; i < n; i++) {
-	q[i] = cstr(sql, i);
-	nlev[i] = LENGTH(VECTOR_ELT(levels, i));
-	lev[i] = INTEGER(VECTOR_ELT(levels, i));
-    }
-    f = xtx_sql_fuse(n, q, nlev, lev, isNull(dialect) ? NULL : cstr(dialect, 0));
-    if (!f) core_error("out of memory");
-    p = PROTECT(R_MakeExternalPtr(f, R_NilValue, R_NilValue));
-    R_RegisterCFinalizerEx(p, fusion_finalize, TRUE);
-    out = PROTECT(allocVector(VECSXP, 2));
-    SET_VECTOR_ELT(out, 0, s = allocVector(STRSXP, xtx_sql_fusion_statements(f)));
-    for (k = 0; k < LENGTH(s); k++) {
-	const char *z = xtx_sql_fusion_sql(f, k);
-	SET_STRING_ELT(s, k, z ? Rf_mkCharCE(z, CE_UTF8) : NA_STRING);
-    }
-    SET_VECTOR_ELT(out, 1, r = allocVector(VECSXP, n));
-    for (i = 0; i < n; i++) {
-	int m = xtx_sql_fusion_columns(f, i), col, kind, null;
-	SEXP e, names, v, mask, in;
-	if (xtx_sql_fusion_statement(f, i) < 0) continue;
-	SET_VECTOR_ELT(r, i, e = allocVector(VECSXP, 6));
-	SET_VECTOR_ELT(e, 0, ScalarInteger(xtx_sql_fusion_statement(f, i) + 1));
-	SET_VECTOR_ELT(e, 1, ScalarLogical(xtx_sql_fusion_folds(f, i)));
-	SET_VECTOR_ELT(e, 2, names = allocVector(STRSXP, m));
-	SET_VECTOR_ELT(e, 3, v = allocMatrix(INTSXP, m, 3));
-	SET_VECTOR_ELT(e, 4, mask = allocVector(INTSXP, xtx_sql_fusion_sets(f, i)));
-	SET_VECTOR_ELT(e, 5, in = allocMatrix(LGLSXP, m, LENGTH(mask)));
-	for (k = 0; k < LENGTH(mask); k++) {
-	    INTEGER(mask)[k] = xtx_sql_fusion_mask(f, i, k);
-	    for (j = 0; j < m; j++) LOGICAL(in)[j + k * m] = xtx_sql_fusion_in_set(f, i, k, j);
-	}
-	for (j = 0; j < m; j++) {
-	    SET_STRING_ELT(names, j, Rf_mkCharCE(xtx_sql_fusion_column(f, i, j, &col, &kind, &null), CE_UTF8));
-	    INTEGER(v)[j] = col + 1;
-	    INTEGER(v)[j + m] = kind;
-	    INTEGER(v)[j + 2 * m] = null + 1;
-	}
-    }
-    fusion_finalize(p);
-    UNPROTECT(2);
-    return out;
-}
-
 SEXP xtx_c_sql_quote(SEXP x)
 {
     int n = LENGTH(x), i;
@@ -377,18 +308,41 @@ static const char **ustrs(SEXP x, int *n)
 }
 
 /* X B as SQL: list(preds, joins).  a: the description (xtx_sql_args()); levels (list of character or NULL per
-   variable), is_enum, dict (list), then per part (NULL where it has no columns) L, C (matrix) and cols; B a numeric
-   matrix; select a flag. */
-SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SEXP Cs, SEXP cols, SEXP B,
+   variable), is_enum, dict (list), then the assembly descriptors, unit indices and numeric products.
+   The final pair is either (coefficients, skip padded zeros) or (one-based positions, design width). */
+SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP desc, SEXP units, SEXP products, SEXP B,
 		       SEXP select)
 {
-    xtx_sql *g = gen_from(a);
+    xtx_sql *g;
     xtx_sqlpred *q = NULL;
-    int nv = LENGTH(levels), np = LENGTH(Ls), K = ncols(B), p = nrows(B), j, rc = -1, ok = 1;
+    int nv = LENGTH(levels), np = LENGTH(units), K, p, j, rc = -1, ok = 1;
+    int implicit = TYPEOF(select) == INTSXP;
+    const double *coefficients = NULL;
+    const int *positions = NULL;
     const char **ex = NULL;
     const char *jn = NULL;
     SEXP out, preds;
-    if (g) q = xtx_sqlpred_new(g, asLogical(select) == TRUE);
+    if (implicit) {
+	if (XLENGTH(select) != 1 || INTEGER(select)[0] < 0 || TYPEOF(B) != INTSXP || isArray(B) || isObject(B))
+	    core_error("Invalid SQL column selector.");
+	p = INTEGER(select)[0];
+	K = LENGTH(B);
+	positions = INTEGER_RO(B);
+	for (j = 0; j < K; j++)
+	    if (positions[j] < 1 || positions[j] > p) core_error("Invalid SQL column selector.");
+    } else {
+	if (!isLogical(select) || XLENGTH(select) != 1 || LOGICAL(select)[0] == NA_LOGICAL ||
+	    !isReal(B) || !isMatrix(B)) core_error("Invalid SQL prediction coefficients.");
+	p = nrows(B);
+	K = ncols(B);
+	coefficients = REAL_RO(B);
+    }
+    if (TYPEOF(units) != INTSXP || TYPEOF(products) != INTSXP || LENGTH(products) != np)
+	core_error("incomplete description of the design for the predictions");
+    xtx_rdesign D;
+    build_rdesign(&D, desc, p, nv, R_NilValue);
+    g = gen_from(a);
+    if (g) q = xtx_sqlpred_new(g, implicit || LOGICAL(select)[0]);
     if (q) {
 	xtx_sqlpred_strict(q);
 	for (j = 0; j < nv && ok; j++) {
@@ -400,12 +354,12 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
 				    VECTOR_ELT(dict, j) == R_NilValue ? NULL : d)) ok = 0;
 	}
 	for (j = 0; j < np && ok; j++) {
-	    SEXP L = VECTOR_ELT(Ls, j);
-	    if (L == R_NilValue) continue;
-	    if (!xtx_sqlpred_part(q, j + 1, nrows(VECTOR_ELT(Cs, j)), INTEGER(L), REAL(VECTOR_ELT(Cs, j)),
-				  INTEGER(VECTOR_ELT(cols, j)))) ok = 0;
+	    int t = INTEGER(units)[j] - 1;
+	    if (t < 0) continue;
+	    if (t >= D.nt || !xtx_sqlpred_part(q, j+1, (xtx_rpart){&D.t[t], D.C[t], INTEGER(products)[j]})) ok = 0;
 	}
-	if (ok) rc = xtx_sqlpred_build(q, K, p, REAL(B));
+	if (!ok) rc = -2;
+	if (ok) rc = xtx_sqlpred_build(q, K, p, coefficients, positions);
     }
     if (rc == 0) {
 	size_t len;

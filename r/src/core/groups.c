@@ -1,10 +1,11 @@
 /*
- *  XtX core: groupings: codes, grouped sums, crosstabs, lookups, nesting (Kata a2yq; see xtx_core.h).
+ *  XtX core: groupings: codes, grouped statistics, crosstabs, lookups, nesting (Kata a2yq; see xtx_core.h).
  *
  *  Copyright (C) 2026 Vincent Arel-Bundock.  GPL (>= 2).
  */
 
 #include "xtx_core.h"
+#include "xtx_arithmetic.h"
 #include <string.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -23,12 +24,13 @@
    index by code. */
 int xtx_codes_in_range(const int *c, xtx_len n, int G, int na_ok)
 {
+    xtx_partition p = xtx_group_membership(c,n,G,0);
     unsigned int g = G > 0 ? (unsigned int) G : 0u;
     int ok = 1;
     if (na_ok) {
-	for (xtx_len i = 0; i < n; i++) ok &= (((unsigned int) c[i] - 1u) < g) | (c[i] == XTX_NA_INT);
+	for (xtx_len i = 0; i < n; i++) ok &= (xtx_group_at(p,i) < g) | (c[i] == XTX_NA_INT);
     } else {
-	for (xtx_len i = 0; i < n; i++) ok &= ((unsigned int) c[i] - 1u) < g;
+	for (xtx_len i = 0; i < n; i++) ok &= xtx_group_at(p,i) < g;
     }
     return ok;
 }
@@ -36,85 +38,6 @@ int xtx_codes_in_range(const int *c, xtx_len n, int G, int na_ok)
 void xtx_codes_check(const int *c, xtx_len n, int G)
 {
     if (!xtx_codes_in_range(c, n, G, 0)) xtx_error("internal error: codes outside 1..G");
-}
-
-/* ------------------------------------------------------------------------
-   Grouped sums of the columns of a matrix
-   ------------------------------------------------------------------------ */
-
-/* G x k sums of W (n x k) within codes 1..G. Workers own disjoint
-   columns, or fixed row chunks combined in order for k = 1. */
-static void gsum_rows(const int *codes, xtx_len n, int G, int k, const double *w, int stride,
-		      xtx_len i0, xtx_len i1, double *o)
-{
-    /* Contiguous row-major inputs can be read in place. Partitions of
-       columns retain the original row stride. */
-    if (stride) {
-        for (xtx_len i = i0; i < i1; i++) {
-            double *row = o + (codes[i] - 1);
-            for (int j = 0; j < k; j++) row[(xtx_len) j * G] += w[i * stride + j];
-        }
-        return;
-    }
-    for (int j = 0; j < k; j++) {
-	const double *wj = w + (xtx_len) j * n;
-	double *oj = o + (xtx_len) j * G;
-	for (xtx_len i = i0; i < i1; i++) oj[codes[i] - 1] += wj[i];
-    }
-}
-
-typedef struct {
-    const int *codes;
-    const double *w;
-    double *out;
-    xtx_len n;
-    int G, k, stride, columns;
-    xtx_sums sums;
-} group_job;
-
-static void group_batch(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
-{
-    group_job *jobs = ctx;
-    int count = jobs->columns, j;
-    if (first && t > 0) xtx_zero(jobs[t].out, jobs[t].G);
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(count) schedule(static) if(count > 1)
-#endif
-    for (j = 0; j < count; j++) {
-        group_job *p = &jobs[t + j];
-        for (xtx_len i = start, m; i < end; i += m) {
-            m = xtx_sums_room(&p->sums, end - i);
-            gsum_rows(p->codes, p->n, p->G, p->k, p->w, p->stride, i, i + m, p->out);
-            xtx_sums_add(&p->sums, m);
-        }
-        if (last) xtx_sums_end(&p->sums);
-    }
-}
-
-void xtx_group_sum(const int *codes, xtx_len n, int G, int k, const double *w, int row_major, int nt, double *o)
-{
-    xtx_codes_check(codes, n, G);
-    xtx_len len = (xtx_len) G * k;
-    memset(o, 0, sizeof(double) * (size_t) len);
-    if (!n || !k) return;
-    /* Prefer disjoint columns: workers write straight to the output
-       and use no private copies. Split rows for a single column. */
-    int T = xtx_reduce_threads(nt, k == 1 ? n : k, (double) n * k, k == 1 ? G : 0);
-    int rows = k == 1 ? T : 1, cols = k == 1 ? 1 : T;
-    double **acc = rows > 1 ? xtx_chunk_acc(o, rows, len) : &o;
-    group_job *jobs = (group_job *) xtx_alloc(T, sizeof(group_job));
-    for (int t = 0; t < T; t++) {
-        int r = rows == 1 ? 0 : t, c = cols == 1 ? 0 : t;
-        xtx_len col = xtx_chunk_start(k, cols, c, 1);
-        int width = (int) (xtx_chunk_start(k, cols, c + 1, 1) - col);
-        xtx_len size = (xtx_len) width * G;
-        xtx_len nr = xtx_chunk_start(n, rows, r + 1, 1) - xtx_chunk_start(n, rows, r, 1);
-        jobs[t] = (group_job) { codes, w + col * (row_major ? 1 : n), acc[r] + col * G,
-                                n, G, width, row_major ? k : 0, cols, {0} };
-        xtx_sums_init(&jobs[t].sums, nr, width, 1, &jobs[t].out, &size);
-    }
-    xtx_reduce_batches(n, rows, 1, 1, xtx_block_count(k, cols), group_batch, jobs);
-    xtx_combine(acc, rows, len);
 }
 
 /* ------------------------------------------------------------------------
@@ -151,9 +74,13 @@ int xtx_stat_code(const char *name)
 #define STAT_HEAD ((sizeof(xtx_stat) + 7) / 8 * 8)
 size_t xtx_stat_size(int op, int G, int p)
 {
-    size_t cells = (size_t) G * (size_t) p, size = STAT_HEAD;
-    if (op >= XTX_STAT_VAR) size += (size_t) G * sizeof(double) + cells * sizeof(stat_cell);
-    return op == XTX_STAT_NOBS ? size : size + cells;
+    if (op == XTX_STAT_NOBS) return STAT_HEAD;
+    size_t count = op >= XTX_STAT_VAR ? sizeof(double) : 0;
+    size_t cell = op >= XTX_STAT_VAR ? sizeof(stat_cell) + 1 : 1;
+    if ((size_t)p > (SIZE_MAX-count)/cell) return SIZE_MAX;
+    size_t row = count + (size_t)p*cell;
+    if (row && (size_t)G > (SIZE_MAX-STAT_HEAD)/row) return SIZE_MAX;
+    return STAT_HEAD + (size_t)G*row;
 }
 
 xtx_stat *xtx_stat_start(void *memory, int op, int G, int p, double na, double *out)
@@ -202,14 +129,6 @@ static void stat_range(int op, const int *codes, xtx_len m, const double *x, dou
 #undef EACH_VALUE
 }
 
-/* a + b = the sum returned + *e, exactly (Knuth) */
-static inline double two_sum(double a, double b, double *e)
-{
-    double s = a + b, bb = s - a;
-    *e = (a - (s - bb)) + (b - bb);
-    return s;
-}
-
 /* The passes over the rows of var and sd.  The sums of a run of rows of one
    group stay in registers: sorted rows, or no groups.  With `again`, only
    the groups with SHRINK, whose sums were out of range: every value is
@@ -229,8 +148,9 @@ static inline void stat_mean(const int *codes, xtx_len m, const double *x, const
 	    if (!f) continue;
 	    if (!isfinite(x[i])) { *known |= UNKNOWN; continue; }
 	    if (!*known) { *known = SEEN; x0 = x[i]; }
-	    d = again ? two_sum(x[i] * scale, -x0 * scale, &e) : two_sum(x[i], -x0, &e);
-	    s = two_sum(s, f * d, &r);
+	    if (x[i] == x0) continue; /* exact zero deviation, common for indicators */
+	    d = again ? xtx_two_sum(xtx_rounded_product(x[i],scale), -xtx_rounded_product(x0,scale), &e) : xtx_two_sum(x[i], -x0, &e);
+	    s = xtx_two_sum(s, xtx_rounded_product(f,d), &r);
 	    se += r + f * e;
 	} while (++i < m && (!codes || codes[i] == code));
 	c->x0 = x0; c->m = s; c->me = se;
@@ -246,30 +166,45 @@ static void stat_squares(const int *codes, xtx_len m, const double *x, const dou
 	if (again && !(kind & (SHRINK | GROW))) { i++; continue; }
 	stat_cell *c = cell + (code - 1);
 	double down = kind & SHRINK ? 1 / STAT_SCALE : 1, up = kind & GROW ? STAT_SCALE : 1;
-	double x0 = c->x0 * down, mean = c->m, s = c->s, se = c->se;
+	double x0 = xtx_rounded_product(c->x0,down), mean = c->m, s = c->s, se = c->se;
 	int varies = 0;
 	do {
 	    double f = w ? w[i] : 1, d, e, r, u;
 	    if (!f) continue;
-	    d = two_sum(x[i] * down, -x0, &e);
-	    d = two_sum(d, -mean, &u);
+	    d = xtx_two_sum(xtx_rounded_product(x[i],down), -x0, &e);
+	    d = xtx_two_sum(d, -mean, &u);
 	    d = (d + (e + u)) * up;
 	    varies |= d != 0;
-	    s = two_sum(s, (f * d) * d, &r);   /* (d * d alone can leave the range) */
+	    s = xtx_two_sum(s, xtx_rounded_product(xtx_rounded_product(f,d),d), &r);   /* (d * d alone can leave the range) */
 	    se += r;
 	} while (++i < m && (!codes || codes[i] == code));
 	c->s = s; c->se = se;
-	if (varies) flag[code - 1] |= VARIES;
+	/* (written once: the flags of the columns are neighbors, and a write per
+	   run takes their cache line from the other threads) */
+	if (varies && !(flag[code - 1] & VARIES)) flag[code - 1] |= VARIES;
     }
 }
 
-void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w)
+static void stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads)
 {
     int G = A->G;
-    if (m && (codes ? !xtx_codes_in_range(codes, m, G, 0) : G != 1)) xtx_error("Invalid group index.");
-    if (A->count && !A->pass && !A->counted)
-	for (xtx_len i = 0; i < m; i++) A->count[codes ? codes[i] - 1 : 0] += w ? w[i] : 1;
-    for (int j = 0; j < A->p; j++) {
+    if (A->count && !A->pass && !A->counted) {
+        for (xtx_len i = 0; i < m; i++) {
+            double *count = A->count+(codes ? codes[i]-1 : 0);
+            *count += w ? w[i] : 1;
+            if (w && !isfinite(*count)) xtx_error("Group frequency total exceeds the finite range.");
+        }
+    }
+    /* Codes and counts are shared. A column has its own accumulator and
+       flags, and visits the rows in exactly the same order on every pass. */
+    int j;
+#ifdef _OPENMP
+    int workers = xtx_reduce_threads(threads, A->p, (double) m * A->p, 0);
+#pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
+#else
+    (void)threads;
+#endif
+    for (j = 0; j < A->p; j++) {
 	const double *x = X + j * ld;
 	xtx_len at = (xtx_len) j * G;
 	double *out = A->out + at;
@@ -282,6 +217,15 @@ void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx
 	else if (!A->squares) stat_mean(codes, m, x, w, A->cell + at, A->flag + at, 1);
 	else stat_squares(codes, m, x, w, A->cell + at, A->flag + at, A->squares > 1);
     }
+}
+
+/* A caller supplying successive panels can change codes at every
+   call. The dense path owns a single binding for all panels and passes. */
+void xtx_stat_add(xtx_stat *A, const int *codes, xtx_len m, const double *X, xtx_len ld, const double *w, int threads)
+{
+    if (m && (codes ? !xtx_codes_in_range(codes,m,A->G,0) : A->G != 1))
+        xtx_error("Invalid group index.");
+    stat_add(A,codes,m,X,ld,w,threads);
 }
 
 int xtx_stat_next(xtx_stat *A)
@@ -334,6 +278,55 @@ int xtx_stat_next(xtx_stat *A)
 	else A->out[g] = A->op == XTX_STAT_SD ? sqrt(v) * scale : v * scale * scale;
     }
     return 0;
+}
+
+int xtx_stat_width(int op, int G, int p)
+{
+    if (!p) return 0;
+    size_t shared = xtx_stat_size(op,G,0);
+    size_t one = xtx_stat_size(op,G,1);
+    if (one > XTX_RED_MAX_BYTES) return 0;
+    size_t extra = one - shared;
+    int width = p;
+    if (extra && width > (XTX_RED_MAX_BYTES-shared)/extra)
+        width = (int)((XTX_RED_MAX_BYTES-shared)/extra);
+    return width;
+}
+
+/* Whole columns need no worker merge. All workers see the same counts
+   and every column retains its serial update order, including retries. */
+int xtx_stat_dense(int op, const double *x, xtx_len n, int p, const int *codes,
+                   int G, const double *w, int threads, double na, double *out)
+{
+    if (G < 0 || p < 0 || n < 0 || (n && !G)) xtx_error("Invalid statistic dimensions.");
+    if (!p || !G) return 1;
+    /* Variance and SD revisit their accumulators across passes. Reuse
+       one column of state per worker, so a retry cannot replay an entire
+       wide matrix. Single-pass statistics can batch all columns. */
+    int cols_per_pass = op >= XTX_STAT_VAR ? xtx_worker_count(threads,p) : p;
+    int width = xtx_stat_width(op,G,cols_per_pass);
+    if (!width) return 0;
+    if (n && (codes ? !xtx_codes_in_range(codes,n,G,0) : G != 1))
+        xtx_error("Invalid group index.");
+    void *mark = xtx_mark();
+    void *memory = xtx_alloc(xtx_stat_size(op,G,width),1);
+    xtx_stat *state = xtx_stat_start(memory,op,G,width,na,out);
+    for (int j = 0; j < p;) {
+        int cols = p-j < width ? p-j : width;
+        if (j) xtx_stat_columns(state,cols,out+(xtx_len)j*G);
+        do {
+            for (xtx_len i = 0; i < n;) {
+                xtx_len m = n-i;
+                if (xtx_check_interrupt && m > XTX_OUTPUT_CHUNK) m = XTX_OUTPUT_CHUNK;
+                stat_add(state,codes ? codes+i : NULL,m,x+n*j+i,n,w ? w+i : NULL,threads);
+                i += m;
+                if (xtx_check_interrupt) xtx_check_interrupt();
+            }
+        } while (xtx_stat_next(state));
+        j += cols;
+    }
+    xtx_release(mark);
+    return 1;
 }
 
 /* ------------------------------------------------------------------------
@@ -685,37 +678,33 @@ xtx_len xtx_group_rows(int nint, const int *const *ic, int ndbl, const double *c
     return U;
 }
 
-/* Group 1-based integer codes in first-appearance order. Use a direct
-   lookup if the product of levels fits cap, otherwise hash as above.
-   Supply n ints at *ids for row ids. With *ids NULL the product must
-   fit and the returned ids index the full grid, first factor fastest.
-   Return -1 on exceeding cap or -2 for a code outside a direct lookup.
-   Hashing compares raw integers and does not require in-range codes. */
-xtx_len xtx_code_groups(int k, const int *const *codes, const int *levels, int n,
-                        int cap, int **ids, int **first)
+/* Group equal levels in first-appearance order. For a per-row map
+   supply n ints at *ids and NULL for span. For a compact map, span
+   receives the size of the first-axis-fastest grid, or n for raw row
+   IDs. Hashing treats codes as keys, including out-of-domain codes.
+   Return -1 on exceeding cap or -2 for an invalid grid index. */
+xtx_len xtx_code_groups(int k, const xtx_partition *axes, int n, int cap,
+                        int **ids, int **first, int *span)
 {
     if (k < 1 || cap < 1 || cap > n) xtx_error("invalid number of cells");
-    int size = 1, *stride = (int *) xtx_alloc(k, sizeof(int));
-    for (int j = 0; j < k; j++) {
-        if (levels[j] < 1) xtx_error("missing factor levels");
-        stride[j] = size;
-        size = size > cap / levels[j] ? 0 : size * levels[j];
+    for (int j = 0; j < k; j++) if (axes[j].n != n) xtx_error("invalid factor length");
+    int size = xtx_grid_size(k,axes,cap);
+    if (span) {
+        *span = size ? size : n;
+        *ids = *span < n ? NULL : xtx_alloc(n,sizeof(int));
     }
-    /* When the Cartesian product fits the search range, level codes
-       provide a collision-free index. Allocate ids only for seen cells. */
     int *map = *ids;
-    if (!size && !map) xtx_error("cell table exceeds capacity");
-    if (!size) return xtx_group_rows(k, codes, 0, NULL, n, cap, map, first);
+    if (!size) {
+        const int **codes = xtx_alloc(k,sizeof(*codes));
+        for (int j = 0; j < k; j++) codes[j] = axes[j].codes;
+        return xtx_group_rows(k,codes,0,NULL,n,cap,map,first);
+    }
     int m = 0, *slot = (int *) xtx_alloc(size, sizeof(int)), *rows = (int *) xtx_alloc(size, sizeof(int));
     memset(slot, 0, size * sizeof(int));
     for (int i = 0; i < n; i++) {
         if (!(i & 65535) && xtx_check_interrupt) xtx_check_interrupt();
-        int key = 0;
-        for (int j = 0; j < k; j++) {
-            int code = codes[j][i];
-            if (code < 1 || code > levels[j]) return -2;
-            key += (code - 1) * stride[j];
-        }
+        int key = xtx_grid_index(k,axes,i);
+        if (key < 0) return -2;
         if (!slot[key]) {
             rows[m++] = i + 1;
             slot[key] = m;
@@ -737,7 +726,9 @@ xtx_len xtx_group_distinct(int ndbl, const double *const *dc, xtx_len n, double 
 /* Exact row patterns across batches. Unlike xtx_group_rows there is no
    row map and the source rows may disappear after each call. Store keys
    inline with counts and sums. The first index is local to the batch in
-   which the pattern was inserted. */
+   which the pattern was inserted. Each sum has its rounding error in a
+   cell of its own, after the sums: once the rows are gone, a small term
+   lost beside large ones that cancel could not be recovered. */
 struct xtx_patterns {
     size_t width, slots, capacity;
     int ni, nd, ns, limit, used;
@@ -752,7 +743,7 @@ xtx_patterns *xtx_patterns_new(int ni, int nd, int ns, int limit, double bytes)
     a->ni = ni;
     a->nd = nd;
     a->ns = ns;
-    a->width = (size_t) ni + nd + ns + 2;
+    a->width = (size_t) ni + nd + 2*(size_t) ns + 2;
     /* A power-of-two table at most half full needs at most four
        slots per cell of capacity. Bound the retained native storage. */
     double per = (double) a->width * sizeof(double) + 4 * sizeof(int);
@@ -841,7 +832,7 @@ int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic,
             for (int j = 0; j < ni; j++) key[j] = ic[j][i];
             for (int j = 0; j < nd; j++) key[ni+j] = dc[j][i];
             key[ni+nd] = i+1;
-            xtx_zero(key+ni+nd+1, ns+1);
+            xtx_zero(key+ni+nd+1, 2*(xtx_len)ns+1);
             a->slot[s] = ++a->used;
         }
         double *totals = a->cells + (a->slot[s]-1)*a->width + ni+nd+1;
@@ -860,7 +851,12 @@ int xtx_patterns_add(xtx_patterns *a, int ni, const int *const *ic,
                 }
             }
         }
-        for (int j = 0; j < sums; j++) totals[j+1] += values[j][i];
+        double *errors = totals+ns+1;
+        for (int j = 0; j < sums; j++) {
+            double residual;
+            totals[j+1] = xtx_two_sum(totals[j+1],values[j][i],&residual);
+            errors[j] += residual;
+        }
     }
     return 1;
 }
@@ -877,7 +873,12 @@ void xtx_patterns_totals(const xtx_patterns *a, int ns, double *out)
 {
     if (ns != a->ns) xtx_error("wrong number of pattern sums");
     for (int i = 0; i < a->used; i++) {
-        const double *t = a->cells+i*a->width+a->ni+a->nd+1;
-        for (int j = 0; j <= ns; j++) out[i+(xtx_len)j*a->used] = t[j];
+        const double *t = a->cells+i*a->width+a->ni+a->nd+1, *errors = t+ns+1;
+        out[i] = t[0];
+        for (int j = 1; j <= ns; j++) {
+            /* An overflow has no error to add: leave it as it is. */
+            double z = t[j]+errors[j-1];
+            out[i+(xtx_len)j*a->used] = isfinite(z) ? z : t[j];
+        }
     }
 }

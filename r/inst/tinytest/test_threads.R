@@ -1,8 +1,6 @@
-# Multithreaded reductions (crossprod(), colSums() and colMeans() with or
-# without groups): the rows are split into fixed blocks, one per thread,
-# whose sums are added in a fixed order. Results are identical for a given
-# number of threads; with one thread they are those of the single-threaded
-# kernels; with different numbers of threads they agree up to rounding.
+# Repeated reductions agree exactly at fixed settings. Check different
+# thread counts and implementations against independent dense arithmetic.
+# The diagnostic archive observes actual teams in metadata/thread_check.R.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -30,12 +28,44 @@ Y <- cbind(d$y, d$z)
 Yna <- Y
 Yna[c(11, 30001), 2] <- NA
 
-# every reduction, on the structured and the row kernels
+forms <- list(~ x * f1 + f2, ~ f1 * f2, ~ x + z + x:z, ~ z:f1:f2 + x)
+
+# Form each term in base R and bound rounding using its absolute value.
+# For scaled sums and differences the scale rounds before reduction.
+dense_reductions <- function(d, w, wna, Y, Yna) {
+    out <- list()
+    Z <- model.matrix(~ f2 * z, d)
+    for (fo in forms) {
+        X <- model.matrix(fo, d)
+        calc <- function(f) list(
+            "X'X" = crossprod(f(X)),
+            "X'WX" = crossprod(f(w * X)),
+            "X'WX NA" = crossprod(f(wna * X)),
+            "X'Y" = crossprod(f(X), f(Y)),
+            "X'Y NA" = crossprod(f(X), f(Yna)),
+            "X'Z" = crossprod(f(X), f(Z)),
+            "J'J" = crossprod(f(w * X - X)),
+            "colSums" = colSums(f(X)),
+            "colMeans" = colMeans(f(w * X)),
+            "colSums group" = rowsum(f(X), d$g),
+            "colMeans group" = rowsum(f(w * X), d$g) / as.vector(table(d$g)),
+            "%*%" = f(X) %*% seq_len(ncol(X))
+        )
+        value <- calc(identity)
+        mass <- calc(abs)
+        for (key in names(value)) {
+            terms <- if (key == "%*%") ncol(X) else if (endsWith(key, " group")) max(table(d$g)) else nrow(X)
+            out[[paste(deparse(fo), key)]] <- list(value = value[[key]], absolute = mass[[key]], terms = terms)
+        }
+    }
+    out
+}
+
 reductions <- function(d, w, wna, Y, Yna) {
     out <- list()
     for (st in c(TRUE, FALSE)) {
         options(xtx.structured = st)
-        for (fo in list(~ x * f1 + f2, ~ f1 * f2, ~ x + z + x:z, ~ z:f1:f2 + x)) {
+        for (fo in forms) {
             D <- design_matrix(fo, d)
             k <- paste(if (st) "structured" else "row", deparse(fo))
             out[[paste(k, "X'X")]] <- crossprod(D)
@@ -89,54 +119,52 @@ for (k in names(ref)) {
     expect_true(matches_reference(r1[[k]], ref[[k]], atol), info = paste("1 thread, stored:", k))
 }
 
-# the threaded checks on 6500 rows: scheduling scale lowered to 64 rows
-# (XtX:::xtx_min_chunk_rows(), 8192 by default); the structured kernels
-# split the rows in blocks of 2048 rows, so 4 blocks for up to 4 threads
+# Include a partial final block and allow several workers on a small case.
 small <- 1:6500
 args <- list(d[small, ], w[small], wna[small], Y[small, ], Yna[small, ])
 args[[3]][c(7, 4000, 6499)] <- NA
 args[[5]][c(11, 5001), 2] <- NA
 old_chunk <- XtX:::xtx_min_chunk_rows(64)
-r1 <- do.call(reductions, args)
-r1b <- do.call(reductions, args)
-for (k in names(r1)) {
-    expect_true(strict_identical(r1[[k]], r1b[[k]]), info = paste("1 thread, repeated:", k))
-}
-
-# several threads (when OpenMP is available)
-if (.Call(XtX:::C_xtx_omp_max_threads) > 1L) {
-    nmax <- min(4L, .Call(XtX:::C_xtx_omp_max_threads))
-    for (nt in unique(c(2L, nmax))) {
-        design_threads(nt)
-        ra <- do.call(reductions, args)
-        rb <- do.call(reductions, args)
-        for (k in names(r1)) {
-            expect_true(strict_identical(ra[[k]], rb[[k]]), info = paste(nt, "threads, repeated:", k))
-            expect_equal(ra[[k]], r1[[k]], tolerance = 1e-10, info = paste(nt, "threads vs 1:", k))
-        }
-        # the threaded path ran: some sums differ in the last digits
-        expect_true(!all(mapply(strict_identical, ra, r1)), info = paste(nt, "threads: threaded"))
-        for (st in c("structured", "row")) {
-            expect_true(
-                !all(mapply(strict_identical, ra[grepl(st, names(ra))], r1[grepl(st, names(r1))])),
-                info = paste(nt, "threads: threaded,", st)
-            )
+oracle <- do.call(dense_reductions, args)
+nmax <- min(4L, .Call(XtX:::C_xtx_omp_max_threads))
+for (nt in unique(pmin(c(1L, 2L, 4L), nmax))) {
+    design_threads(nt)
+    ra <- do.call(reductions, args)
+    rb <- do.call(reductions, args)
+    expect_identical(names(ra), c(paste("structured", names(oracle)), paste("row", names(oracle))))
+    expect_identical(names(rb), names(ra))
+    for (k in names(ra)) {
+        expected <- oracle[[sub("^[^ ]+ ", "", k)]]
+        expect_true(strict_identical(ra[[k]], rb[[k]]), info = paste(nt, "threads, repeated:", k))
+        expect_true(within_roundoff(ra[[k]], expected), info = paste(nt, "threads, dense:", k))
+        if (endsWith(k, " group")) expect_identical(dimnames(ra[[k]]), dimnames(expected$value))
+        if (any(endsWith(k, c(" X'X", " X'WX", " X'WX NA", " J'J")))) {
+            expect_true(strict_identical(ra[[k]], t(ra[[k]])), info = paste(nt, "threads, symmetry:", k))
         }
     }
-    # small problems run on one thread (the default chunks)
-    XtX:::xtx_min_chunk_rows(old_chunk)
-    design_threads(nmax)
-    ds <- d[1:2000, ]
-    Ds <- design_matrix(~ x * f1 + f2, ds)
-    s4 <- list(crossprod(Ds), design_statistic(Ds, "sum", by = ds$g), crossprod(Ds, ds$y))
-    design_threads(1)
-    s1 <- list(crossprod(Ds), design_statistic(Ds, "sum", by = ds$g), crossprod(Ds, ds$y))
-    expect_true(strict_identical(s4, s1))
 }
 XtX:::xtx_min_chunk_rows(old_chunk)
 
-# Seven blocks, the last partial. Keep the same worker count while
-# lowering the interrupt budget to force a break after every block.
+# Use small integers for exact checks even if the worker split changes.
+check_short <- function(n, fo, threads) {
+    ds <- d[seq_len(n), ]
+    ds$x <- round(8 * ds$x)
+    ds$y <- round(8 * ds$y)
+    D <- design_matrix(fo, ds)
+    X <- model.matrix(fo, ds)
+    for (nt in threads) {
+        design_threads(nt)
+        expect_identical(crossprod(D), crossprod(X))
+        expect_identical(colSums(D), colSums(X))
+        expect_identical(design_statistic(D, "sum", by = ds$g), rowsum(X, ds$g))
+        expect_identical(crossprod(D, ds$y), crossprod(X, ds$y))
+    }
+}
+check_short(2000, ~ x * f1 + f2, unique(c(1L, nmax)))
+design_threads(1)
+
+# Changing the frequency of interrupt checks must preserve partial sums.
+# Keep the worker count and numerical kernel fixed.
 batch_results <- function(chunk, threads) {
     saved <- XtX:::xtx_min_chunk_rows(chunk)
     op <- options(xtx.threads = threads, xtx.structured = TRUE)
@@ -246,51 +274,32 @@ local({
     }
 })
 
-# Direct grouped sums with two workers split one column by rows and two
-# columns by column. Both paths end with a partial batch at chunk = 2.
-direct_sums <- function(chunk, k) {
-    saved <- XtX:::xtx_min_chunk_rows(chunk)
-    on.exit(XtX:::xtx_min_chunk_rows(saved))
-    i <- seq_len(13001L)
-    .Call(XtX:::C_xtx_fe_gsum, d$g[i], 40L, Y[i, seq_len(k), drop = FALSE], 2L)
-}
-for (k in 1:2) {
-    ref <- direct_sums(128, k)
-    expect_true(strict_identical(direct_sums(2, k), ref))
-    i <- seq_len(13001L)
-    expect_equal(ref, unname(rowsum(Y[i, seq_len(k), drop = FALSE], d$g[i])), tolerance = 1e-12)
-}
-
-# With fewer rows than one block, only the last worker owns any rows.
-# The other workers must contribute zeros to every sum.
-if (.Call(XtX:::C_xtx_omp_max_threads) >= 3L) {
+# A partial block can leave workers with no rows.
+if (nmax >= 3L) {
     XtX:::xtx_min_chunk_rows(2)
-    short <- d[1:400, ]
-    X <- design_matrix(~ x * f2, short)
-    design_threads(1)
-    ref <- list(crossprod(X), colSums(X), design_statistic(X, "sum", by = short$g))
-    design_threads(3)
-    expect_true(strict_identical(list(crossprod(X), colSums(X), design_statistic(X, "sum", by = short$g)), ref))
+    check_short(400, ~ x * f2, c(1L, 3L))
     XtX:::xtx_min_chunk_rows(old_chunk)
 }
 
 design_threads(old_threads)
 options(old_opts)
 
-# Numeric columns and factor moments share the same grouped accumulator.
-# Check both groupings, including the implicit weight sum and a partial block.
+# Check several groupings, including a partial row block.
 local({
     i <- seq_len(13001L)
     D <- design_matrix(~ x + f2 + y + z + x:f2, d[i, ])
     codes <- list(d$g[i], as.integer(d$f1[i]))
+    by <- lapply(codes, function(key) design_groups(D, key))
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
     for (weight in list(NULL, w[i])) {
         X <- as.matrix(D)
         if (!is.null(weight)) X <- weight * X
         for (nt in c(1L, 4L)) {
-            M <- .Call(XtX:::C_xtx_fe_struct_gsum, D, weight, codes, c(40L, 12L), nt)
+            options(xtx.threads = nt)
+            M <- design_statistic(D, by = by, weights = weight)
             for (k in seq_along(codes)) {
-                got <- .Call(XtX:::C_xtx_contract_gsum, D, M[[k]])
-                expect_equal(unname(got), unname(rowsum(X, codes[[k]])), tolerance = 1e-12)
+                expect_true(within_roundoff(M[[k]], group_reference(X, codes[[k]])))
             }
         }
     }

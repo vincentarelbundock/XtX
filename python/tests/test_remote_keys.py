@@ -33,15 +33,16 @@ def test_text_keys_compare_by_value(backend, collation):
         np.testing.assert_array_equal((d @ np.array([1, -1, 0, 0, 0])).sum(), -1)
         np.testing.assert_array_equal((d @ np.array([1, -1, 0, 0, 4])).sum(), 3)
         np.testing.assert_array_equal((d @ np.arange(5)).sum(), 11)
-        result = XtX.design_fuse(gram=lambda: d.crossprod(), rhs=lambda: d.T @ "x")
+        result = dict(gram=d.crossprod(), rhs=d.T @ "x")
         np.testing.assert_array_equal(result["gram"], np.diag(counts))
         np.testing.assert_array_equal(result["rhs"], [1, 6, 3, 5, 6])
         if backend == "duckdb":
             compound = XtX.design_statistic(d, "sum", by="s.f || ''")
             np.testing.assert_array_equal(compound.values, np.diag(counts))
-            with XtX.design_fuse(compress=True) as out:
-                out.output(gram=d.crossprod())
-            np.testing.assert_array_equal(out["gram"], np.diag(counts))
+            cells = XtX.design_cells(d, y=d.column("x"))
+            X = cells["X"]
+            np.testing.assert_array_equal(X.T @ (cells["n"][:, None] * X), np.diag(counts))
+            np.testing.assert_array_equal(X.T @ cells["totals"]["y"], [1, 6, 3, 5, 6])
 
 
 def test_driver_decimal_keys():

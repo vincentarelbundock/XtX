@@ -27,9 +27,8 @@ D <- design_matrix(fo, d)
 X <- as.matrix(D)
 w <- d$w
 
-## designs of numeric variables only, summed by group a few columns at a
-## time (every number of columns left over), the counts by column too:
-## each sum over its rows in row order, as rowsum() adds them
+## Grouped sums of completed entries, with independent dense references.
+## Include cancellation near zero and selections without the intercept.
 old_threads <- options(xtx.threads = 1)
 for (p in 1:9) {
     dn <- as.data.frame(matrix(rnorm(n * p), n, p))
@@ -39,13 +38,19 @@ for (p in 1:9) {
         Dk <- if (icpt) Dn else Dn[, -1L]
         Xk <- if (icpt) Xn else Xn[, -1L, drop = FALSE]
         info <- paste(p, "variables, intercept:", icpt)
-        expect_identical(unname(design_statistic(Dk, "sum", by = d$a)), unname(rowsum(Xk, d$a)), info = info)
-        expect_identical(unname(design_statistic(w * Dk, "sum", by = d$a)), unname(rowsum(w * Xk, d$a)), info = info)
-        expect_identical(
-            unname(design_statistic(Dk, "mean", by = d$a)),
-            unname(rowsum(Xk, d$a) / as.double(table(d$a))),
-            info = info
-        )
+        for (scale in list(NULL, w)) {
+            A <- if (is.null(scale)) Dk else scale * Dk
+            B <- if (is.null(scale)) Xk else scale * Xk
+            sums <- unname(design_statistic(A, "sum", by = d$a))
+            expect_identical(dim(sums), c(5L, ncol(Xk)), info = info)
+            for (j in 1:5) {
+                terms <- B[d$a == j, , drop = FALSE]
+                error <- abs(sums[j, ] - colSums(terms))
+                expect_true(all(error <= 4 * .Machine$double.eps * colSums(abs(terms))), info = info)
+            }
+            expect_identical(unname(design_statistic(A, "mean", by = d$a)),
+                             sums / as.double(table(d$a)), info = info)
+        }
     }
 }
 options(old_threads)
@@ -164,7 +169,7 @@ same(design_statistic(D1 - D, "mean", by = g), rowsum(X1 - X, d$a) / ng)
 same(design_statistic(D1 - D, "sum", by = g, weights = w), rowsum(w * (X1 - X), d$a))
 same(design_statistic(D1 - D, "mean", by = g, weights = w), rowsum(w * (X1 - X), d$a) / drop(rowsum(w, d$a)))
 expect_identical(colnames(design_statistic(D1 - D, "sum", by = g)), colnames(D))
-## a list of two groupings: one matrix each, from one pass
+## a list of two groupings: one matrix each
 L <- design_statistic(D, "sum", by = list(g, g2))
 expect_true(is.list(L))
 expect_identical(length(L), 2L)

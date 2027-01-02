@@ -67,3 +67,13 @@ w <- runif(nrow(X))
 expect_true(design_finite(w * X))
 expect_true(design_finite(w * X))
 expect_true(design_finite(X))
+
+## Finiteness is entrywise. Adding two finite rows can overflow, while
+## doubling either row genuinely produces a non-finite entry.
+huge <- data.frame(x = c(1e308, 1e308))
+for (D in list(design_matrix(~ 0 + x, huge), as_design(as.matrix(huge)))) {
+    expect_true(design_finite(D))
+    expect_true(design_finite(D - D))
+    expect_false(design_finite(2 * D))
+    expect_false(design_finite(D + D))
+}

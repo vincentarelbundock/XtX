@@ -7,7 +7,6 @@ s, the column sums X's w weights s w, and S X b, diag(S X V X'S) are s (X b) and
 
 from __future__ import annotations
 
-from ._graph import record
 
 from typing import Any
 
@@ -58,8 +57,9 @@ class RemoteScaled(_RemoteRows):
 
     * ``crossprod(weights=w)``: X' diag(s^2 w) X (the Gram matrix uses the squared scale);
     * ``T @ y``: X' diag(s) y (the transposed product uses the scale once);
-    * ``sum(weights=w)``: X' (s w); ``mean(weights=w)``: that over n (or the sum of ``w``); ``sum(axis=1)``,
-      ``mean(axis=1)``: lazy columns, ``s`` times those of ``D``;
+    * ``sum(weights=w)`` gives X' (s w). ``mean(weights=w)`` divides this by the sum of ``w``.
+      Without ``weights``, ``mean()`` divides the scaled sum by the row count.
+      ``sum(axis=1)`` and ``mean(axis=1)`` give lazy columns, ``s`` times those of ``D``.
     * ``@ b``: the column ``s * (D @ b)``; :func:`quadratic_diagonal`: diag(S X V X' S), from the
       products ``s * (X u)``, scaled before they are squared;
     * :func:`design_statistic`: also by group, and ``g.T @ S`` for a grouping ``g``, as in the sums of the scores
@@ -116,7 +116,6 @@ class RemoteScaled(_RemoteRows):
         # (as DOUBLE: a SQL condition or a BOOLEAN column is 0 or 1, and multiplies the scale)
         return RemoteColumn(self._base, [_sql_fn("double", "(%s)" % self._base._expr(w, "weights"))], (), vec=True)
 
-    @record
     def sum(self, axis: int = 0, *, weights: Any = None) -> Any:
         """Column sums X' (s weights) (axis=0), or row sums (axis=1, unweighted): the lazy column ``s * D.sum(axis=1)``."""
         if _reduction_axis(axis, weights) == 1:
@@ -126,7 +125,6 @@ class RemoteScaled(_RemoteRows):
             return self._base._colsums(None, self._s, False)
         return self._base._moments([self._s], w, False, response_gram=False)["xty"][:, 0]
 
-    @record
     def mean(self, axis: int = 0, *, weights: Any = None) -> Any:
         """Column means: X' (s weights) over n, or over the sum of the weights (as for a scaled design in memory); row
         means (axis=1): a lazy column."""
@@ -143,7 +141,6 @@ class RemoteScaled(_RemoteRows):
         col._label = [label] * col.k
         return col
 
-    @record
     def __matmul__(self, B: Any) -> RemoteColumn:
         """``S @ b``: the lazy column ``s * (D @ b)``."""
         return self._label(self._s * (self._base @ B), ".fitted")

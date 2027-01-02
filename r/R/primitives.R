@@ -40,7 +40,7 @@
 ##   exp log sqrt abs log1p expm1 log2 log10 cos sin tan floor ceiling sign
 ##                         (Math group; log(x, base) with a number or a
 ##                         column as base, as R: xtx_column_log())
-##   xtx_c_pmin xtx_c_pmax xtx_c_ifelse xtx_c_rowsums xtx_c_cbind xtx_c_col(x, j) xtx_ncols
+##   xtx_c_ifelse xtx_c_rowsums xtx_c_cbind xtx_c_col(x, j) xtx_ncols
 ##   xtx_c_const(like, value)
 ##   xtx_c_is_finite (NaN-safe) xtx_c_present (not NA or NaN: !is.na)
 ##   xtx_c_freeze(col, table) (computed once: remotely a projection node;
@@ -98,12 +98,7 @@
 ##   xtx_p_min_nonzero(x)       a lower bound on the non-zero entries (0 if none)
 ##   xtx_c_codes(codes, G)      a grouping as integer codes 1..G: grouped sums
 ##                            then return all G groups in code order, without
-##                            labels, from one-pass C kernels in memory
-##   xtx_p_colsums_groups(x, groups)
-##                            the column sums of a design in memory within
-##                            several coded groupings at once: a G x p matrix
-##                            per grouping, in one pass of the structured
-##                            kernel
+##                            labels, from checked transposes in memory
 ##   xtx_c_groupsums(col, groups)
 ##                            sums of col within each coded grouping: a G x k
 ##                            matrix each, as xtx_p_groupsum(), in one query
@@ -117,16 +112,14 @@
 ##   xtx_p_columns(x, cols)     the columns `cols` of X as a column (in memory
 ##                            a matrix; remotely a node, each column the
 ##                            expression of its term)
-##   xtx_p_quad(x, V)           rowSums((X V) * X), V p x p symmetric positive
-##                            semi-definite, as a column (remotely nodes)
+##   xtx_p_quad(x, V)           rowSums((X V) * X) for finite p x p V, as a
+##                            column (remotely nodes)
 ##   xtx_design_with(x, cols)   the design with the nodes of the columns of a
 ##                            list in its source, so that their SQL reads
 ##                            it; in memory x
 ##   xtx_p_colnorms(col)        Euclidean norms of the columns
 ##   xtx_nrows(x)              number of rows of a design or column
-##   xtx_p_subset(x, keep)      the design of the rows where the logical column
-##                            keep is TRUE (remotely also a DBI::SQL()
-##                            predicate); a new remote design
+##   xtx_p_subset(x, keep)      remote rows matching a logical column or SQL predicate
 ##   xtx_p_resolve(x, exprs, env)
 ##                            columns for the arguments of a fit (response,
 ##                            weights, offset, subset): column names, SQL(),
@@ -580,9 +573,6 @@ xtx_column_operand <- function(x) {
 
 #' @export
 Ops.xtx_column <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
     if (nargs() == 1L) {
         u <- unclass(e1)
@@ -611,6 +601,10 @@ Ops.xtx_column <- function(e1, e2) {
             stop(sprintf("`%s` is not supported for remote columns.", op), call. = FALSE)
         )
         return(xtx_column_name(xtx_column(u$frame, sql), u$cn))
+    }
+    if (op %in% c("-", "/") && xtx_is_column(e1) && xtx_is_column(e2)) {
+        out <- if (op == "-") xtx_group_center(e1, e2) else xtx_group_standardize(e1, e2)
+        if (!is.null(out)) return(out)
     }
     frame <- xtx_column_frame(e1, e2)
     ## a column of text against a string (the response of a remote frame
@@ -751,9 +745,6 @@ is.infinite.xtx_column <- function(x) {
 
 #' @export
 Math.xtx_column <- function(x, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, list(x, ...)))
-    }
     if (.Generic == "log") {
         return(xtx_column_log(x, ...))
     }
@@ -820,33 +811,8 @@ xtx_column_log <- function(x, base) {
     xtx_column(unclass(x)$frame, xtx_sql_log(con, "logb", xv, xtx_column_operand(as.double(base))))
 }
 
-## pmax/pmin with R's missing values: DuckDB's greatest() and least() skip
-## NULL and order NaN above every number, while in R an NA or NaN gives NA or
-## NaN (that of y where both are missing, as R's pmax takes the later
-## missing argument). NULLIF(v, NaN) is NULL where v is NA or NaN. With a
-## finite number on one side, the column is kept where it is missing or
-## beyond the number.
-xtx_c_pmax <- function(x, y) {
-    f <- xtx_column_frame(x, y)
-    if (is.null(f)) {
-        return(pmax(x, y))
-    }
-    xtx_column(f, xtx_sql_fn("greatest", xtx_column_arith(x), xtx_column_arith(y)))
-}
-
-xtx_c_pmin <- function(x, y) {
-    f <- xtx_column_frame(x, y)
-    if (is.null(f)) {
-        return(pmin(x, y))
-    }
-    xtx_column(f, xtx_sql_fn("least", xtx_column_arith(x), xtx_column_arith(y)))
-}
-
-## pmax where the inputs are never missing (qpr8): remotely DuckDB's
-## greatest(), which names each operand once and gives pmax wherever no
-## input is NA or NaN (it skips NULL). The CASE of xtx_c_pmax repeats its
-## operand, and fits nest it around eta inside the pnorm/dnorm macros,
-## which repeat their argument again (a small probit fit: 1.3 s -> 3.4 s).
+## When both inputs are known present, DuckDB's greatest() names each
+## operand once, avoiding repeated subexpressions in nested calls.
 xtx_fast_pmax <- function(x, y) {
     f <- xtx_column_frame(x, y)
     if (is.null(f)) {
@@ -1097,10 +1063,15 @@ xtx_p_mult <- function(x, B, select = FALSE) {
     B <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
     checkmate::assert_matrix(B, mode = "numeric", nrows = x$p, any.missing = FALSE, .var.name = "beta")
     checkmate::assert_true(all(is.finite(B)), .var.name = "all(is.finite(beta))")
-    storage.mode(B) <- "double"
+    xtx_remote_projection(x, xtx_sql_predict(x, B, select))
+}
+
+## Products and selected columns share the same scale and row dependencies.
+## The node needs only the generated expressions, never the coefficients.
+xtx_remote_projection <- function(x, pr) {
+    if (!length(pr$preds)) return(xtx_column(xtx_remote_unscaled(x), character()))
     stem <- xtx_node_stem("p", x)
-    nm <- paste0(stem, "_", seq_len(ncol(B)))
-    pr <- xtx_sql_predict(x, B, select)
+    nm <- paste0(stem, "_", seq_along(pr$preds))
     preds <- if (is.null(x$scale)) pr$preds else sprintf("(%s) * (%s)", pr$preds, x$scale)
     node <- xtx_node(
         "mult",
@@ -1109,30 +1080,19 @@ xtx_p_mult <- function(x, B, select = FALSE) {
         xtx_frame_nodes(x),
         xtx_sql_text(NULL, "items", NULL, preds, nm),
         pr$joins,
-        ref = list(design = x$id, B = B, scale = x$scale)
+        ref = list(scale = x$scale)
     )
     xtx_column(xtx_frame_add(xtx_remote_unscaled(x), node), xtx_sql_fn("column", nm))
 }
 
-## The columns `cols` of a design as a column: in memory those of the dense
-## matrix; remotely the node of the product with the unit vectors of
-## `cols`, each column written as the expression of its own term
-## (xtx_sql_predict() with `select`). As a product, a column would add
-## every other term of the design times zero: with p numeric variables, p
-## products and sums per column and row, in each scan that reads it (half
-## the time of the grouped sums of ten numeric columns over 1e6 rows in
-## DuckDB), and NaN at the rows where another variable is infinite.
+## Remote columns use their positions in the parent design. Each expression
+## reads only its own term, so an unrelated infinity cannot turn it into NaN.
 xtx_p_columns <- function(x, cols) {
     if (xtx_is_sub(x)) {
         return(xtx_p_columns(xtx_sub_of(x), xtx_sub_cols(x)[cols]))
     }
     if (inherits(x, "xtx_remote")) {
-        ## Build the selector directly, keeping order and repeated columns.
-        B <- matrix(0, nrow = x$p, ncol = length(cols))
-        if (length(cols)) {
-            B[cbind(cols, seq_along(cols))] <- 1
-        }
-        return(xtx_p_mult(x, B, select = TRUE))
+        return(xtx_remote_projection(x, xtx_sql_predict(x, positions = cols)))
     }
     if (identical(x$path, "dense")) {
         return(as.matrix(x)[, cols, drop = FALSE])
@@ -1147,59 +1107,47 @@ xtx_p_columns <- function(x, cols) {
         return(out)
     }
     if (xtx_is_comb(x)) {
-        out <- xtx_p_columns(x$design, cols)
-        dn <- dimnames(out)
-        if (!is.null(x$scale)) {
-            out <- x$scale * out
-        }
-        if (!is.null(x$design2)) {
-            y <- xtx_p_columns(x$design2, cols)
-            out <- out + (if (is.null(x$scale2)) y else x$scale2 * y)
-        }
-        dimnames(out) <- dn
-        return(out)
+        return(xtx_comb_values(x, function(d) xtx_p_columns(d, cols)))
     }
     out <- .Call(C_xtx_fill, x, cols, 1L)
     dimnames(out) <- list(rownames(x), colnames(x)[cols])
     out
 }
 
+## Each projection rounds before the final sum, even for nonsymmetric V.
+## Raw matrices supply a dense buffer. Designs keep their scales and
+## selected positions at the row reader, including repeated columns.
 xtx_p_quad <- function(x, V) {
-    if (xtx_is_sub(x)) {
-        return(quadratic_diagonal(x, V))
+    if (xtx_is_remote(x)) return(xtx_remote_quad(x, V))
+    if (!nrow(x) || !ncol(x)) return(numeric(nrow(x)))
+    if (!is.double(V)) storage.mode(V) <- "double"
+    default <- identical(getOption("matprod"), "default") && !is.object(V)
+    P <- xtx_unsub(x)
+    q <- NULL
+    if (default && is.matrix(x) && !is.object(x)) {
+        if (!is.double(x)) storage.mode(x) <- "double"
+        q <- .Call(C_xtx_dense_quad, x, V, design_threads())
+    } else if (default && !is.matrix(x) && jac_kernel_ok(P, dense = TRUE)) {
+        cols <- xtx_sub_cols(x)
+        g <- xtx_projection_groups(P, cols, xtx_row_cost(P)^2)
+        q <- .Call(C_xtx_jac_quad, P, cols, V, g$first, design_threads())
+        if (!is.null(g)) q <- q[g$map]
     }
-    if (!inherits(x, "xtx_remote")) {
-        J <- as_jac(x)
-        storage.mode(V) <- "double"
-        if (!jac_kernel_ok(J)) {
-            return(xtx_dense_quad(xtx_jac_matrix(J), V))
-        }
-        ## A plain design within the bounds of the structured kernels: its
-        ## dense columns through a triangular matrix product by blocks of
-        ## rows, its factors through tables (xtx_struct_quad()). Its cost
-        ## per row is small next to hashing a row, so it computes every
-        ## row and does not search for identical rows. The row kernel
-        ## below costs the square of the entries of each row, which is
-        ## fine for a few factor levels and several times slower than the
-        ## dense computation for numeric variables: it uses the groups of
-        ## identical rows when they pay.
-        st <- xtx_struct_single(J)
-        ## Preserve the structured kernel's cancellation of skew-symmetric
-        ## entries before multiplication when V is nonsymmetric.
-        if (!is.null(st) && !(xtx_quad_sparse_rows(st$design) && .Call(C_xtx_symmetric, V)) && xtx_safe_product(V)) {
-            q <- if (xtx_struct_ok(st$design)) xtx_struct_quad(st$design, V)
-            if (!is.null(q)) {
-                if (!is.null(st$scale)) {
-                    q <- st$scale^2 * q
-                }
-                if (xtx_all_finite(q)) return(q)
-            }
-        }
-        g <- xtx_dedup_groups(J, cost = xtx_row_cost(J)^2)
-        q <- .Call(C_xtx_jac_predict, J, NULL, NULL, V, if (is.null(g)) NULL else g$first, design_threads())$diag_xvxt
-        return(if (is.null(g)) q else q[g$map])
+    native <- !is.null(q)
+    if (native) {
+        if (!.Call(C_xtx_missing_cells, q, FALSE)) return(q)
+        rows <- which(is.na(q))
+    } else {
+        q <- numeric(nrow(x))
+        rows <- seq_len(nrow(x))
     }
-    xtx_remote_quad(x, V)
+    xtx_sub_blocks(x, rows, function(r, X, pos) {
+        host <- rowSums((X %*% V) * X)
+        ## For checked rows R resolves only NA versus NaN.
+        take <- !native | is.na(host)
+        q[r[take]] <<- host[take]
+    })
+    q
 }
 
 ## A column subset needs only its small eigendecomposition. xtx_p_mult()
@@ -1298,9 +1246,9 @@ xtx_sql_macros <- function(D, family) {
 
 ## Codes are integers 1..G (remotely a lookup). Grouped sums with coded
 ## groups return all G groups in code order (zeros for empty groups),
-## without labels, and use one-pass C kernels in memory (src/fe.c).
+## without labels. In memory each grouping uses a checked transpose.
 xtx_c_codes <- function(codes, G) {
-    if (!xtx_is_column(codes)) {
+    if (typeof(codes) != "integer" && !xtx_is_column(codes)) {
         codes <- as.integer(codes)
     }
     structure(list(codes = codes, G = as.integer(G)), class = "xtx_codes")
@@ -1321,12 +1269,7 @@ xtx_codes_query <- function(codes, cols) {
 xtx_p_groupsum <- function(col, group) {
     G <- group$G
     if (!xtx_is_column(col) && !xtx_is_column(group$codes)) {
-        ## (the kernel takes a vector as one column: no copy of a double)
-        W <- col
-        if (!is.double(W)) {
-            storage.mode(W) <- "double"
-        }
-        return(.Call(C_xtx_fe_gsum, group$codes, G, W, design_threads()))
+        return(xtx_p_checked_sums(col, group))
     }
     res <- xtx_codes_query(list(group$codes), col)
     k <- xtx_ncols(col)
@@ -1416,52 +1359,93 @@ xtx_ct_matrix <- function(ct, nr, nc) {
     M
 }
 
-## Column sums of a design in memory, x, possibly scaled (s * x), within the
-## coded groups of a list of xtx_c_codes(): one G x p matrix per grouping.
-xtx_p_colsums_groups <- function(x, groups) {
-    ## the plain design and its row scale
-    w <- NULL
-    D <- x
-    if (xtx_is_comb(x)) {
-        if (!is.null(x$design2)) {
-            stop("A combination of two designs has no grouped sums here.", call. = FALSE)
+## Dot completed entries with the weights or a constant one. An explicit
+## row scale has already rounded each entry before this product.
+## R exposes groups as rows and an ungrouped total as a vector.
+xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
+    d <- dim(x)
+    n <- if (is.null(d)) length(x) else d[1L]
+    p <- if (length(d) > 1L) d[2L] else 1L
+    G <- group$G %||% 1L
+    design <- xtx_is_any_design(x)
+    direct <- if (design) jac_kernel_ok(xtx_unsub(x), dense = TRUE) else is.double(x) || p == 1L
+    if (!n || !p) {
+        S <- matrix(0, G, p)
+    } else if (direct) {
+        if (!design) {
+            if (is.object(x)) x <- unclass(x)
+            if (!is.double(x)) storage.mode(x) <- "double"
         }
-        D <- x$design
-        s <- x$scale
-        w <- if (is.null(s)) {
-            NULL
-        } else if (is.double(s) && length(s) == nrow(D) && is.null(attributes(s))) {
-            s
-        } else {
-            rep_len(as.double(s), nrow(D))
+        S <- xtx_crossprod_kernel(if (design) x else list(dense = x), weights, group$codes, G)
+        if (p == 1L || G == 1L) dim(S) <- c(G, p) else S <- .Call(C_xtx_transpose, S)
+        S <- xtx_replay_sums(x, S, group$codes, weights)
+    } else {
+        ## Convert integer and logical matrices or expand unsupported
+        ## designs one column at a time, keeping matrix missing-value rules.
+        S <- matrix(0, G, p)
+        for (j in seq_len(p)) {
+            column <- if (design) xtx_p_columns(x, j) else .subset(x, seq_len(n), j, drop = FALSE)
+            S[, j] <- xtx_p_checked_sums(column, group, weights)
         }
     }
-    xtx_gsums_memory(D, w, groups)
+    if (!is.null(group)) return(S)
+    out <- S[1L, ]
+    names(out) <- colnames(x)
+    out
 }
 
-## xtx_p_colsums_groups() of a plain design D scaled by w (NULL for 1): one
-## pass of the structured kernel for all groupings when it applies
-## (xtx_fe_struct_gsum), else the row kernels.
-xtx_gsums_memory <- function(D, w, groups) {
-    G <- vapply(groups, function(g) g$G, 1L)
-    codes <- lapply(groups, function(g) g$codes)
-    if (xtx_colsums_struct_ok(D, G)) {
-        M <- .Call(C_xtx_fe_struct_gsum, D, w, codes, as.integer(G), design_threads())
-        return(lapply(M, function(m) .Call(C_xtx_contract_gsum, D, m)))
+## Only R can decide which NA or NaN survives. Replay just those cells.
+## Sparse weights store zero-based row indices. An absent row contributes
+## nothing, whereas a stored zero still multiplies a missing value.
+xtx_replay_sums <- function(x, S, codes, weights = NULL, rows = NULL) {
+    if (!.Call(C_xtx_missing_cells, S, FALSE)) return(S)
+    if (!is.null(codes)) codes <- xtx_plain_codes(codes)
+    if (is.null(rows) && xtx_is_any_design(x)) {
+        return(xtx_missing_replay(S, x, list(weights), function(S, r) {
+            if (is.null(r)) return(xtx_replay_columns(x, S, codes, weights))
+            xtx_replay_columns(x[r, , drop = FALSE], S, codes[r], weights[r])
+        }))
     }
-    one <- w %||% rep(1, nrow(D))
-    J <- as_jac(D)
-    lapply(seq_along(groups), function(k) {
-        if (jac_kernel_ok(J)) {
-            t(xtx_crossprod_kernel(J, matrix(one, ncol = 1L), codes[[k]], G[k]))
-        } else {
-            .Call(C_xtx_fe_gsum, codes[[k]], G[k], one * as.matrix(D), design_threads())
-        }
-    })
+    xtx_replay_columns(x, S, codes, weights, rows)
 }
 
-xtx_colsums_struct_ok <- function(D, G) {
-    xtx_struct_ok(D) && .Call(C_xtx_gsum_fits, D, as.integer(G))
+## The missing cells of the sums S by group, by base R.
+xtx_replay_columns <- function(x, S, codes, weights = NULL, rows = NULL) {
+    observed_groups <- unique(codes)
+    if (!is.null(rows)) rows <- rows + 1L
+    design <- xtx_is_any_design(x)
+    for (j in seq_len(ncol(S))) {
+        bad <- is.na(S[, j])
+        if (!any(bad)) next
+        column <- if (design) xtx_p_columns(x, j) else if (is.matrix(x)) x[, j, drop = FALSE] else x
+        if (!is.null(rows)) column <- if (is.matrix(column)) column[rows, , drop = FALSE] else column[rows]
+        if (!is.null(weights)) column <- column * weights
+        if (is.null(codes)) {
+            S[1L, j] <- if (is.matrix(column)) base::colSums(column) else sum(column)
+        } else {
+            observed <- base::rowsum(column, codes, reorder = FALSE)
+            at <- match(which(bad), observed_groups)
+            S[bad, j] <- ifelse(is.na(at), 0, observed[at, 1L])
+        }
+    }
+    S
+}
+
+## A finite average can have an overflowing total. For those cells,
+## divide both the total and count by a power of two at least as large
+## as the width. The checked dot keeps the scale separate from each entry.
+xtx_checked_mean <- function(x, total, count, group = NULL, rows = FALSE) {
+    count <- as.double(count)
+    out <- total / count
+    bad <- is.infinite(total)
+    if (!any(bad)) return(out)
+    width <- if (rows) ncol(x) else NROW(x)
+    a <- 2^-ceiling(log2(width))
+    w <- rep.int(a, width)
+    scaled <- if (rows) xtx_p_mult(x, w) else xtx_p_checked_sums(x, group, w)
+    bad <- bad & is.finite(scaled)
+    out[bad] <- (scaled / (count * a))[bad]
+    out
 }
 
 ## ---- more column functions (requested by the GLM work) ----
@@ -1487,9 +1471,6 @@ xtx_c_const <- function(like, value) {
 
 ## is.finite, NaN-safe (in DuckDB, NaN = NaN and NaN > 0 are true)
 xtx_c_is_finite <- function(x) {
-    if (!xtx_is_column(x)) {
-        return(is.finite(x))
-    }
     xtx_column(
         unclass(x)$frame,
         xtx_sql_fn("isfinite", unclass(x)$sql),
@@ -1498,24 +1479,10 @@ xtx_c_is_finite <- function(x) {
     )
 }
 
-## TRUE where x is not missing, FALSE where it is NA or NaN (NULL remotely);
-## infinite values count as present (= !is.na(x); was xtx_c_notnan, renamed
-## in tapx: it never tested NaN alone.) Never NA, so that !xtx_c_present(x)
-## counts the missing values. (In memory one pass in C for a plain vector.)
-## Remotely, a column of the data as it is stored (s."v", a column of a
-## key) that is not double cannot be NaN, and may not be
-## numeric at all: only IS NOT NULL (isnan() would not take text). A double
-## column, or any other expression, is NaN-checked as well.
+## A remote value is present unless it is NULL or NaN. Text,
+## integer and logical columns need only the NULL check.
 xtx_c_present <- function(x) {
-    if (!xtx_is_column(x)) {
-        if (is.null(attributes(x)) && (is.double(x) || is.integer(x) || is.logical(x))) {
-            return(.Call(C_xtx_notnan, x))
-        }
-        return(!is.na(x))
-    }
     sql <- unclass(x)$sql
-    ## (by the type of the column: a logical column or a value stored as
-    ## text, integer or logical is never NaN)
     plain <- xtx_column_lgl(x) | !xtx_column_type(x) %in% c("", "double")
     one <- ifelse(plain, sprintf("(%s)", xtx_sql_fn("not_null", sql)), xtx_sql_fn("!", xtx_sql_fn("missing", sql)))
     xtx_column(unclass(x)$frame, one, notnull = TRUE, lgl = TRUE)
@@ -1696,7 +1663,11 @@ finite_rows <- function(x) {
     checkmate::assert_class(x, "xtx_matrix")
     J <- as_jac(x)
     if (!jac_kernel_ok(J)) {
-        return(unname(rowSums(!is.finite(as.matrix(x))) == 0))
+        out <- logical(nrow(x))
+        xtx_sub_blocks(x, seq_along(out), function(r, Xc, pos) {
+            out[r] <<- rowSums(!is.finite(Xc)) == 0
+        })
+        return(out)
     }
     .Call(C_xtx_jac_finite, J, design_threads())
 }
@@ -1715,26 +1686,22 @@ xtx_p_min_nonzero <- function(x) {
     if (inherits(x, "xtx_remote")) {
         return(0)
     }
-    terms <- xtx_terms(x)
-    out <- Inf
-    for (t in terms) {
-        d <- t$design
-        b <- if (kernel_ok(d)) {
-            .Call(C_xtx_min_nonzero, d)
-        } else {
-            X <- as.matrix(d)
-            a <- abs(X[X != 0 & is.finite(X)])
-            if (length(a)) min(a) else 1
-        }
-        s <- t$scale
-        if (!is.null(s)) {
-            a <- abs(s[s != 0 & is.finite(s)])
-            b <- b * (if (length(a)) min(a) else 1)
-        }
-        out <- min(out, b)
+    ## A sum can cancel, and a chain can underflow at any step.
+    if (!is.null(x$design2) || is.list(x$scale)) return(0)
+    d <- x[["design"]] %||% x
+    b <- if (kernel_ok(d)) {
+        .Call(C_xtx_min_nonzero, d)
+    } else {
+        X <- as.matrix(d)
+        a <- abs(X[X != 0 & is.finite(X)])
+        if (length(a)) min(a) else 1
     }
-    ## a sum of two designs can cancel to small values
-    if (length(terms) > 1L) 0 else out
+    s <- x$scale
+    if (!is.null(s)) {
+        a <- abs(s[s != 0 & is.finite(s)])
+        if (length(a)) b <- b * min(a)
+    }
+    b
 }
 
 ## The `y` of the qr() methods as a column of design x: in memory a finite
@@ -1766,20 +1733,9 @@ xtx_p_y <- function(x, y) {
 
 ## ---- rows of a design ----
 
-## The design of the rows where `keep` (a logical column, NA counting as
-## FALSE) is TRUE: x[keep, ] in memory; remotely, the same design with its
-## filter restricted: a new design, another row domain even when every row
-## is kept.
+## A remote row selection has its own filter and row identity even
+## when the predicate keeps every row.
 xtx_p_subset <- function(x, keep) {
-    if (xtx_is_sub(x)) {
-        return(xtx_sub(xtx_p_subset(xtx_sub_of(x), keep), xtx_sub_cols(x)))
-    }
-    if (!inherits(x, "xtx_remote")) {
-        if (xtx_is_column(keep)) {
-            stop("A remote column cannot select rows of a design in memory.", call. = FALSE)
-        }
-        return(x[if (is.logical(keep) && !anyNA(keep)) keep else !is.na(keep) & keep, ])
-    }
     if (inherits(keep, "SQL")) {
         keep <- xtx_column(x, as.character(keep))
     }

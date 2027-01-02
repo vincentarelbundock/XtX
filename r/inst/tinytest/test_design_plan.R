@@ -18,10 +18,8 @@ for (A in list(D, design_matrix(~ g*x, d), design_matrix(~g, d),
     p <- ncol(X)
     b <- rnorm(p)
     H <- crossprod(X, w * X)
-    Z <- design_fuse({
-        list(xty = crossprod(A, Y), xtwx = crossprod(A, w * A), diag_xtwx = gram_diagonal(A, w),
+    Z <- list(xty = crossprod(A, Y), xtwx = crossprod(A, w * A), diag_xtwx = gram_diagonal(A, w),
              scores = design_statistic(A, "sum", by = by, weights = Y[, 1L]))
-    })
     expect_equal(Z$xtwx, H)
     expect_equal(Z$xty, crossprod(X, Y))
     expect_equal(Z$diag_xtwx, diag(H))

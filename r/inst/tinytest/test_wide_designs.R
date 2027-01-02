@@ -73,7 +73,7 @@ expect_equal(
 ## Wide treatment-coded predictions give the same answer on a subset
 ## even when some levels are absent.
 d <- data.frame(f = factor(rep(1:130, 4)), x = rnorm(520))
-D <- design_matrix(~ x + f, d)
+D <- design_matrix(~ x + f, d, contrasts.arg = list(f = "contr.treatment"))
 p <- ncol(D)
 V <- crossprod(matrix(rnorm(p^2), p))
 q <- quadratic_diagonal(D, V)
@@ -87,7 +87,11 @@ q <- quadratic_diagonal(D, V)
 V[1L, 3L] <- 2^60
 V[3L, 1L] <- -2^60
 expect_identical(q, rep(1, nrow(D)))
-expect_identical(quadratic_diagonal(D, V), q)
+## The exact form is one on all rows. Where the indicator is one, the other
+## two terms cancel, and one is below the error.
+mass <- unname(1 + 2^61 * X[, 3L])
+for (A in list(X, design_matrix(X), D))
+    expect_true(within_contract(quadratic_diagonal(A, V), rep(1, nrow(X)), mass, 2 * p))
 
 ## A small independent perturbation can be above or below the QR rank
 ## threshold although the Gram matrix admits a Cholesky factor.
@@ -122,7 +126,7 @@ for (contrast in c("contr.treatment", "contr.helmert")) {
     b <- seq_len(ncol(D))
     expect_equal(D %*% b, unname(as.matrix(D) %*% b))
     B <- cbind(b, -b)
-    expect_equal(XtX:::xtx_struct_mult(D, B), unname(as.matrix(D) %*% B))
+    expect_equal(unname(D %*% B), unname(as.matrix(D) %*% B))
 }
 
 ## Products of designs too wide to build, under a memory limit: see that file.

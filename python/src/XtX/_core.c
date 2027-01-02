@@ -36,13 +36,9 @@
 #include <psapi.h>
 #else
 #include <dlfcn.h>
-#include <unistd.h>
 #endif
 #include "core/xtx_core.h"
 #include "core/xtx_accelerate.h"
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 #if defined(_MSC_VER)
 # define XTX_TLS __declspec(thread)
@@ -142,14 +138,14 @@ typedef void (*dgemv_t)(char *, int *, int *, double *, double *, int *, double 
 			double *, double *, int *);
 typedef void (*dsyrk_t)(char *, char *, int *, int *, double *, double *, int *, double *,
 			double *, int *);
-typedef void (*dtrmm_t)(char *, char *, char *, char *, int *, int *, double *, double *,
-			int *, double *, int *); /* (and dtrsm) */
+typedef void (*dtrsm_t)(char *, char *, char *, char *, int *, int *, double *, double *,
+			int *, double *, int *);
 typedef void (*dpotrf_t)(char *, int *, double *, int *, int *);
 
 static dgemm_t blas_dgemm;
 static dgemv_t blas_dgemv;
 static dsyrk_t blas_dsyrk;
-static dtrmm_t blas_dtrmm, blas_dtrsm;
+static dtrsm_t blas_dtrsm;
 static dpotrf_t lapack_dpotrf;
 
 void xtx_dgemm(const char *transa, const char *transb, int m, int n, int k,
@@ -176,15 +172,6 @@ void xtx_dsyrk(const char *uplo, const char *trans, int n, int k, double alpha,
 {
     int threads = accelerate_begin();
     blas_dsyrk((char *) uplo, (char *) trans, &n, &k, &alpha, (double *) A, &lda, &beta, C, &ldc);
-    accelerate_end(threads);
-}
-
-void xtx_dtrmm(const char *side, const char *uplo, const char *transa, const char *diag,
-	       int m, int n, double alpha, const double *A, int lda, double *B, int ldb)
-{
-    int threads = accelerate_begin();
-    blas_dtrmm((char *) side, (char *) uplo, (char *) transa, (char *) diag, &m, &n, &alpha,
-	       (double *) A, &lda, B, &ldb);
     accelerate_end(threads);
 }
 
@@ -344,8 +331,7 @@ static int load_blas(void)
     blas_dgemm = (dgemm_t) blas_pointer(capi, "dgemm");
     blas_dgemv = blas_dgemm ? (dgemv_t) blas_pointer(capi, "dgemv") : NULL;
     blas_dsyrk = blas_dgemv ? (dsyrk_t) blas_pointer(capi, "dsyrk") : NULL;
-    blas_dtrmm = blas_dsyrk ? (dtrmm_t) blas_pointer(capi, "dtrmm") : NULL;
-    blas_dtrsm = blas_dtrmm ? (dtrmm_t) blas_pointer(capi, "dtrsm") : NULL;
+    blas_dtrsm = blas_dsyrk ? (dtrsm_t) blas_pointer(capi, "dtrsm") : NULL;
     Py_DECREF(capi);
     if (!blas_dtrsm || !(mod = PyImport_ImportModule("scipy.linalg.cython_lapack"))) return -1;
     capi = PyObject_GetAttrString(mod, "__pyx_capi__");
@@ -409,7 +395,8 @@ static void do_sparse(void *v)
     int p = a->S->p;
     xtx_rows *R = xtx_rows_new(a->S, XTX_ROWS_FORMULAIC, NAN);
     xtx_jrows J;
-    xtx_jrows_init(&J, R, NULL, n, NULL, NULL, n);
+    xtx_scales none = {0};
+    xtx_jrows_init(&J, R, none, NULL, none, none);
     xtx_sparse *P = xtx_rows_sparse_count(&J, a->T, a->cp);
     a->nnz = a->cp[p];
     a->wide = a->wide || a->nnz > (int64_t) INT32_MAX || n > INT32_MAX;
@@ -437,30 +424,11 @@ static PyObject *owned_array(void *x, npy_intp len, int type)
     return out;
 }
 
-typedef struct { const sctx *S; double cap; xtx_scan *scans; int ok; } ok_job;
-static void do_ok(void *v) { ok_job *a = v; a->ok = xtx_core_struct_ok(a->S, a->cap, a->scans); }
-
-typedef struct { const sctx *S; const double *w, *Y; int K, T; double *G, *rhs; int ok; } gram_job;
-static void do_gram(void *v)
+typedef struct { const sctx *S; const double *cap; xtx_scan *scans; int ok; } ok_job;
+static void do_ok(void *v)
 {
-    gram_job *a = v;
-    if (a->rhs)
-	a->ok = xtx_core_struct_pair(a->S, a->w, a->Y, a->K, a->T, a->G, a->rhs);
-    else
-	xtx_core_struct_gram(a->S, a->w, a->Y, a->K, a->T, a->G);
-}
-
-typedef struct { const sctx *S; int G, Q; } rows_job;
-static void do_rows(void *v) { rows_job *a = v; a->Q = xtx_core_gsum_fits(a->S, 1, &a->G) ? xtx_core_gsum_rows(a->S) : -1; }
-
-typedef struct {
-    const sctx *S; const int *codes; int G; const double *w;
-    int T; double *mat;
-} gsum_job;
-static void do_gsum(void *v)
-{
-    gsum_job *a = v;
-    xtx_core_struct_gsum(a->S, 1, &a->codes, &a->G, a->w, a->T, &a->mat);
+    ok_job *a = v;
+    a->ok = a->cap ? xtx_core_struct_ok(a->S, *a->cap, a->scans) : xtx_core_rows_ok(a->S, a->scans);
 }
 
 /* ------------------------------------------------------------------------
@@ -471,21 +439,91 @@ static void do_gsum(void *v)
    take the object. It keeps the arrays that the terms point to.
    ------------------------------------------------------------------------ */
 
+/* The lifetime of an input is independent of its encoding. An array
+   with a WRITEABLE sibling is borrowed even if this view is read-only. */
+static int immutable_array(PyArrayObject *a)
+{
+    PyObject *owner = PyArray_BASE(a);
+    return PyArray_CheckExact(a) && owner && PyBytes_CheckExact(owner) &&
+        !PyArray_ISWRITEABLE(a) && PyArray_ISNOTSWAPPED(a) &&
+        PyArray_BYTES(a) == PyBytes_AS_STRING(owner) && PyArray_NBYTES(a) == PyBytes_GET_SIZE(owner);
+}
+
+/* The immutable bytes survive descriptor changes by the caller. Share
+   only these bytes, with shape, dtype and strides fixed for this reader. */
+static PyArrayObject *immutable_view(PyArrayObject *a, int ndim, npy_intp *dims, int type)
+{
+    PyObject *base = PyArray_BASE(a);
+    PyArrayObject *view = (PyArrayObject *) PyArray_New(&PyArray_Type, ndim, dims, type,
+        NULL, PyBytes_AS_STRING(base), 0, NPY_ARRAY_F_CONTIGUOUS, NULL);
+    if (!view) return NULL;
+    PyArray_CLEARFLAGS(view, NPY_ARRAY_WRITEABLE);
+    if (PyArray_SetBaseObject(view, Py_NewRef(base)) < 0) { Py_DECREF(view); return NULL; }
+    return view;
+}
+
+/* Workers use validated indices after releasing the GIL. Pin an
+   immutable payload with a private descriptor, or take a private copy. */
+static PyArrayObject *index_buffer(PyObject *source, int maxdim)
+{
+    PyArrayObject *a = (PyArrayObject *)source;
+    if (PyArray_CheckExact(source) && PyArray_TYPE(a) == NPY_INT32 && PyArray_NDIM(a) == 1 &&
+        PyArray_ISCARRAY_RO(a) && immutable_array(a))
+        return immutable_view(a, 1, PyArray_DIMS(a), NPY_INT32);
+    return (PyArrayObject *)PyArray_FromAny(source, PyArray_DescrFromType(NPY_INT32), 0, maxdim,
+            NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY, NULL);
+}
+
+/* Only immutable, contiguous buffers have reusable scans. Keep the
+   proof with its byte owner and numeric interpretation, independent of
+   any one design, slot number, encoding or row view. */
+typedef struct {
+    PyObject_HEAD
+    PyObject *owner;
+    int type;
+    xtx_scan facts;
+} buffer_scan;
+
+static void scan_dealloc(PyObject *self)
+{
+    Py_XDECREF(((buffer_scan *) self)->owner);
+    Py_TYPE(self)->tp_free(self);
+}
+
+static PyTypeObject ScanType = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "XtX._core.BufferScan",
+    .tp_basicsize = sizeof(buffer_scan),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_dealloc = scan_dealloc,
+};
+
+typedef struct {
+    PyArrayObject *array;  /* held in the native terms */
+    buffer_scan *scan;
+    int owned;
+    int domain;            /* legal code count, independent of contrast width */
+} input_buffer;
+
 typedef struct {
     sctx S;
     char *store;      /* the terms' component arrays (xtx_core_term_store()) */
-    PyObject *keep;   /* list of the arrays the terms point to */
     PyObject *terms;  /* the terms with these arrays, in tuples: a change of what the design was made from is none here */
+    input_buffer *buffers;
     int nvar;         /* the variables are 0 .. nvar - 1 */
+    /* Default-cap verdict for these terms and buffers. Negative for
+       borrowed storage, zero until successfully checked. */
+    int verdict, rows_ok;
 } design;
 
 static void design_free(design *D)
 {
+    if (D->buffers) for (int i = 0; i < D->nvar; i++) Py_XDECREF(D->buffers[i].scan);
+    PyMem_Free(D->buffers);
     PyMem_Free(D->S.t);
     D->S.t = NULL;
     PyMem_Free(D->store);
     D->store = NULL;
-    Py_CLEAR(D->keep);
     Py_CLEAR(D->terms);
 }
 
@@ -503,12 +541,50 @@ static PyArrayObject *as_array(PyObject *o, int type, int fortran, int ndmin)
     return a;
 }
 
-/* (the design holds the array from here on: `a` stays valid) */
-static int keep(design *D, PyArrayObject *a)
+/* Normalize a source view once while binding (new reference). Arrays that just
+   happen to contain the same values must remain distinct. A map's width
+   participates in its key because it bounds the destination columns. */
+static PyArrayObject *binding_array(PyObject *cache, PyObject *source, int type, int width)
 {
-    int r = PyList_Append(D->keep, (PyObject *) a);
-    Py_DECREF(a);
-    return r;
+    int numeric = type == NPY_FLOAT64, map = width >= 0;
+    PyArrayObject *a = (PyArrayObject *) source;
+    int array = PyArray_CheckExact(source);
+    if (!map && array && PyArray_TYPE(a) == type && PyArray_ISNOTSWAPPED(a) &&
+        (numeric ? PyArray_ISFARRAY_RO(a) : PyArray_ISCARRAY_RO(a)))
+        return as_array(source, type, numeric, numeric ? 2 : 1);
+
+    PyObject *key;
+    if (array && PyArray_NDIM(a) <= 2) {
+        int d = PyArray_NDIM(a);
+        key = Py_BuildValue("iiNOnnnn", type, width, PyLong_FromVoidPtr(PyArray_DATA(a)), PyArray_DESCR(a),
+            (Py_ssize_t) (d ? PyArray_DIM(a, 0) : -1), (Py_ssize_t) (d ? PyArray_STRIDE(a, 0) : 0),
+            (Py_ssize_t) (d == 2 ? PyArray_DIM(a, 1) : -1), (Py_ssize_t) (d == 2 ? PyArray_STRIDE(a, 1) : 0));
+    } else {
+        key = Py_BuildValue("iiN", type, width, PyLong_FromVoidPtr(source));
+    }
+    if (!key) return NULL;
+    PyObject *found = PyDict_GetItemWithError(cache, key);
+    if (found || PyErr_Occurred()) {
+        Py_DECREF(key);
+        return (PyArrayObject *) Py_XNewRef(found);
+    }
+    if (!map) {
+        a = as_array(source, type, numeric, numeric ? 2 : 1);
+    } else {
+        a = index_buffer(source, 0);
+        if (a) {
+            const int *index = (const int *) PyArray_DATA(a);
+            int valid = PyArray_NDIM(a) == 1 && PyArray_SIZE(a) <= INT_MAX;
+            for (npy_intp i = 0; valid && i < PyArray_SIZE(a); i++) valid = index[i] < width;
+            if (!valid) {
+                Py_CLEAR(a);
+                PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+            }
+        }
+    }
+    if (a && PyDict_SetItem(cache, key, (PyObject *) a) < 0) Py_CLEAR(a);
+    Py_DECREF(key);
+    return a;
 }
 
 /* Steals `item`, NULL after an error. */
@@ -519,12 +595,10 @@ static int put(PyObject *tuple, Py_ssize_t i, PyObject *item)
     return 0;
 }
 
-static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
+static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObject *cache)
 {
     D->S.t = NULL;
     D->store = NULL;
-    D->keep = PyList_New(0);
-    if (!D->keep) return -1;
     if (!PyList_Check(terms)) {
 	PyErr_SetString(PyExc_TypeError, "terms must be a list");
 	return -1;
@@ -590,87 +664,130 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms)
 	    }
 	    kind = PyUnicode_AsUTF8(PyTuple_GET_ITEM(comp, 0));
 	    if (!kind) return -1;
-	    var = (int) PyLong_AsLong(PyTuple_GET_ITEM(comp, 1));
-	    if (var == -1 && PyErr_Occurred()) return -1;
-	    if (var < 0 || var == INT_MAX) {
+	    long id = PyLong_AsLong(PyTuple_GET_ITEM(comp, 1));
+	    if (id == -1 && PyErr_Occurred()) return -1;
+	    int factor = !strcmp(kind, "f");
+	    if (id < 0 || id >= INT_MAX || (!factor && strcmp(kind, "n")) ||
+	        PyTuple_GET_SIZE(comp) != (factor ? 4 : 3)) {
 		PyErr_SetString(PyExc_ValueError, "invalid term component");
 		return -1;
 	    }
+	    var = (int) id;
 	    if (var >= D->nvar) D->nvar = var + 1;
-	    if (kind[0] == 'f') {
-		PyObject *codes_o, *cm_o;
-		if (!PyArg_ParseTuple(comp, "siOO", &kind, &var, &codes_o, &cm_o)) return -1;
-		PyArrayObject *codes = as_array(codes_o, NPY_INT32, 0, 1);
+	    if (factor) {
+		PyObject *encoding = PyTuple_GET_ITEM(comp, 3);
+		int mapped = PyTuple_Check(encoding), fnc = -1;
+		if (mapped) {
+		    PyObject *map;
+		    if (!PyArg_ParseTuple(encoding, "Oi", &map, &fnc)) return -1;
+		    if (fnc < 0) {
+			PyErr_SetString(PyExc_ValueError, "invalid contrast map");
+			return -1;
+		    }
+		    encoding = map;
+		}
+		PyArrayObject *codes = binding_array(cache, PyTuple_GET_ITEM(comp, 2), NPY_INT32, -1);
 		if (!codes) return -1;
 		if (PyArray_SIZE(codes) != n) {
 		    Py_DECREF(codes);
 		    PyErr_SetString(PyExc_ValueError, "one code per row");
 		    return -1;
 		}
-		const int *cp = (const int *) PyArray_DATA(codes);
-		if (keep(D, codes) < 0) return -1;
-		if (PyTuple_Check(cm_o)) {
-		    /* (map, ncols): an index map (int32, -1 for no column) */
-		    PyObject *map_o;
-		    int fnc;
-		    if (!PyArg_ParseTuple(cm_o, "Oi", &map_o, &fnc)) return -1;
-		    /* (a copy: the kernels write where the map says) */
-		    PyArrayObject *map = (PyArrayObject *) PyArray_FromAny(map_o, PyArray_DescrFromType(NPY_INT32), 0, 0,
-			NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY, NULL);
-		    if (!map) return -1;
-		    if (PyArray_NDIM(map) != 1 || fnc < 0) {
-			Py_DECREF(map);
-			PyErr_SetString(PyExc_ValueError, "invalid contrast map");
-			return -1;
-		    }
-		    int nrc = (int) PyArray_DIM(map, 0);
-		    const int *mp = (const int *) PyArray_DATA(map);
-		    for (int a = 0; a < nrc; a++)
-			if (mp[a] >= fnc) {
-			    Py_DECREF(map);
-			    PyErr_SetString(PyExc_ValueError, "invalid contrast map");
-			    return -1;
-			}
-		    if (keep(D, map) < 0 ||
-			put(kept, c, Py_BuildValue("siO(Oi)", "f", var, (PyObject *) codes, (PyObject *) map, fnc)) < 0) return -1;
-		    xtx_core_term_factor_map(T, var, 1, cp, 0, mp, nrc, fnc);
-		    continue;
-		}
-		PyArrayObject *cm = as_array(cm_o, NPY_FLOAT64, 1, 2);
-		if (!cm) return -1;
-		if (PyArray_NDIM(cm) != 2) {
+		PyArrayObject *cm = binding_array(cache, encoding, mapped ? NPY_INT32 : NPY_FLOAT64, fnc);
+		if (!cm) { Py_DECREF(codes); return -1; }
+		if (!mapped && (PyArray_NDIM(cm) != 2 || PyArray_DIM(cm, 0) > INT_MAX ||
+		                PyArray_DIM(cm, 1) > INT_MAX)) {
 		    Py_DECREF(cm);
+		    Py_DECREF(codes);
 		    PyErr_SetString(PyExc_ValueError, "a contrast must be a matrix");
 		    return -1;
 		}
-		int nrc = (int) PyArray_DIM(cm, 0), fnc = (int) PyArray_DIM(cm, 1);
-		const double *cmp = (const double *) PyArray_DATA(cm);
-		if (keep(D, cm) < 0 ||
-		    put(kept, c, Py_BuildValue("siOO", "f", var, (PyObject *) codes, (PyObject *) cm)) < 0) return -1;
-		xtx_core_term_factor(T, var, 1, cp, 0, cmp, nrc, fnc);
+		/* Index maps are private. A numeric contrast can still have
+		   a writable sibling, even with immutable group membership. */
+		if (!mapped && !immutable_array(cm)) D->verdict = -1;
+		const int *cp = (const int *) PyArray_DATA(codes);
+		const void *table = PyArray_DATA(cm);
+		int nrc = (int) PyArray_DIM(cm, 0);
+		if (!mapped) fnc = (int) PyArray_DIM(cm, 1);
+		/* O lets the tuple retain each array on success. Drop our
+		   references unconditionally, including on allocation failure. */
+		PyObject *part = mapped
+		    ? Py_BuildValue("siO(Oi)", "f", var, (PyObject *) codes, (PyObject *) cm, fnc)
+		    : Py_BuildValue("siOO", "f", var, (PyObject *) codes, (PyObject *) cm);
+		Py_DECREF(cm);
+		Py_DECREF(codes);
+		if (put(kept, c, part) < 0) return -1;
+		if (mapped) xtx_core_term_factor_map(T, var, 1, cp, 0, table, nrc, fnc);
+		else xtx_core_term_factor(T, var, 1, cp, 0, table, nrc, fnc);
 	    } else {
-		PyArrayObject *x = as_array(PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, 1, 2);
+		PyArrayObject *x = binding_array(cache, PyTuple_GET_ITEM(comp, 2), NPY_FLOAT64, -1);
 		if (!x) return -1;
-		int nnc = PyArray_NDIM(x) == 2 ? (int) PyArray_DIM(x, 1) : 1;
-		if (PyArray_DIM(x, 0) != n) {
+		npy_intp nnc = PyArray_NDIM(x) == 2 ? PyArray_DIM(x, 1) : 1;
+		if (PyArray_DIM(x, 0) != n || nnc > INT_MAX) {
 		    Py_DECREF(x);
 		    PyErr_SetString(PyExc_ValueError, "one value per row");
 		    return -1;
 		}
 		const double *xp = (const double *) PyArray_DATA(x);
-		if (keep(D, x) < 0 || put(kept, c, Py_BuildValue("siO", "n", var, (PyObject *) x)) < 0) return -1;
-		xtx_core_term_numeric(T, var, xp, nnc);
+		PyObject *part = Py_BuildValue("siO", "n", var, (PyObject *) x);
+		Py_DECREF(x);
+		if (put(kept, c, part) < 0) return -1;
+		xtx_core_term_numeric(T, var, xp, (int) nnc);
 	    }
 	}
 	xtx_core_term_end(T);
-	if (T->kc < 0 || T->ns < 0 || (long long) T->kc * T->ns != count) {
+	/* A large level grid can disable structured arithmetic even when
+	   the encoded term has only a few columns. Check its output width
+	   independently and leave the sentinel intact for the row reader. */
+	double kc = T->kc, ns = T->ns;
+	if (T->L < 0) {
+	    kc = ns = 1;
+	    for (int f = 0; f < T->nf; f++) kc *= T->fnc[f];
+	    for (int j = 0; j < T->nn; j++) ns *= T->nnc[j];
+	}
+	if (kc > INT_MAX / 2 || ns > INT_MAX / 2 || kc * ns != count) {
 	    PyErr_SetString(PyExc_ValueError, "a term's components do not make its count of columns");
 	    return -1;
 	}
     }
-    if (next == p) return 0;
-    PyErr_SetString(PyExc_ValueError, "terms must cover each column once in order");
-    return -1;
+    if (next != p) {
+        PyErr_SetString(PyExc_ValueError, "terms must cover each column once in order");
+        return -1;
+    }
+    if (!D->nvar) return 0;
+    D->buffers = PyMem_Calloc(D->nvar, sizeof(input_buffer));
+    if (!D->buffers) { PyErr_NoMemory(); return -1; }
+    /* Each slot must identify exactly one view before any scan can
+       be reused, including within a single call. */
+    for (int k = 0; k < D->S.nt; k++) {
+        PyObject *comps = PyTuple_GET_ITEM(PyTuple_GET_ITEM(D->terms, k), 2);
+        for (Py_ssize_t j = 0; j < PyTuple_GET_SIZE(comps); j++) {
+            PyObject *c = PyTuple_GET_ITEM(comps, j);
+            input_buffer *slot = D->buffers + PyLong_AsLong(PyTuple_GET_ITEM(c, 1));
+            PyArrayObject *a = (PyArrayObject *) PyTuple_GET_ITEM(c, 2);
+            if (!D->S.t[k].count && PyTuple_GET_SIZE(c) == 3) continue;
+            PyArrayObject *b = slot->array;
+            if (b && (PyArray_DATA(a) != PyArray_DATA(b) || PyArray_TYPE(a) != PyArray_TYPE(b) ||
+                      PyArray_SIZE(a) != PyArray_SIZE(b))) {
+                PyErr_SetString(PyExc_ValueError, "One variable must refer to one input buffer");
+                return -1;
+            }
+            /* A partition can have multiple encodings, all over the same levels. */
+            if (PyTuple_GET_SIZE(c) == 4) {
+                PyObject *cm = PyTuple_GET_ITEM(c, 3);
+                if (PyTuple_Check(cm)) cm = PyTuple_GET_ITEM(cm, 0);
+                int domain = (int) PyArray_DIM((PyArrayObject *) cm, 0);
+                if (b && slot->domain != domain) {
+                    PyErr_SetString(PyExc_ValueError, "One factor must have one code domain");
+                    return -1;
+                }
+                slot->domain = domain;
+            }
+            slot->array = a;
+            slot->owned = (!b || slot->owned) && immutable_array(a);
+        }
+    }
+    return 0;
 }
 
 typedef struct {
@@ -684,16 +801,50 @@ static void design_dealloc(PyObject *self)
     Py_TYPE(self)->tp_free(self);
 }
 
+/* Supply or receive one scan handle per slot. No host-provided numbers
+   are trusted. Recheck the exact byte owner and dtype on every binding.
+   Shape and encoding can change because facts describe the full buffer. */
+static int design_scans(design *D, PyObject *scans)
+{
+    if (scans && (!PyList_CheckExact(scans) || PyList_GET_SIZE(scans) < D->nvar)) {
+        PyErr_SetString(PyExc_TypeError, "Expected one validation slot per design variable");
+        return -1;
+    }
+    for (int i = 0; i < D->nvar; i++) {
+        input_buffer *b = &D->buffers[i];
+        PyObject *old = scans ? PyList_GET_ITEM(scans, i) : Py_None;
+        if (old != Py_None) {
+            buffer_scan *s = (buffer_scan *) old;
+            if (!b->owned || Py_TYPE(old) != &ScanType || s->owner != PyArray_BASE(b->array)
+                    || s->type != PyArray_TYPE(b->array)) {
+                PyErr_SetString(PyExc_ValueError, "Validation does not belong to this input buffer");
+                return -1;
+            }
+            b->scan = (buffer_scan *) Py_NewRef(old);
+        } else if (b->owned) {
+            b->scan = (buffer_scan *) ScanType.tp_alloc(&ScanType, 0);
+            if (!b->scan) return -1;
+            b->scan->owner = Py_NewRef(PyArray_BASE(b->array));
+            b->scan->type = PyArray_TYPE(b->array);
+            if (scans && PyList_SetItem(scans, i, Py_NewRef(b->scan)) < 0) return -1;
+        } else if (b->array) D->verdict = -1;
+    }
+    return 0;
+}
+
 static PyObject *design_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
     Py_ssize_t n;
     int p;
-    PyObject *terms;
+    PyObject *terms, *scans = NULL;
     if (kwargs && PyDict_GET_SIZE(kwargs)) { PyErr_SetString(PyExc_TypeError, "Design(n, p, terms)"); return NULL; }
-    if (!PyArg_ParseTuple(args, "niO", &n, &p, &terms)) return NULL;
+    if (!PyArg_ParseTuple(args, "niO|O", &n, &p, &terms, &scans)) return NULL;
     py_design *self = (py_design *) type->tp_alloc(type, 0);
     if (!self) return NULL;
-    if (design_build(&self->D, n, p, terms) < 0) { Py_DECREF(self); return NULL; }
+    PyObject *cache = PyDict_New();
+    int status = cache ? design_build(&self->D, n, p, terms, cache) : -1;
+    Py_XDECREF(cache);
+    if (status < 0 || design_scans(&self->D, scans) < 0) { Py_DECREF(self); return NULL; }
     return (PyObject *) self;
 }
 
@@ -766,43 +917,20 @@ static int a_design(PyObject *o, void *out)
 	PyErr_Format(PyExc_TypeError, "expected a _core.Design, not %s", Py_TYPE(o)->tp_name);
 	return 0;
     }
-    *(const design **) out = &((py_design *) o)->D;
+    *(design **) out = &((py_design *) o)->D;
     return 1;
 }
 
 static int optional_design(PyObject *o, void *out)
 {
     if (o != Py_None) return a_design(o, out);
-    *(const design **) out = NULL;
+    *(design **) out = NULL;
     return 1;
 }
 
 static int threads_of(int requested)
 {
     return requested > 0 ? requested : 1;
-}
-
-/* An optional float64 matrix with n rows (NULL for None): Fortran order. */
-static int optional_matrix(PyObject *o, Py_ssize_t n, PyArrayObject **out, int *K)
-{
-    *out = NULL;
-    *K = 0;
-    if (o == Py_None) return 0;
-    PyArrayObject *a = as_array(o, NPY_FLOAT64, 1, 1);
-    if (!a) return -1;
-    if (!PyArray_NDIM(a) || PyArray_DIM(a, 0) != n) {
-	Py_DECREF(a);
-	PyErr_SetString(PyExc_ValueError, "one row per row of the design");
-	return -1;
-    }
-    if (PyArray_NDIM(a) == 2 && PyArray_DIM(a, 1) > INT_MAX) {
-	Py_DECREF(a);
-	PyErr_SetString(PyExc_OverflowError, "too many response columns");
-	return -1;
-    }
-    *K = PyArray_NDIM(a) == 2 ? (int) PyArray_DIM(a, 1) : 1;
-    *out = a;
-    return 0;
 }
 
 /* ------------------------------------------------------------------------
@@ -813,7 +941,7 @@ static PyObject *py_fill(PyObject *self, PyObject *args)
 {
     int nthreads;
     PyObject *out = NULL;
-    const design *D;
+    design *D;
     if (!PyArg_ParseTuple(args, "O&i", a_design, &D, &nthreads)) return NULL;
     Py_ssize_t n = D->S.n;
     int p = D->S.p;
@@ -836,7 +964,7 @@ static PyObject *py_sparse(PyObject *self, PyObject *args)
 {
     int wide = 0, nthreads = 1;
     PyObject *indptr = NULL, *indices = NULL, *data = NULL;
-    const design *D;
+    design *D;
     sparse_job job = {0};
     if (!PyArg_ParseTuple(args, "O&|pi", a_design, &D, &wide, &nthreads)) return NULL;
     int p = D->S.p;
@@ -867,173 +995,44 @@ fail_py:
     return NULL;
 }
 
+/* A NULL cap requests row validation without admitting any tables. */
+static int structural_verdict(design *D, const double *cap)
+{
+    if (!cap && (D->verdict > 0 || D->rows_ok)) return 1;
+    if (cap && *cap == XTX_TABLE_CAP && D->verdict > 0) return D->verdict;
+    xtx_scan *scans = PyMem_Calloc(D->nvar > 0 ? D->nvar : 1, sizeof(xtx_scan));
+    if (!scans) { PyErr_NoMemory(); return -1; }
+    /* Keep the shared cache under the GIL. The kernel only writes to
+       call-local scans while other threads can use the same design. */
+    for (int i = 0; i < D->nvar; i++)
+        if (D->buffers[i].scan) scans[i] = D->buffers[i].scan->facts;
+    ok_job job = {&D->S, cap, scans, 0};
+    int status = run_core(do_ok, &job);
+    if (status == 0) for (int i = 0; i < D->nvar; i++)
+        if (D->buffers[i].scan && scans[i].state) D->buffers[i].scan->facts = scans[i];
+    PyMem_Free(scans);
+    if (status == 0 && !D->verdict) {
+        if (!cap) D->rows_ok = job.ok;
+        else if (*cap == XTX_TABLE_CAP) D->verdict = job.ok;
+    }
+    return status < 0 ? -1 : job.ok;
+}
+
 static PyObject *py_struct_ok(PyObject *self, PyObject *args)
 {
     double cap;
-    const design *D;
-    xtx_scan *scans = NULL;
-    int ok = 0;
+    design *D;
     if (!PyArg_ParseTuple(args, "O&d", a_design, &D, &cap)) return NULL;
-    scans = (xtx_scan *) PyMem_Calloc(D->nvar > 0 ? D->nvar : 1, sizeof(xtx_scan));
-    if (!scans) { PyErr_NoMemory(); goto fail; }
-    ok_job job = {&D->S, cap, scans, 0};
-    if (run_core(do_ok, &job) < 0) goto fail;
-    ok = job.ok;
-    PyMem_Free(scans);
-    return PyLong_FromLong(ok);
-fail:
-    PyMem_Free(scans);
-    return NULL;
+    int ok = structural_verdict(D, &cap);
+    return ok < 0 ? NULL : PyLong_FromLong(ok);
 }
 
-static PyObject *py_gram(PyObject *self, PyObject *args)
+static PyObject *py_rows_ok(PyObject *self, PyObject *arg)
 {
-    int nthreads, K, pair = 0;
-    PyObject *w_o, *Y_o, *out = NULL, *rhs = NULL;
-    PyArrayObject *w = NULL, *Y = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&OOi|p", a_design, &D, &w_o, &Y_o, &nthreads, &pair)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto fail;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
-    }
-    if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
-    if (!pair && (K > INT_MAX - p || K > INT_MAX - D->S.nt)) {
-	PyErr_SetString(PyExc_OverflowError, "too many response columns");
-	goto fail;
-    }
-    int width = pair ? p : p + K;
-    npy_intp dims[2] = {width, width};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    if (pair) {
-	dims[1] = K;
-	rhs = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-	if (!rhs) goto fail;
-    }
-    {
-	const double *wp = w ? (const double *) PyArray_DATA(w) : NULL;
-	const double *Yp = Y ? (const double *) PyArray_DATA(Y) : NULL;
-	double *G = (double *) PyArray_DATA((PyArrayObject *) out);
-	double *B = rhs ? (double *) PyArray_DATA((PyArrayObject *) rhs) : NULL;
-	gram_job job = {&D->S, wp, Yp, K, threads_of(nthreads), G, B, 1};
-	if (run_core(do_gram, &job) < 0) goto fail;
-	if (!job.ok) {
-	    Py_CLEAR(rhs);
-	    Py_SETREF(out, Py_NewRef(Py_None));
-	}
-    }
-    Py_XDECREF(w);
-    Py_XDECREF(Y);
-    return rhs ? Py_BuildValue("NN", out, rhs) : out;
-fail:
-    Py_XDECREF(w);
-    Py_XDECREF(Y);
-    Py_XDECREF(rhs);
-    Py_XDECREF(out);
-    return NULL;
-}
-
-typedef struct { const sctx *S; const double *w; int T; double *out; } gdiag_job;
-static void do_gram_diag(void *v) { gdiag_job *a = v; xtx_core_gram_diag(a->S, a->w, a->T, a->out); }
-
-/* gram_diag(design, w, nthreads): diag(X' diag(w) X). */
-static PyObject *py_gram_diag(PyObject *self, PyObject *args)
-{
-    int nthreads;
-    PyObject *w_o, *out = NULL;
-    PyArrayObject *w = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&Oi", a_design, &D, &w_o, &nthreads)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    npy_intp dim = p;
-    out = PyArray_EMPTY(1, &dim, NPY_FLOAT64, 0);
-    if (!out) goto done;
-    gdiag_job job = {&D->S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
-		     (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_gram_diag, &job) < 0) Py_CLEAR(out);
-done:
-    Py_XDECREF(w);
-    return out;
-}
-
-typedef struct { const sctx *A, *B; const double *w; int T, ok; double *out; } cross_job;
-static void do_cross(void *v)
-{
-    cross_job *a = v;
-    a->ok = xtx_core_cross(a->A, a->B, a->w, XTX_TABLE_CAP, a->T, a->out);
-}
-
-/* cross(design, design2, w, nthreads): X' diag(w) Y, or None when the
-   core prefers the row entries. */
-static PyObject *py_cross(PyObject *self, PyObject *args)
-{
-    int nthreads;
-    PyObject *w_o, *out = NULL;
-    PyArrayObject *w = NULL;
-    const design *A, *B;
-    if (!PyArg_ParseTuple(args, "O&O&Oi", a_design, &A, a_design, &B, &w_o, &nthreads)) return NULL;
-    Py_ssize_t n = A->S.n;
-    if (B->S.n != n) { PyErr_SetString(PyExc_ValueError, "designs of different sizes"); return NULL; }
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    npy_intp dims[2] = {A->S.p, B->S.p};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto done;
-    cross_job job = {&A->S, &B->S, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads), 0,
-		     (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_cross, &job) < 0) Py_CLEAR(out);
-    else if (!job.ok) { Py_DECREF(out); out = Py_NewRef(Py_None); }
-done:
-    Py_XDECREF(w);
-    return out;
-}
-
-static PyObject *py_gsum(PyObject *self, PyObject *args)
-{
-    int G, nthreads;
-    PyObject *codes_o, *w_o, *out = NULL;
-    PyArrayObject *w = NULL, *codes = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&OiOi", a_design, &D, &codes_o, &G, &w_o, &nthreads)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    codes = as_array(codes_o, NPY_INT32, 0, 1);
-    if (!codes) goto done;
-    if (PyArray_SIZE(codes) != n) { PyErr_SetString(PyExc_ValueError, "one code per row"); goto done; }
-    const int *c = (const int *) PyArray_DATA(codes);
-    for (Py_ssize_t i = 0; i < n; i++)
-	if (c[i] < 1 || c[i] > G) { PyErr_SetString(PyExc_ValueError, "group codes must be in 1..G"); goto done; }
-    if (w_o != Py_None) {
-	w = as_array(w_o, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    rows_job rj = {&D->S, G, 0};
-    if (run_core(do_rows, &rj) < 0) goto done;
-    if (rj.Q < 0) { out = Py_NewRef(Py_None); goto done; }
-    npy_intp dims[2] = {rj.Q, G};
-    out = PyArray_ZEROS(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto done;
-    gsum_job job = {&D->S, c, G, w ? (const double *) PyArray_DATA(w) : NULL, threads_of(nthreads),
-		    (double *) PyArray_DATA((PyArrayObject *) out)};
-    if (run_core(do_gsum, &job) < 0) Py_CLEAR(out);
-done:
-    Py_XDECREF(codes);
-    Py_XDECREF(w);
-    return out;
+    design *D;
+    if (!a_design(arg, &D)) return NULL;
+    int ok = structural_verdict(D, NULL);
+    return ok < 0 ? NULL : PyBool_FromLong(ok);
 }
 
 static PyObject *py_all_finite(PyObject *self, PyObject *args)
@@ -1051,37 +1050,109 @@ static PyObject *py_all_finite(PyObject *self, PyObject *args)
     return PyBool_FromLong(ok);
 }
 
-/* The joint rows of one or two designs: a Design, or (design, scale, design2,
-   scale2, columns), row i being scale[i] x1_i + scale2[i] x2_i, a scale None or
-   one number per row, and the selected columns 0-based int32, or None for all. */
+/* A single multiplier needs no heap metadata. Hold each converted array
+   through run_core, preserving the data pointers of native float64 views. */
 typedef struct {
-    const design *D, *D2;    /* D2: NULL for one design */
+    xtx_scales data;
+    xtx_operand single;
+    PyObject *owner;
+} py_scales;
+
+static int row_scales(py_scales *s, PyObject *value, Py_ssize_t n)
+{
+    if (value == Py_None) return 0;
+    /* A tuple of numbers is still a single vector. Only tuples of
+       ndarrays denote successive multiplications. */
+    int sequence = PyTuple_Check(value) && PyTuple_GET_SIZE(value) &&
+                   PyArray_Check(PyTuple_GET_ITEM(value, 0));
+    Py_ssize_t count = sequence ? PyTuple_GET_SIZE(value) : 1;
+    if (count > INT_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "too many row scales");
+        return -1;
+    }
+    xtx_operand *items = &s->single;
+    if (count > 1) {
+        s->owner = PyTuple_New(count);
+        if (!s->owner) return -1;
+        items = PyMem_Calloc((size_t)count, sizeof(*items));
+        if (!items) { PyErr_NoMemory(); return -1; }
+    }
+    s->data = (xtx_scales){items, (int)count};
+    for (int i = 0; i < count; i++) {
+        PyObject *v = sequence ? PyTuple_GET_ITEM(value, i) : value;
+        if (sequence && !PyArray_Check(v)) {
+            PyErr_SetString(PyExc_TypeError, "expected a tuple of row scale arrays");
+            return -1;
+        }
+        PyArrayObject *a = as_array(v, NPY_FLOAT64, 0, 1);
+        if (!a) return -1;
+        if (count == 1) s->owner = (PyObject *)a;
+        else PyTuple_SET_ITEM(s->owner, i, (PyObject *)a);
+        npy_intp size = PyArray_SIZE(a);
+        if ((size != 1 && size != n) ||
+            (PyArray_NDIM(a) == 2 && PyArray_DIM(a, 0) != 1 && PyArray_DIM(a, 1) != 1)) {
+            PyErr_SetString(PyExc_ValueError, "expected a scalar or one scale per row");
+            return -1;
+        }
+        items[i] = (xtx_operand){PyArray_DATA(a), size};
+    }
+    return 0;
+}
+
+static void scales_free(py_scales *s)
+{
+    if (s->data.count > 1) PyMem_Free((void *)s->data.items);
+    Py_XDECREF(s->owner);
+}
+
+/* The argument tuple pins both native designs. The scale sequences in
+   (design, scale, design2, scale2, columns[, outer]) apply to each
+   operand first and then to the sum. Columns are zero-based or None. */
+typedef struct {
+    design *D, *D2;
     Py_ssize_t n;
-    int p;
-    PyArrayObject *s, *s2, *cols;
+    int p, validated;
+    PyArrayObject *cols;
+    py_scales left, right, outer;
 } jspec;
 
 static void jspec_free(jspec *J)
 {
-    Py_XDECREF(J->s); Py_XDECREF(J->s2); Py_XDECREF(J->cols);
+    scales_free(&J->left);
+    scales_free(&J->right);
+    scales_free(&J->outer);
+    Py_XDECREF(J->cols);
 }
 
-static PyArrayObject *row_scale(PyObject *o, Py_ssize_t n)
+/* Both passes of the native scatter must see the same indices even
+   while the caller can mutate a NumPy view on another thread. */
+static PyArrayObject *column_selection(PyObject *cols, int p)
 {
-    PyArrayObject *s = as_array(o, NPY_FLOAT64, 0, 1);
-    if (s && PyArray_SIZE(s) != n) {
-	Py_CLEAR(s);
-	PyErr_SetString(PyExc_ValueError, "one scale per row");
+    PyArrayObject *a = (PyArrayObject *)PyArray_FromAny(cols,PyArray_DescrFromType(NPY_INT32),
+        1,1,NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY,NULL);
+    if (!a) return NULL;
+    if (PyArray_SIZE(a) > INT_MAX) {
+        Py_DECREF(a);
+        PyErr_SetString(PyExc_ValueError,"too many selected columns");
+        return NULL;
     }
-    return s;
+    const int *indices = (const int *)PyArray_DATA(a);
+    for (npy_intp i = 0; i < PyArray_SIZE(a); i++) {
+        if (indices[i] < 0 || indices[i] >= p) {
+            Py_DECREF(a);
+            PyErr_SetString(PyExc_IndexError,"column index out of range");
+            return NULL;
+        }
+    }
+    return a;
 }
 
 static int jspec_build(jspec *J, PyObject *spec)
 {
-    PyObject *s_o = Py_None, *s2_o = Py_None, *cols_o = Py_None;
+    PyObject *s_o = Py_None, *s2_o = Py_None, *cols_o = Py_None, *outer_o = Py_None;
     memset(J, 0, sizeof(*J));
     if (PyTuple_Check(spec)) {
-	if (!PyArg_ParseTuple(spec, "O&OO&OO", a_design, &J->D, &s_o, optional_design, &J->D2, &s2_o, &cols_o)) return -1;
+	if (!PyArg_ParseTuple(spec, "O&OO&OO|O", a_design, &J->D, &s_o, optional_design, &J->D2, &s2_o, &cols_o, &outer_o)) return -1;
     } else if (!a_design(spec, &J->D)) return -1;
     J->n = J->D->S.n;
     J->p = J->D->S.p;
@@ -1089,37 +1160,46 @@ static int jspec_build(jspec *J, PyObject *spec)
 	PyErr_SetString(PyExc_ValueError, "designs of different sizes");
 	return -1;
     }
-    if (s_o != Py_None && !(J->s = row_scale(s_o, J->n))) return -1;
-    if (s2_o != Py_None && !(J->s2 = row_scale(s2_o, J->n))) return -1;
-    if (cols_o != Py_None) {
-	J->cols = as_array(cols_o, NPY_INT32, 0, 1);
-	if (!J->cols) return -1;
-	const int *c = (const int *) PyArray_DATA(J->cols);
-	for (npy_intp k = 0; k < PyArray_SIZE(J->cols); k++)
-	    if (c[k] < 0 || c[k] >= J->p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); return -1; }
+    if (row_scales(&J->left, s_o, J->n) < 0 ||
+        row_scales(&J->right, s2_o, J->n) < 0 ||
+        row_scales(&J->outer, outer_o, J->n) < 0) return -1;
+    if (cols_o != Py_None && !(J->cols = column_selection(cols_o, J->p))) return -1;
+    return 0;
+}
+
+/* A product may use the full unscaled base once its weight has been
+   resolved in C. Derive any proof from the actual buffers, never from
+   a caller's flag. The two sides may share one call-local verdict. */
+static int product_base(jspec *x, const jspec *other)
+{
+    if (!x->n || !x->p || x->D2 || x->cols || !xtx_product_range_needed(&x->D->S)) return 0;
+    if (other && !other->cols && !other->D2 && other->D == x->D)
+        x->validated = other->validated;
+    else {
+        int ok = structural_verdict(x->D, NULL);
+        if (ok < 0) return -1;
+        x->validated = ok > 0;
     }
     return 0;
 }
 
-/* Build the row representation within the current core allocation arena. */
-static void jspec_rows(const jspec *A, xtx_jrows *J)
+/* A product constructs full row entries only if its selected view needs them. */
+static void jspec_rows(const jspec *A, xtx_jrows *J, int product)
 {
-    xtx_rows *R = xtx_rows_new(&A->D->S, XTX_ROWS_FORMULAIC, NAN);
-    xtx_rows *R2 = A->D2 ? xtx_rows_new(&A->D2->S, XTX_ROWS_FORMULAIC, NAN) : NULL;
-    xtx_jrows_init(J, R, A->s ? (const double *) PyArray_DATA(A->s) : NULL, A->n,
-                   R2, A->s2 ? (const double *) PyArray_DATA(A->s2) : NULL, A->n);
+    xtx_rows *(*make)(const sctx *, int, double) = product ? xtx_rows_for_product : xtx_rows_new;
+    xtx_rows *R = make(&A->D->S, XTX_ROWS_FORMULAIC, NAN);
+    xtx_rows *R2 = A->D2 ? make(&A->D2->S, XTX_ROWS_FORMULAIC, NAN) : NULL;
+    xtx_jrows_init(J, R, A->left.data, R2, A->right.data, A->outer.data);
+    J->validated = A->validated;
 }
 
-/* The row-entry kernels (xtx_rows_*), for designs the structured kernels
-   decline: the entries of each row in formulaic's order of products, a
-   missing code as NaN.  One entry point, rows(op, spec, ...), spec the joint
-   rows (jspec) with every column: op 0 X B, 1 X' W
-   (by group when grp is given), 2 X' diag(w) X, 3 diag(X V X'), 4 whether
-   each row's entries are finite, 5 the dense matrix, 6
-   diag(X' diag(w) X) (w None for ones). */
+/* rows(op, spec, ...) keeps formulaic's order of products and reads
+   missing codes as NaN. Ops 0 X B, 1 X' W (W None for ones, optionally
+   grouped), 3 diag(X V X') and 6 diag(X' diag(w) X) accept selections.
+   Ops 4 row finiteness and 5 dense expansion take all columns. */
 typedef struct {
     const jspec *X;
-    int op, K, G, T;
+    int op, product, K, G, T;
     const double *A;
     const int *grp;
     void *out;
@@ -1130,58 +1210,67 @@ typedef struct {
 static xtx_len factor_groups(const sctx *S, int **ids, int **first)
 {
     if (S->n <= 1 || S->n > INT_MAX) return 0;
-    const int *codes[SMAXC];
-    int levels[SMAXC], k = 0, size = 1;
+    xtx_partition axes[SMAXC];
+    int k = 0;
     for (int t = 0; t < S->nt; t++) {
         const sterm *T = &S->t[t];
         if (T->nn) return 0;
         for (int f = 0; f < T->nf; f++) {
-            int L = T->nrc[f], j = 0;
-            if (T->adj[f] || L < 1) return 0;
-            while (j < k && codes[j] != T->code[f]) j++;
-            if (j < k) {
-                if (levels[j] != L) return 0;
-                continue;
-            }
-            if (k == SMAXC || size > S->n / 2 / L) return 0;
-            size *= L;
-            codes[k] = T->code[f];
-            levels[k++] = L;
+            xtx_partition axis = xtx_membership(T,f,S->n);
+            int j = 0;
+            while (j < k && !xtx_same_partition(axes[j],axis)) j++;
+            if (j < k) continue;
+            if (k == SMAXC || axis.domain < 1) return 0;
+            axes[k++] = axis;
         }
     }
     if (!k) return 0;
-    *ids = xtx_alloc(S->n, sizeof(int));
-    return xtx_code_groups(k, codes, levels, S->n, size, ids, first);
-}
-
-static void predict_rows(const jspec *X, const xtx_jrows *J, const double *V,
-                         int threads, double *q, const double *b, double *xb)
-{
-    int *ids = NULL, *first = NULL;
-    xtx_len m = X->s || X->D2 ? 0 : factor_groups(&X->D->S, &ids, &first);
-    xtx_rows_predict(J, m > 0 ? first : NULL, m > 0 ? m : X->n, V, threads, q, b, xb);
-    /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
-    if (m > 0) for (xtx_len i = X->n; i-- > 0;) {
-        q[i] = q[ids[i] - 1];
-        if (xb) xb[i] = xb[ids[i] - 1];
-    }
+    int size = xtx_grid_size(k,axes,(int)S->n/2);
+    if (!size) return 0;
+    *ids = xtx_alloc(S->n,sizeof(int));
+    return xtx_code_groups(k,axes,(int)S->n,size,ids,first,NULL);
 }
 
 static void do_rows_op(void *v)
 {
     rows_op_job *a = v;
-    xtx_len n = a->X->n;
     xtx_jrows J;
-    jspec_rows(a->X, &J);
+    jspec_rows(a->X, &J, a->product);
+    const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
+    int k = a->X->cols ? (int)PyArray_SIZE(a->X->cols) : J.p;
     switch (a->op) {
-    case 0: xtx_rows_mult(&J, NULL, n, a->A, a->K, a->T, (double *) a->out); break;
-    case 1: xtx_rows_crossprod(&J, NULL, n, a->A, a->K, a->grp, a->G, a->T, (double *) a->out); break;
-    case 2: xtx_rows_gram_sel(&J, NULL, 0, NULL, NULL, 0, NULL, n, a->A, NULL, 1, a->T, (double *) a->out); break;
-    case 3: predict_rows(a->X, &J, a->A, a->T, (double *) a->out, NULL, NULL); break;
+    case 0:
+        xtx_rows_project(&J, cols, k, NULL, J.n, a->A, a->K, a->T, (double *)a->out);
+        break;
+    case 1:
+        xtx_rows_crossprod(&J, cols, k, NULL, J.n, a->A, a->K, a->grp, a->G, a->T, (double *)a->out);
+        break;
+    case 3: {
+        int *ids = NULL, *first = NULL;
+        xtx_len m = cols || J.outer.count || J.scale[0].count || J.nd != 1 ? 0 :
+            factor_groups(&a->X->D->S, &ids, &first);
+        double *q = a->out;
+        xtx_rows_quad(&J, cols, k, m > 0 ? first : NULL, m > 0 ? m : J.n, a->A, a->T, q);
+        /* First-occurrence order means ids[i] - 1 <= i. Expand in place. */
+        if (m > 0) for (xtx_len i = J.n; i-- > 0;) q[i] = q[ids[i] - 1];
+        break;
+    }
     case 5: xtx_rows_dense(&J, a->T, (double *) a->out); break;
-    case 6: xtx_rows_gram_diag(&J, NULL, n, a->A, a->T, (double *) a->out); break;
+    case 6: xtx_rows_gram_diag(&J, cols, a->K, a->A, a->T, (double *) a->out); break;
     default: xtx_rows_finite(&J, a->T, (int *) a->out); break;
     }
+}
+
+/* Transpose products accept a column of codes as well as a vector.
+   Gram products require a vector. Both borrow the same pinned format. */
+static int product_groups(PyObject *codes, int maxdim, Py_ssize_t n, int *G, PyArrayObject **grp)
+{
+    if (codes == Py_None) { *G = 1; return 0; }
+    *grp = index_buffer(codes, maxdim);
+    if (!*grp) return -1;
+    if (PyArray_SIZE(*grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); return -1; }
+    if (*G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); return -1; }
+    return 0;
 }
 
 static PyObject *py_rows(PyObject *self, PyObject *args)
@@ -1191,38 +1280,42 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     PyArrayObject *A = NULL, *grp = NULL;
     jspec X;
     if (!PyArg_ParseTuple(args, "iOOOii", &op, &spec, &A_o, &grp_o, &G, &nthreads)) return NULL;
-    if (op < 0 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
+    if (op < 0 || op == 2 || op > 6) { PyErr_SetString(PyExc_ValueError, "unknown operation"); return NULL; }
     if (jspec_build(&X, spec) < 0) goto fail;
-    if (X.cols) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
+    if (X.cols && (op == 4 || op == 5)) { PyErr_SetString(PyExc_ValueError, "rows() takes every column"); goto fail; }
     Py_ssize_t n = X.n;
-    int p = X.p;
+    int p = X.cols ? (int)PyArray_SIZE(X.cols) : X.p;
     int K = 1;
     npy_intp dims[2] = {0, 0};
     int nd = 2, type = NPY_FLOAT64;
     if (op == 0 || op == 1) {
-	A = as_array(A_o, NPY_FLOAT64, 1, 1);
-	if (!A) goto fail;
-	K = PyArray_NDIM(A) == 2 ? (int) PyArray_DIM(A, 1) : 1;
-	if (op == 0 && PyArray_DIM(A, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row per column of the design"); goto fail; }
-	if (op == 1 && PyArray_DIM(A, 0) != n) { PyErr_SetString(PyExc_ValueError, "one row per row of the design"); goto fail; }
+        if (op == 0 || A_o != Py_None) {
+            A = as_array(A_o, NPY_FLOAT64, 1, 2);
+            if (!A) goto fail;
+            if (PyArray_NDIM(A) == 2 && PyArray_DIM(A, 1) > INT_MAX) {
+                PyErr_SetString(PyExc_ValueError, "too many right-hand sides");
+                goto fail;
+            }
+            K = PyArray_NDIM(A) == 2 ? (int) PyArray_DIM(A, 1) : 1;
+            if (PyArray_DIM(A, 0) != (op == 0 ? p : n)) {
+                PyErr_SetString(PyExc_ValueError, op == 0 ? "one row per column of the design" :
+                                                       "one row per row of the design");
+                goto fail;
+            }
+        }
 	if (op == 0) { dims[0] = n; dims[1] = K; }
 	else {
-	    if (grp_o != Py_None) {
-		grp = as_array(grp_o, NPY_INT32, 0, 1);
-		if (!grp) goto fail;
-		if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
-		if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
-	    } else G = 1;
+	    if (product_groups(grp_o, 2, n, &G, &grp) < 0) goto fail;
 	    dims[0] = p; dims[1] = (npy_intp) K * G;
 	}
-    } else if (op == 2 || op == 6) {
+    } else if (op == 6) {
 	if (A_o != Py_None) {
 	    A = as_array(A_o, NPY_FLOAT64, 0, 1);
 	    if (!A) goto fail;
 	    if (PyArray_SIZE(A) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
 	}
-	dims[0] = p; dims[1] = p;
-	if (op == 6) nd = 1;
+        K = p;
+        nd = 1; dims[0] = K;
     } else if (op == 3) {
 	A = as_array(A_o, NPY_FLOAT64, 1, 2);
 	if (!A) goto fail;
@@ -1238,8 +1331,11 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     }
     out = PyArray_EMPTY(nd, dims, type, 1);
     if (!out) goto fail;
-    {
-	rows_op_job job = {&X, op, K, G, threads_of(nthreads),
+    int product = op == 0 || op == 1 || op == 6;
+    if (product && (op != 1 || G) && K && !X.left.data.count && !X.outer.data.count &&
+        product_base(&X, NULL) < 0) goto fail;
+    if (p || (op != 1 && op != 6)) {
+	rows_op_job job = {&X, op, product, K, G, threads_of(nthreads),
 			   A ? (const double *) PyArray_DATA(A) : NULL,
 			   grp ? (const int *) PyArray_DATA(grp) : NULL,
 			   PyArray_DATA((PyArrayObject *) out)};
@@ -1257,86 +1353,13 @@ fail:
     return NULL;
 }
 
-static PyObject *py_gram_select_plan(PyObject *self, PyObject *args)
-{
-    double pp;
-    int na, nb;
-    if (!PyArg_ParseTuple(args, "dii", &pp, &na, &nb)) return NULL;
-    return PyBool_FromLong(xtx_gram_select(pp, na, nb));
-}
-
-static PyObject *py_large_groups(PyObject *self, PyObject *args)
-{
-    Py_ssize_t n;
-    int G;
-    if (!PyArg_ParseTuple(args, "ni", &n, &G)) return NULL;
-    return PyBool_FromLong(xtx_gram_large_groups(n, G));
-}
-
-static PyObject *py_gram_partition(PyObject *self, PyObject *args)
-{
-    int p, na, nb, G, use;
-    PyObject *codes, *weights;
-    if (!PyArg_ParseTuple(args, "iiiOiO", &p, &na, &nb, &codes, &G, &weights)) return NULL;
-    PyArrayObject *grp = as_array(codes, NPY_INT32, 0, 1), *w = NULL;
-    PyObject *out = NULL, *cuts = NULL, *order = NULL;
-    if (!grp) return NULL;
-    if (!xtx_gram_candidate(PyArray_SIZE(grp), p, na, nb, G)) goto skip;
-    int n = (int) PyArray_SIZE(grp);
-    if (weights != Py_None) {
-	w = as_array(weights, NPY_FLOAT64, 0, 1);
-	if (!w) goto done;
-	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto done; }
-    }
-    npy_intp len = G + 1;
-    cuts = PyArray_SimpleNew(1, &len, NPY_INT32);
-    if (!cuts) goto done;
-    int *ptr = PyArray_DATA((PyArrayObject *) cuts);
-    /* Groups.codes is writable. Both passes must see identical codes
-       even if another Python thread changes the original array. */
-    PyArrayObject *snapshot = (PyArrayObject *) PyArray_NewCopy(grp, NPY_CORDER);
-    if (!snapshot) goto done;
-    Py_DECREF(grp);
-    grp = snapshot;
-    const int *c = PyArray_DATA(grp);
-    const double *v = w ? PyArray_DATA(w) : NULL;
-    Py_BEGIN_ALLOW_THREADS
-    use = xtx_gram_counts(n, c, G, v, ptr);
-    Py_END_ALLOW_THREADS
-    if (!use) goto skip;
-    len = ptr[G];
-    order = PyArray_SimpleNew(1, &len, NPY_INT32);
-    if (!order) goto done;
-    int *rows = PyArray_DATA((PyArrayObject *) order);
-    Py_BEGIN_ALLOW_THREADS
-    xtx_gram_order(n, c, G, ptr, rows, 0);
-    Py_END_ALLOW_THREADS
-    out = PyTuple_Pack(2, order, cuts);
-    goto done;
-skip:
-    Py_INCREF(Py_None);
-    out = Py_None;
-done:
-    Py_DECREF(grp);
-    Py_XDECREF(w);
-    Py_XDECREF(cuts);
-    Py_XDECREF(order);
-    return out;
-}
-
-/* gram_sel(a, b, w, grp, G, nthreads): A[, ca]' diag(w) B[, cb] by the
-   row-entry kernels (xtx_rows_gram_sel()), per group with grp.  a, b: joint
-   rows and the selected columns (jspec); b
-   None: B = A, symmetric when a's cols are also b's (cols_b None with b
-   None).  w, grp: None or one value per row (grp int32, 1 .. G; another
-   value leaves the row out).  Returns na x nb, or G x na x nb with grp
-   (C order, each group's block an F-ordered na x nb matrix). */
+/* X' diag(w) Y, optionally by group. A missing Y uses the same view
+   of X, including its scales and selected columns. */
 typedef struct {
     jspec *A, *B;
     int na, nb, G, T;
-    Py_ssize_t n;
     const double *w;
-    const int *grp, *cb;  /* cb: other columns of A (B NULL), or NULL */
+    const int *grp;
     double *out;
 } gram_sel_job;
 
@@ -1348,7 +1371,7 @@ static void do_needed(void *v)
 {
     needed_job *a = v;
     xtx_jrows J;
-    jspec_rows(a->J, &J);
+    jspec_rows(a->J, &J, 0);
     xtx_rows_needed(&J, a->times, a->need);
 }
 
@@ -1370,105 +1393,27 @@ static PyObject *py_needed_terms(PyObject *self, PyObject *args)
     return out;
 }
 
-typedef struct {
-    jspec *design;
-    int p, k, m, square, threads;
-    Py_ssize_t n;
-    const int *cols;
-    const double *b, *outer;
-    double *out;
-} subset_job;
-
-static void do_subset(void *v)
-{
-    subset_job *a = v;
-    if (a->design) {
-        xtx_jrows J;
-        jspec_rows(a->design, &J);
-        xtx_rows_predict_sel(&J, a->cols, a->k, a->b, a->outer, a->threads, a->out, NULL, NULL);
-    } else {
-        double *tmp = a->square ? xtx_alloc(a->p ? a->p : 1, sizeof(double)) : NULL;
-        xtx_collapse(a->p, a->cols, a->k, a->b, a->m, tmp, a->out);
-    }
-}
-
-static PyObject *py_subset(PyObject *args, int quad)
-{
-    jspec J = {0};
-    subset_job job = {0};
-    PyObject *spec, *cols, *b, *out = NULL;
-    PyArrayObject *B = NULL, *c = NULL, *outer = NULL;
-    if (quad) {
-        PyObject *o;
-        if (!PyArg_ParseTuple(args, "OOOi", &spec, &b, &o, &job.threads)) return NULL;
-        if (jspec_build(&J, spec) < 0) goto done;
-        job.n = J.n;
-        if (o != Py_None) {
-            outer = as_array(o, NPY_FLOAT64, 0, 1);
-            if (!outer) goto done;
-            if (PyArray_SIZE(outer) != job.n) {
-                PyErr_SetString(PyExc_ValueError, "one outer scale per row");
-                goto done;
-            }
-            job.outer = PyArray_DATA(outer);
-        }
-        job.design = &J;
-        job.threads = threads_of(job.threads);
-        cols = J.cols ? (PyObject *) J.cols : Py_None;
-    } else {
-        if (!PyArg_ParseTuple(args, "iOOp", &job.p, &cols, &b, &job.square)) return NULL;
-    }
-    /* The two passes over the index map must see the same data. */
-    c = (PyArrayObject *) PyArray_FromAny(cols, PyArray_DescrFromType(NPY_INT32),
-                                          1, 1, NPY_ARRAY_IN_ARRAY | NPY_ARRAY_ENSURECOPY, NULL);
-    if (!c) goto done;
-    B = as_array(b, NPY_FLOAT64, 1, 3);
-    if (!B) goto done;
-    if (job.p < 0 || PyArray_SIZE(c) > INT_MAX || PyArray_DIM(B, 1) > INT_MAX ||
-        PyArray_DIM(B, 0) != PyArray_SIZE(c) ||
-        ((quad || job.square) && PyArray_DIM(B, 1) != PyArray_SIZE(c))) {
-        PyErr_SetString(PyExc_ValueError, "inconsistent subset dimensions");
-        goto done;
-    }
-    job.k = (int) PyArray_SIZE(c);
-    job.m = (int) PyArray_DIM(B, 1);
-    job.cols = PyArray_DATA(c);
-    job.b = PyArray_DATA(B);
-    npy_intp dims[] = {quad ? job.n : job.p, job.square ? job.p : job.m};
-    out = PyArray_EMPTY(quad ? 1 : 2, dims, NPY_DOUBLE, 1);
-    if (!out) goto done;
-    job.out = PyArray_DATA((PyArrayObject *) out);
-    if (run_core(do_subset, &job) < 0) Py_CLEAR(out);
-done:
-    Py_XDECREF(c); Py_XDECREF(B); Py_XDECREF(outer);
-    jspec_free(&J);
-    return out;
-}
-
-static PyObject *py_quad_sel(PyObject *self, PyObject *args) { return py_subset(args, 1); }
-static PyObject *py_collapse(PyObject *self, PyObject *args) { return py_subset(args, 0); }
-
 static void do_gram_sel(void *v)
 {
     gram_sel_job *a = v;
     jspec *A = a->A, *B = a->B;
     xtx_jrows JA, JB;
-    jspec_rows(A, &JA);
-    if (B) jspec_rows(B, &JB);
-    const int *cb = B ? (B->cols ? (const int *) PyArray_DATA(B->cols) : NULL) : a->cb;
+    jspec_rows(A, &JA, 1);
+    if (B) jspec_rows(B, &JB, 1);
+    const int *cb = B && B->cols ? PyArray_DATA(B->cols) : NULL;
     xtx_rows_gram_sel(&JA, A->cols ? (const int *) PyArray_DATA(A->cols) : NULL, a->na,
 		      B ? &JB : NULL, cb, a->nb,
-		      NULL, a->n, a->w, a->grp, a->G, a->T, a->out);
+		      a->w, a->grp, a->G, a->T, a->out);
 }
 
 static PyObject *py_gram_sel(PyObject *self, PyObject *args)
 {
     int G, nthreads;
-    PyObject *a_o, *b_o, *w_o, *grp_o, *cb_o = Py_None, *out = NULL;
+    PyObject *a_o, *b_o, *w_o, *grp_o, *out = NULL;
     jspec A, B;
     int hasB = 0;
-    PyArrayObject *w = NULL, *grp = NULL, *cb = NULL;
-    if (!PyArg_ParseTuple(args, "OOOOii|O", &a_o, &b_o, &w_o, &grp_o, &G, &nthreads, &cb_o)) return NULL;
+    PyArrayObject *w = NULL, *grp = NULL;
+    if (!PyArg_ParseTuple(args, "OOOOii", &a_o, &b_o, &w_o, &grp_o, &G, &nthreads)) return NULL;
     memset(&B, 0, sizeof(B));
     if (jspec_build(&A, a_o) < 0) { jspec_free(&A); return NULL; }
     Py_ssize_t n = A.n;
@@ -1477,65 +1422,40 @@ static PyObject *py_gram_sel(PyObject *self, PyObject *args)
 	if (jspec_build(&B, b_o) < 0) goto fail;
 	if (B.n != n) { PyErr_SetString(PyExc_ValueError, "designs of different sizes"); goto fail; }
     }
-    /* b None with other columns of A (cb_o): the same rows, not symmetric */
-    if (!hasB && cb_o != Py_None) {
-	cb = as_array(cb_o, NPY_INT32, 0, 1);
-	if (!cb) goto fail;
-	const int *c = (const int *) PyArray_DATA(cb);
-	for (npy_intp k = 0; k < PyArray_SIZE(cb); k++)
-	    if (c[k] < 0 || c[k] >= A.p) { PyErr_SetString(PyExc_IndexError, "column index out of range"); goto fail; }
-    }
     if (w_o != Py_None) {
 	w = as_array(w_o, NPY_FLOAT64, 0, 1);
 	if (!w) goto fail;
 	if (PyArray_SIZE(w) != n) { PyErr_SetString(PyExc_ValueError, "one weight per row"); goto fail; }
     }
-    if (grp_o != Py_None) {
-	grp = as_array(grp_o, NPY_INT32, 0, 1);
-	if (!grp) goto fail;
-	if (PyArray_SIZE(grp) != n) { PyErr_SetString(PyExc_ValueError, "one group per row"); goto fail; }
-	if (G < 0) { PyErr_SetString(PyExc_ValueError, "G must be non-negative"); goto fail; }
-    } else G = 1;
+    if (product_groups(grp_o, 1, n, &G, &grp) < 0) goto fail;
     {
 	int na = A.cols ? (int) PyArray_SIZE(A.cols) : A.p;
-	int nb = hasB ? (B.cols ? (int) PyArray_SIZE(B.cols) : B.p) : (cb ? (int) PyArray_SIZE(cb) : na);
+	int nb = hasB ? (B.cols ? (int) PyArray_SIZE(B.cols) : B.p) : na;
 	npy_intp dims3[3] = {G, nb, na}, dims2[2] = {nb, na};
 	/* C order G x nb x na: each group's block is an F-ordered na x nb
 	   matrix; transposed back by the caller */
 	out = grp ? PyArray_EMPTY(3, dims3, NPY_FLOAT64, 0) : PyArray_EMPTY(2, dims2, NPY_FLOAT64, 0);
 	if (!out) goto fail;
-	gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads), n,
+	if (na && nb && G && (product_base(&A, NULL) < 0 ||
+                               (hasB && product_base(&B, &A) < 0))) goto fail;
+        gram_sel_job job = {&A, hasB ? &B : NULL, na, nb, G, threads_of(nthreads),
 			    w ? (const double *) PyArray_DATA(w) : NULL,
 			    grp ? (const int *) PyArray_DATA(grp) : NULL,
-			    cb ? (const int *) PyArray_DATA(cb) : NULL,
 			    (double *) PyArray_DATA((PyArrayObject *) out)};
 	if (run_core(do_gram_sel, &job) < 0) goto fail;
     }
-    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb);
+    Py_XDECREF(w); Py_XDECREF(grp);
     jspec_free(&A);
     if (hasB) jspec_free(&B);
     return out;
 fail:
-    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(cb); Py_XDECREF(out);
+    Py_XDECREF(w); Py_XDECREF(grp); Py_XDECREF(out);
     jspec_free(&A);
     if (hasB) jspec_free(&B);
     return NULL;
 }
 
-/* The process that loaded the module. A process forked from it (a worker of
-   multiprocessing with the start method "fork") inherits the state of GCC's
-   OpenMP runtime without its threads: a parallel region would wait for them
-   forever. */
-static long load_pid = 0;
-
-static long current_pid(void)
-{
-#ifdef _WIN32
-    return 1; /* no fork() */
-#else
-    return (long) getpid();
-#endif
-}
+static long load_pid;
 
 /* threads(n, most): the threads to use of the `most` available, n as in
    xtx_threads() of the core (NaN: by default). */
@@ -1558,16 +1478,7 @@ static PyObject *py_cpu_quota(PyObject *self, PyObject *args)
 /* Every kernel's number of threads is at most this (_options.py). */
 static PyObject *py_max_threads(PyObject *self, PyObject *args)
 {
-#ifdef _OPENMP
-    if (current_pid() != load_pid) {
-	/* also for a BLAS with OpenMP threads, which the kernels call */
-	omp_set_num_threads(1);
-	return PyLong_FromLong(1);
-    }
-    return PyLong_FromLong(xtx_max_threads());
-#else
-    return PyLong_FromLong(1);
-#endif
+    return PyLong_FromLong(xtx_max_threads(load_pid));
 }
 
 /* min_chunk_rows([rows]): the core's scheduling scale in rows
@@ -1583,117 +1494,7 @@ static PyObject *py_min_chunk_rows(PyObject *self, PyObject *args)
 }
 
 /* ------------------------------------------------------------------------
-   Finished products (the contraction is in core/contract.c)
-   ------------------------------------------------------------------------ */
-
-typedef struct { const sctx *S; const double *Y; int K, T; double *o; } cxty_job;
-static void do_cxty(void *v) { cxty_job *a = v; xtx_core_xty(a->S, a->Y, a->K, a->T, a->o); }
-typedef struct { const sctx *S; const double *B; int K, T; double *o; } cmult_job;
-static void do_cmult(void *v) { cmult_job *a = v; xtx_core_mult(a->S, a->B, a->K, a->T, a->o); }
-typedef struct { const sctx *S; const double *M; int ldm, G; double *o; } cgsum_job;
-static void do_cgsum(void *v) { cgsum_job *a = v; xtx_core_gsum_contract(a->S, a->M, a->ldm, a->G, a->o); }
-
-/* contract_xty(design, Y, threads): X'Y (p x K); Y None: the column sums. */
-static PyObject *py_contract_xty(PyObject *self, PyObject *args)
-{
-    int nthreads, K;
-    PyObject *Y_o, *out = NULL;
-    PyArrayObject *Y = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&Oi", a_design, &D, &Y_o, &nthreads)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    if (optional_matrix(Y_o, n, &Y, &K) < 0) goto fail;
-    if (!Y) K = 1;
-    npy_intp dims[2] = {p, K};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    {
-	cxty_job job = {&D->S, Y ? (const double *) PyArray_DATA(Y) : NULL, K, threads_of(nthreads),
-			(double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cxty, &job) < 0) goto fail;
-    }
-    Py_XDECREF(Y);
-    return out;
-fail:
-    Py_XDECREF(Y);
-    Py_XDECREF(out);
-    return NULL;
-}
-
-/* contract_mult(design, B, threads): X B (n x K), B p x K. */
-static PyObject *py_contract_mult(PyObject *self, PyObject *args)
-{
-    int nthreads;
-    PyObject *B_o, *out = NULL;
-    PyArrayObject *B = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&Oi", a_design, &D, &B_o, &nthreads)) return NULL;
-    Py_ssize_t n = D->S.n;
-    int p = D->S.p;
-    B = as_array(B_o, NPY_FLOAT64, 1, 1);
-    if (!B) goto fail;
-    if (PyArray_DIM(B, 0) != p) { PyErr_SetString(PyExc_ValueError, "one row of B per column of the design"); goto fail; }
-    int K = PyArray_NDIM(B) == 2 ? (int) PyArray_DIM(B, 1) : 1;
-    npy_intp dims[2] = {n, K};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    {
-	cmult_job job = {&D->S, (const double *) PyArray_DATA(B), K, threads_of(nthreads),
-			 (double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cmult, &job) < 0) goto fail;
-    }
-    Py_XDECREF(B);
-    return out;
-fail:
-    Py_XDECREF(B);
-    Py_XDECREF(out);
-    return NULL;
-}
-
-/* contract_quad_sparse(design): is the row kernel better than the
-   tables for diag(X V X')? The same predicate as R's xtx_quad_sparse_rows(). */
-static PyObject *py_contract_quad_sparse(PyObject *self, PyObject *args)
-{
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&", a_design, &D)) return NULL;
-    return PyBool_FromLong(xtx_core_quad_sparse_rows(&D->S));
-}
-
-/* contract_gsum(design, M): the G x p sums of the design's columns
-   within groups from the Q x G matrix M of gsum(). */
-static PyObject *py_contract_gsum(PyObject *self, PyObject *args)
-{
-    PyObject *M_o, *out = NULL;
-    PyArrayObject *M = NULL;
-    const design *D;
-    if (!PyArg_ParseTuple(args, "O&O", a_design, &D, &M_o)) return NULL;
-    int p = D->S.p;
-    M = (PyArrayObject *) PyArray_FromAny(M_o, PyArray_DescrFromType(NPY_FLOAT64), 2, 2,
-					  NPY_ARRAY_ALIGNED | NPY_ARRAY_F_CONTIGUOUS, NULL);
-    if (!M) goto fail;
-    if (PyArray_DIM(M, 0) != xtx_core_gsum_rows(&D->S) || PyArray_DIM(M, 1) > INT_MAX) {
-	PyErr_SetString(PyExc_ValueError, "the sums by cell of another design");
-	goto fail;
-    }
-    npy_intp dims[2] = {PyArray_DIM(M, 1), p};
-    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-    if (!out) goto fail;
-    {
-	cgsum_job job = {&D->S, (const double *) PyArray_DATA(M), (int) PyArray_DIM(M, 0), (int) PyArray_DIM(M, 1),
-			 (double *) PyArray_DATA((PyArrayObject *) out)};
-	if (run_core(do_cgsum, &job) < 0) goto fail;
-    }
-    Py_XDECREF(M);
-    return out;
-fail:
-    Py_XDECREF(M);
-    Py_XDECREF(out);
-    return NULL;
-}
-
-/* ------------------------------------------------------------------------
-   Groupings (a2yq): grouped sums, crosstabs, lookups, nesting, codes.
+   Groupings (a2yq): crosstabs, lookups, nesting, codes.
    Codes are int32 arrays with values 1..G (the host's conversions are
    here, the loops in core/groups.c).
    ------------------------------------------------------------------------ */
@@ -1703,39 +1504,6 @@ static PyObject *grp_new_array(int nd, npy_intp *dims, int type, int fortran)
     return PyArray_EMPTY(nd, dims, type, fortran);
 }
 #define grp_ARR_DATA(o) PyArray_DATA((PyArrayObject *) (o))
-
-typedef struct { const int *codes; npy_intp n; int G, k, nt, row_major; const double *W; double *out; } grp_gsum_job;
-static void grp_do_gsum(void *v) { grp_gsum_job *a = v; xtx_group_sum(a->codes, a->n, a->G, a->k, a->W, a->row_major, a->nt, a->out); }
-
-/* group_sum(codes, G, W, nthreads): G x k sums of the columns of W (a
-   vector gives a vector of length G). */
-static PyObject *py_group_sum(PyObject *self, PyObject *args)
-{
-    PyObject *c_o, *W_o, *out = NULL;
-    int G, nt = 1;
-    if (!PyArg_ParseTuple(args, "OiO|i", &c_o, &G, &W_o, &nt)) return NULL;
-    int row_major = PyArray_Check(W_o) && PyArray_IS_C_CONTIGUOUS((PyArrayObject *) W_o);
-    PyArrayObject *c = as_array(c_o, NPY_INT32, 0, 1), *W = as_array(W_o, NPY_FLOAT64, !row_major, 2);
-    if (!c || !W) goto fail;
-    if (PyArray_NDIM(c) != 1 || PyArray_DIM(W, 0) != PyArray_DIM(c, 0)) {
-	PyErr_SetString(PyExc_ValueError, "non-conformable arguments");
-	goto fail;
-    }
-    {
-	int vec = PyArray_NDIM(W) == 1, k = vec ? 1 : (int) PyArray_DIM(W, 1);
-	npy_intp dims[2] = {G, k};
-	out = grp_new_array(vec ? 1 : 2, dims, NPY_FLOAT64, 1);
-	if (!out) goto fail;
-	grp_gsum_job job = {(const int *) PyArray_DATA(c), PyArray_DIM(c, 0), G, k, nt, row_major,
-			(const double *) PyArray_DATA(W), (double *) grp_ARR_DATA(out)};
-	if (run_core(grp_do_gsum, &job) < 0) goto fail;
-    }
-    Py_DECREF(c); Py_DECREF(W);
-    return out;
-fail:
-    Py_XDECREF(c); Py_XDECREF(W); Py_XDECREF(out);
-    return NULL;
-}
 
 typedef struct {
     const int *a, *b; npy_intp n; int Ga, Gb, nt; const double *w;
@@ -1927,7 +1695,7 @@ fail:
 }
 
 /* The results leave the scratch memory of the core in `copy`: the levels of each variable, then the counts. */
-typedef struct { int K; const xtx_key *key; npy_intp n; int *codes; int missing, G; void **copy; } grp_key_job;
+typedef struct { int K; const xtx_key *key; npy_intp n; int *codes; int missing, G, reuse; void **copy; } grp_key_job;
 static size_t key_level_size(const xtx_key *k) { return k->kind == XTX_KEY_INT || k->kind == XTX_KEY_CODES ? sizeof(int) : 8; }
 static void grp_do_key_groups(void *v)
 {
@@ -1936,13 +1704,165 @@ static void grp_do_key_groups(void *v)
     s->missing = xtx_key_groups(s->K, s->key, s->n, s->codes, &g);
     if (s->missing) return;
     s->G = g.G;
-    if (g.same) memcpy(s->codes, s->key[0].x, sizeof(int) * (size_t) s->n);
+    s->reuse = s->reuse && g.same;
+    if (g.same && !s->reuse) memcpy(s->codes, s->key[0].x, sizeof(int) * (size_t) s->n);
     for (int j = 0; j <= s->K; j++) {
 	size_t bytes = (j < s->K ? key_level_size(s->key + j) : sizeof(int)) * (size_t) g.G;
 	s->copy[j] = malloc(bytes ? bytes : 1);
 	if (!s->copy[j]) xtx_error("cannot allocate the levels");
 	memcpy(s->copy[j], j < s->K ? g.levels[j] : (const void *) g.counts, bytes);
     }
+}
+
+/* The distinct texts of a key. Equal strings are often different objects, so
+   the table compares what they hold, and the core orders the distinct ones by
+   their UTF-8 bytes: the order of the code points, as Python compares them. */
+typedef struct { uint64_t hash; int level; } text_slot;   /* level + 1, 0 empty */
+
+static text_slot *text_table(text_slot *from, size_t *cap)
+{
+    size_t size = from ? *cap * 4 : 1024;
+    text_slot *to = (text_slot *) calloc(size, sizeof(text_slot));
+    if (!to) { PyErr_NoMemory(); return NULL; }
+    if (from) for (size_t i = 0; i < *cap; i++) {
+	if (!from[i].level) continue;
+	size_t at = (size_t) from[i].hash & (size - 1);
+	while (to[at].level) at = (at + 1) & (size - 1);
+	to[at] = from[i];
+    }
+    free(from);
+    *cap = size;
+    return to;
+}
+
+/* A cell of a fixed-width array, up to its first empty eight bytes. */
+static uint64_t cell_hash(const char *x, npy_intp size)
+{
+    uint64_t h = 0;
+    while (size > 0) {
+	uint64_t u = 0;
+	memcpy(&u, x, size < 8 ? (size_t) size : 8);
+	if (!u) break;
+	h = (h ^ u) * 0x9e3779b97f4a7c15ULL;
+	h ^= h >> 32;
+	x += 8;
+	size -= 8;
+    }
+    return h;
+}
+
+/* (an exact str holds its characters in the smallest kind that has them all) */
+static int same_text(PyObject *a, PyObject *b)
+{
+    Py_ssize_t n = PyUnicode_GET_LENGTH(a);
+    return a == b || (n == PyUnicode_GET_LENGTH(b) && PyUnicode_KIND(a) == PyUnicode_KIND(b) &&
+		      !memcmp(PyUnicode_DATA(a), PyUnicode_DATA(b), (size_t) n * PyUnicode_KIND(a)));
+}
+
+typedef struct { int G; const void **text; int *rank; xtx_len *order; } text_order_job;
+static const char *text_itself(const void *s) { return (const char *) s; }
+static void grp_do_texts(void *v)
+{
+    text_order_job *s = v;
+    xtx_groups g;
+    xtx_key key = {XTX_KEY_TEXT, s->text, 0, 0, NULL, text_itself};
+    if (xtx_key_groups(1, &key, s->G, s->rank, &g) || g.G != s->G) xtx_error("internal error: texts that are not distinct");
+    memcpy(s->order, g.levels[0], sizeof(xtx_len) * (size_t) s->G);
+}
+
+/* text_codes(x): the values of a vector of strings (objects, or of a fixed width) as codes, int32, 1..K, and the list
+   of the K distinct strings in order, each the first of its value. None when an element is not a str itself, or when a
+   string has a NUL or half a surrogate pair, which the core cannot order. */
+static PyObject *py_text_codes(PyObject *self, PyObject *arg)
+{
+    PyArrayObject *x = (PyArrayObject *) arg;
+    if (!PyArray_Check(arg) || PyArray_NDIM(x) != 1 || (PyArray_TYPE(x) != NPY_OBJECT && PyArray_TYPE(x) != NPY_UNICODE)) {
+	PyErr_SetString(PyExc_TypeError, "expected a vector of strings");
+	return NULL;
+    }
+    int object = PyArray_TYPE(x) == NPY_OBJECT, last = 0, room = 0, declined = 0;
+    npy_intp n = PyArray_DIM(x, 0), stride = PyArray_STRIDE(x, 0), size = PyArray_ITEMSIZE(x), *first = NULL;
+    const char *data = PyArray_BYTES(x);
+    size_t cap = 0;
+    text_slot *table = NULL;
+    text_order_job job = {0};
+    PyObject *before = NULL, *res = NULL, *sorted = NULL, *levels = PyList_New(0), *codes = grp_new_array(1, &n, NPY_INT32, 0);
+    if (!levels || !codes || !(table = text_table(NULL, &cap))) goto done;
+    int *code = (int *) grp_ARR_DATA(codes);
+    for (npy_intp i = 0; i < n; i++) {
+	const char *cell = data + i * stride;
+	PyObject *s = NULL;
+	uint64_t hash;
+	if (object) {
+	    memcpy(&s, cell, sizeof s);
+	    if (s && s == before) { code[i] = last; continue; }
+	    if (!s || !PyUnicode_CheckExact(s)) { declined = 1; goto done; }
+	    Py_hash_t h = PyObject_Hash(s);
+	    if (h == -1) goto done;
+	    hash = (uint64_t) h;
+	    before = s;
+	} else {
+	    hash = cell_hash(cell, size);
+	}
+	size_t at = (size_t) hash & (cap - 1);
+	for (; table[at].level; at = (at + 1) & (cap - 1)) {
+	    int k = table[at].level - 1;
+	    if (table[at].hash == hash && (object ? same_text(PyList_GET_ITEM(levels, k), s) :
+					   !memcmp(data + first[k] * stride, cell, (size_t) size))) break;
+	}
+	if (!table[at].level) {
+	    int G = (int) PyList_GET_SIZE(levels);
+	    if (G >= INT_MAX / 8) { PyErr_SetString(PyExc_ValueError, "too many groups"); goto done; }
+	    if (G == room) {
+		npy_intp *more = (npy_intp *) realloc(first, sizeof(npy_intp) * (size_t) (room = room ? 4 * room : 512));
+		if (!more) { PyErr_NoMemory(); goto done; }
+		first = more;
+	    }
+	    first[G] = i;
+	    if (object) Py_INCREF(s);
+	    else if (!(s = PyArray_GETITEM(x, cell))) goto done;
+	    int kept = PyList_Append(levels, s);
+	    Py_DECREF(s);
+	    if (kept < 0) goto done;
+	    table[at].hash = hash;
+	    table[at].level = last = G + 1;
+	    if ((size_t) last * 2 > cap) {
+		text_slot *more = text_table(table, &cap);
+		table = more;
+		if (!table) goto done;
+	    }
+	} else {
+	    last = table[at].level;
+	}
+	code[i] = last;
+    }
+    job.G = (int) PyList_GET_SIZE(levels);
+    job.text = (const void **) malloc(sizeof(void *) * ((size_t) job.G + 1));
+    job.rank = (int *) malloc(sizeof(int) * ((size_t) job.G + 1));
+    job.order = (xtx_len *) malloc(sizeof(xtx_len) * ((size_t) job.G + 1));
+    if (!job.text || !job.rank || !job.order) { PyErr_NoMemory(); goto done; }
+    for (int k = 0; k < job.G; k++) {
+	Py_ssize_t bytes;
+	const char *s = PyUnicode_AsUTF8AndSize(PyList_GET_ITEM(levels, k), &bytes);
+	if (!s && !PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) goto done;
+	if (!s || strlen(s) != (size_t) bytes) { PyErr_Clear(); declined = 1; goto done; }
+	job.text[k] = s;
+    }
+    if (run_core(grp_do_texts, &job) < 0 || !(sorted = PyList_New(job.G))) goto done;
+    int moved = 0;
+    for (int k = 0; k < job.G; k++) {
+	PyObject *s = PyList_GET_ITEM(levels, job.order[k]);
+	Py_INCREF(s);
+	PyList_SET_ITEM(sorted, k, s);
+	moved |= job.order[k] != k;
+    }
+    if (moved) for (npy_intp i = 0; i < n; i++) code[i] = job.rank[code[i] - 1];
+    res = Py_BuildValue("(OO)", codes, sorted);
+done:
+    free(table); free(first); free(job.text); free(job.rank); free(job.order);
+    Py_XDECREF(levels); Py_XDECREF(codes); Py_XDECREF(sorted);
+    if (declined) Py_RETURN_NONE;
+    return res;
 }
 
 /* key_groups(key): the groups of the rows from the variables of a key, (codes, G, levels, counts), with the values
@@ -1964,8 +1884,16 @@ static PyObject *py_key_groups(PyObject *self, PyObject *vars)
     levels = PyList_New(job.K);
     if (!job.copy || !codes || !levels) { if (!PyErr_Occurred()) PyErr_NoMemory(); goto done; }
     job.codes = (int *) grp_ARR_DATA(codes);
+    /* Only a complete, unchanged one-based coding can retain the input.
+       A read-only view of writable storage must still be copied. */
+    job.reuse = job.K == 1 && (k->kind == XTX_KEY_INT || k->kind == XTX_KEY_CODES) &&
+                immutable_array((PyArrayObject *)PyList_GET_ITEM(keep,0));
     if (run_core(grp_do_key_groups, &job) < 0) goto done;
     if (job.missing) { res = PyLong_FromLong(job.missing); goto done; }
+    if (job.reuse) {
+        Py_SETREF(codes, (PyObject *)immutable_view((PyArrayObject *)PyList_GET_ITEM(keep,0), 1, &n, NPY_INT32));
+        if (!codes) goto done;
+    }
     npy_intp G = job.G;
     for (int j = 0; j <= job.K; j++) {
 	int kind = j < job.K ? k[j].kind : XTX_KEY_INT;
@@ -2046,7 +1974,7 @@ static PyObject *py_center_shift(PyObject *self, PyObject *arg)
 
 static PyObject *py_center_terms(PyObject *self, PyObject *args)
 {
-    const design *D;
+    design *D;
     PyObject *a, *b, *out = NULL, *member = NULL;
     if (!PyArg_ParseTuple(args, "O&OO", a_design, &D, &a, &b)) return NULL;
     PyArrayObject *vars = as_array(a, NPY_INT, 0, 2);
@@ -2183,7 +2111,7 @@ static PyObject *py_safe_scale(PyObject *self, PyObject *arg)
 }
 
 /* Range scans accept contiguous data in either storage order. */
-static PyArrayObject *fold_array(PyObject *arg)
+static PyObject *py_safe_product(PyObject *self, PyObject *arg)
 {
     PyArrayObject *x = (PyArrayObject *) PyArray_FROM_OTF(arg, NPY_FLOAT64, NPY_ARRAY_ALIGNED);
     if (!x) return NULL;
@@ -2193,74 +2121,9 @@ static PyArrayObject *fold_array(PyObject *arg)
         if (!copy) return NULL;
         x = copy;
     }
-    return x;
-}
-
-static PyObject *py_can_fold(PyObject *self, PyObject *args)
-{
-    PyObject *obj[5] = {Py_None, Py_None, Py_None, Py_None, Py_None};
-    PyArrayObject *arrays[5] = {NULL};
-    xtx_operand v[5] = {{NULL, 0}};
-    PyObject *out = NULL;
-    if (!PyArg_ParseTuple(args, "O|OOOO", obj, obj+1, obj+2, obj+3, obj+4)) return NULL;
-    for (int i = 0; i < 5; i++) {
-        if (obj[i] == Py_None) continue;
-        arrays[i] = fold_array(obj[i]);
-        if (!arrays[i]) goto done;
-        v[i].v = PyArray_DATA(arrays[i]);
-        v[i].n = PyArray_SIZE(arrays[i]);
-    }
     int ok;
     Py_BEGIN_ALLOW_THREADS
-    ok = xtx_core_can_fold(v[0], v[1], v[2], v[3], v[4]);
-    Py_END_ALLOW_THREADS
-    out = PyBool_FromLong(ok);
-done:
-    for (int i = 0; i < 5; i++) Py_XDECREF(arrays[i]);
-    return out;
-}
-
-static PyObject *py_scale_product(PyObject *self, PyObject *args)
-{
-    PyObject *obj[3] = {NULL, NULL, Py_None};
-    PyArrayObject *arrays[3] = {NULL};
-    xtx_operand v[3] = {{NULL, 0}};
-    PyObject *out = NULL;
-    npy_intp n = 1;
-    if (!PyArg_ParseTuple(args, "OO|O", obj, obj+1, obj+2)) return NULL;
-    for (int i = 0; i < 3; i++) {
-        if (i == 2 && obj[i] == Py_None) break;
-        arrays[i] = as_array(obj[i], NPY_FLOAT64, 0, 1);
-        if (!arrays[i]) goto done;
-        v[i].n = PyArray_SIZE(arrays[i]);
-        v[i].v = PyArray_DATA(arrays[i]);
-        if (v[i].n == 1) continue;
-        if (n != 1 && n != v[i].n) {
-            PyErr_SetString(PyExc_ValueError, "Inconsistent scale lengths.");
-            goto done;
-        }
-        n = v[i].n;
-    }
-    out = PyArray_EMPTY(1, &n, NPY_DOUBLE, 0);
-    if (!out) goto done;
-    Py_BEGIN_ALLOW_THREADS
-    xtx_core_scale_product(v[0], v[1], v[2], n, PyArray_DATA((PyArrayObject *) out));
-    Py_END_ALLOW_THREADS
-done:
-    for (int i = 0; i < 3; i++) Py_XDECREF(arrays[i]);
-    return out;
-}
-
-static PyObject *py_safe_product(PyObject *self, PyObject *args)
-{
-    PyObject *arg;
-    double lo = 1., hi = 1.;
-    if (!PyArg_ParseTuple(args, "O|(dd)", &arg, &lo, &hi)) return NULL;
-    PyArrayObject *x = fold_array(arg);
-    if (!x) return NULL;
-    int ok;
-    Py_BEGIN_ALLOW_THREADS
-    ok = xtx_core_safe_quad((const double *) PyArray_DATA(x), PyArray_SIZE(x), lo, hi);
+    ok = xtx_core_safe_product((const double *) PyArray_DATA(x), PyArray_SIZE(x));
     Py_END_ALLOW_THREADS
     Py_DECREF(x);
     return PyBool_FromLong(ok);
@@ -2333,24 +2196,6 @@ static PyObject *py_response_restore(PyObject *self, PyObject *args)
 done:
     Py_DECREF(a); Py_XDECREF(mask); Py_XDECREF(exp);
     return out;
-}
-
-/* Default to the same range for dense weighted entries as rows.c. */
-static PyObject *py_in_range(PyObject *self, PyObject *args)
-{
-    PyObject *x_o;
-    double lo = XTX_ENTRY_LO, hi = XTX_ENTRY_HI, mn, mx;
-    if (PyTuple_Size(args) == 1) x_o = PyTuple_GET_ITEM(args, 0);
-    else if (!PyArg_ParseTuple(args, "Odd", &x_o, &lo, &hi)) return NULL;
-    PyArrayObject *x = (PyArrayObject *) PyArray_FromAny(x_o, PyArray_DescrFromType(NPY_FLOAT64), 0, 0,
-							 NPY_ARRAY_ALIGNED | NPY_ARRAY_C_CONTIGUOUS, NULL);
-    if (!x) return NULL;
-    int ok;
-    Py_BEGIN_ALLOW_THREADS
-    ok = xtx_core_range_scan((const double *) PyArray_DATA(x), PyArray_SIZE(x), &mn, &mx);
-    Py_END_ALLOW_THREADS
-    Py_DECREF(x);
-    return PyBool_FromLong(ok && !(mx > hi) && !(mn < lo));
 }
 
 /* ------------------------------------------------------------------------
@@ -2604,100 +2449,6 @@ static PyObject *py_sql_volatile(PyObject *self, PyObject *args)
 done:
     free((void *) text);
     Py_DECREF(keep);
-    return out;
-}
-
-/* sql_fusible(sql, base_only=False): can we schedule this with other scans? */
-static PyObject *py_sql_fusible(PyObject *self, PyObject *args)
-{
-    const char *sql;
-    int ok, base_only = 0;
-    if (!PyArg_ParseTuple(args, "s|p", &sql, &base_only)) return NULL;
-    ok = xtx_sql_fusible(sql, base_only);
-    return ok < 0 ? PyErr_NoMemory() : PyBool_FromLong(ok);
-}
-
-/* sql_fuse(statements, levels): the plan of several statements; `levels`: for each, the list of the numbers of levels
-   of the variables of its design.  (statements to run (None: not used), requests), a request None (it is run alone) or
-   (statement, folds, [(name, column, kind, null column or -1), ...], [(GROUPING() of a grouping set, which columns
-   it has), ...]), numbers from 0. */
-static PyObject *py_sql_fuse(PyObject *self, PyObject *args)
-{
-    PyObject *sql_o, *lev_o, *keepl = PyList_New(0), *out = NULL, *S = NULL, *R = NULL;
-    pool P = {0};
-    Py_ssize_t n;
-    const char *const *sql;
-    int *nlev = NULL, **lev = NULL, i, j;
-    const char *dialect = NULL;
-    xtx_sql_fusion *f = NULL;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OO!|z", &sql_o, &PyList_Type, &lev_o, &dialect)) goto done;
-    sql = strings_of(&P, keepl, sql_o, &n);
-    if (!sql) goto done;
-    if (PyList_GET_SIZE(lev_o) != n) { PyErr_SetString(PyExc_ValueError, "one list of levels per statement"); goto done; }
-    nlev = (int *) calloc((size_t) n + 1, sizeof(int));
-    lev = (int **) calloc((size_t) n + 1, sizeof(int *));
-    if (!nlev || !lev) { PyErr_NoMemory(); goto done; }
-    for (i = 0; i < n; i++) {
-	PyObject *l = PyList_GET_ITEM(lev_o, i);
-	if (!PyList_Check(l)) { PyErr_SetString(PyExc_TypeError, "levels: a list of lists"); goto done; }
-	nlev[i] = (int) PyList_GET_SIZE(l);
-	lev[i] = (int *) calloc((size_t) nlev[i] + 1, sizeof(int));
-	if (!lev[i]) { PyErr_NoMemory(); goto done; }
-	for (j = 0; j < nlev[i]; j++) {
-	    lev[i][j] = (int) PyLong_AsLong(PyList_GET_ITEM(l, j));
-	    if (PyErr_Occurred()) goto done;
-	}
-    }
-    f = xtx_sql_fuse((int) n, sql, nlev, (const int *const *) lev, dialect);
-    if (!f) { PyErr_NoMemory(); goto done; }
-    S = PyList_New(0);
-    R = PyList_New(0);
-    if (!S || !R) goto done;
-    for (i = 0; i < xtx_sql_fusion_statements(f); i++) {
-	PyObject *v = Py_BuildValue("z", xtx_sql_fusion_sql(f, i));
-	if (!v || PyList_Append(S, v) < 0) { Py_XDECREF(v); goto done; }
-	Py_DECREF(v);
-    }
-    for (i = 0; i < n; i++) {
-	int m = xtx_sql_fusion_columns(f, i), col, kind, null, k;
-	PyObject *c, *v, *sets;
-	if (xtx_sql_fusion_statement(f, i) < 0) {
-	    if (PyList_Append(R, Py_None) < 0) goto done;
-	    continue;
-	}
-	c = PyList_New(0);
-	if (!c) goto done;
-	for (j = 0; j < m; j++) {
-	    const char *name = xtx_sql_fusion_column(f, i, j, &col, &kind, &null);
-	    v = Py_BuildValue("(siii)", name, col, kind, null);
-	    if (!v || PyList_Append(c, v) < 0) { Py_XDECREF(v); Py_DECREF(c); goto done; }
-	    Py_DECREF(v);
-	}
-	sets = PyList_New(0);
-	if (!sets) { Py_DECREF(c); goto done; }
-	for (k = 0; k < xtx_sql_fusion_sets(f, i); k++) {
-	    PyObject *in = PyList_New(m);
-	    if (!in) { Py_DECREF(c); Py_DECREF(sets); goto done; }
-	    for (j = 0; j < m; j++) PyList_SET_ITEM(in, j, PyBool_FromLong(xtx_sql_fusion_in_set(f, i, k, j)));
-	    v = Py_BuildValue("(iN)", xtx_sql_fusion_mask(f, i, k), in);
-	    if (!v || PyList_Append(sets, v) < 0) { Py_XDECREF(v); Py_DECREF(c); Py_DECREF(sets); goto done; }
-	    Py_DECREF(v);
-	}
-	v = Py_BuildValue("(iiNN)", xtx_sql_fusion_statement(f, i), xtx_sql_fusion_folds(f, i), c, sets);
-	if (!v || PyList_Append(R, v) < 0) { Py_XDECREF(v); goto done; }
-	Py_DECREF(v);
-    }
-    out = PyTuple_Pack(2, S, R);
-done:
-    Py_XDECREF(S);
-    Py_XDECREF(R);
-    xtx_sql_fusion_free(f);
-    if (lev) for (i = 0; i < n; i++) free(lev[i]);
-    free(lev);
-    free(nlev);
-    pool_free(&P);
-    Py_DECREF(keepl);
     return out;
 }
 
@@ -3110,13 +2861,17 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
 	int *kind = ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 2), &nc);
 	int *var = kind ? ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 3), &n2) : NULL;
 	if (!var) return -1;
+	if (n2 != nc || off < 0 || count < 0 || count > p || off > p-count) goto invalid_remote_term;
 	int *size = ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 4), &n2);
+	if (size && n2 != nc) goto invalid_remote_term;
 	int *fnc = size ? ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 5), &n2) : NULL;
 	if (!fnc) return -1;
+	if (n2 != nc) goto invalid_remote_term;
 	PyObject *cm = PySequence_Fast_GET_ITEM(el, 6), *Cm = PySequence_Fast_GET_ITEM(el, 7), *cml = NULL;
 	if (cm != Py_None) {
 	    cml = seq_of(cm, R->keep, "invalid contrasts");
 	    if (!cml) return -1;
+	    if (PySequence_Fast_GET_SIZE(cml) != nc) goto invalid_remote_term;
 	}
 	sterm *T = &D->t[t];
 	if (nc == 0) {
@@ -3151,10 +2906,14 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
 		    if (cml) {
 			PyObject *mo = PySequence_Fast_GET_ITEM(cml, c);
 			if (mo != Py_None) {
-			    m = (const double *) keep_array(R, mo, NPY_FLOAT64, NULL, 1);
+			    Py_ssize_t len;
+			    m = (const double *) keep_array(R, mo, NPY_FLOAT64, &len, 1);
 			    if (!m) return -1;
+			    if (size[c] < 0 || fnc[c] < 0 || (size_t)len != (size_t)size[c]*fnc[c])
+				goto invalid_remote_term;
 			}
 		    }
+		    if (!m && Cm == Py_None) goto invalid_remote_term;
 		    xtx_core_term_factor(T, var[c], 1, NULL, 0, m, size[c], fnc[c]);
 		} else {
 		    xtx_core_term_numeric(T, var[c], NULL, size[c]);
@@ -3164,11 +2923,16 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
 	}
 	C[t] = NULL;
 	if (Cm != Py_None) {
-	    C[t] = (const double *) keep_array(R, Cm, NPY_FLOAT64, NULL, 1);
+	    Py_ssize_t len;
+	    C[t] = (const double *) keep_array(R, Cm, NPY_FLOAT64, &len, 1);
 	    if (!C[t]) return -1;
+	    if (T->L < 0 || (size_t)len != (size_t)T->L*count) goto invalid_remote_term;
 	}
     }
     return 0;
+invalid_remote_term:
+    PyErr_SetString(PyExc_ValueError, "invalid remote term dimensions");
+    return -1;
 }
 
 /* The items: (t1, u1, t2, u2, k, vars, codes, grp, m): the terms (0-based)
@@ -3279,11 +3043,7 @@ typedef struct {
     int nvar, npart, select, Kc, p;
     const int *is_enum, *nlev, *ndict;
     const char *const **lev, *const **dict;
-    int *Lt, *ncol;
-    const int **L;
-    const double **C;
-    const int **map;          /* per part: an index map for C (C NULL), or NULL */
-    const int **cols;
+    const xtx_rdesign *terms;
     const double *B;
     /* out: freed by the caller, whatever happened */
     char **expr, *joins;
@@ -3306,10 +3066,11 @@ static void do_sql_predict(void *v)
 	xtx_sqlpred_strict(q);
 	for (int j = 0; j < a->nvar && ok; j++)
 	    if (!xtx_sqlpred_levels(q, j + 1, a->nlev[j], a->lev[j], a->is_enum[j], a->ndict[j], a->dict[j])) ok = 0;
-	for (int t = 0; t < a->npart && ok; t++)
-	    if (a->L[t] && !(a->map[t] ? xtx_sqlpred_part_map(q, t + 1, a->Lt[t], a->L[t], a->map[t], a->cols[t])
-			     : xtx_sqlpred_part(q, t + 1, a->Lt[t], a->L[t], a->C[t], a->cols[t]))) ok = 0;
-	if (ok) a->rc = xtx_sqlpred_build(q, a->Kc, a->p, a->B);
+	for (int t = 0; t < a->npart && ok; t++) {
+	    xtx_rpart part = {&a->terms->t[t], a->terms->C[t], 0};
+	    if (part.term->count && !xtx_sqlpred_part(q, t+1, part)) ok = 0;
+	}
+	if (ok) a->rc = xtx_sqlpred_build(q, a->Kc, a->p, a->B, NULL);
 	if (a->rc == 0) {
 	    for (int k = 0; k < a->Kc; k++) {
 		a->expr[k] = strdup(xtx_sqlpred_expr(q, k));
@@ -3321,33 +3082,29 @@ static void do_sql_predict(void *v)
     }
 }
 
-/* sql_predict(description, levels, is_enum, dict, L, C, cols, B, select) -> (expressions, joins):
-   X B as SQL for the rows of the source (xtx_sqlpred_*()).  levels, is_enum and dict have one entry per variable
-   (levels and dict: a list of strings or None); L, C and cols one per part (None for a part without columns): the
-   levels of each factor, the contrasts (levels x columns) and the 1-based rows of B of the columns; B is p x K. */
+/* Share the term descriptors with remote assembly. With a selector
+   the integer p stands for every column in order. */
 static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 {
-    PyObject *desc_o, *lev_o, *enum_o, *dict_o, *L_o, *C_o, *cols_o, *B_o, *sel_o, *keepl = PyList_New(0),
-	     *out = NULL;
+    PyObject *desc_o, *lev_o, *enum_o, *dict_o, *terms, *B_o, *sel_o, *out = NULL;
+    remote R;
+    if (remote_open(&R) < 0) return NULL;
+    PyObject *keepl = R.keep;
     pool P = {0};
     sqldesc d = {0};
     pred_job job = {0};
     PyArrayObject *B = NULL;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OOOOOOOOO", &desc_o, &lev_o, &enum_o, &dict_o, &L_o, &C_o, &cols_o, &B_o,
+    if (!PyArg_ParseTuple(args, "OOOOOOO", &desc_o, &lev_o, &enum_o, &dict_o, &terms, &B_o,
 			  &sel_o)) goto done;
     if (sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
     {
 	Py_ssize_t nv = d.nvar, np = d.npart, n;
 	PyObject *lev = seq_of(lev_o, keepl, "invalid levels"), *en = lev ? seq_of(enum_o, keepl, "invalid types") : NULL,
-		 *dc = en ? seq_of(dict_o, keepl, "invalid dictionaries") : NULL,
-		 *Ls = dc ? seq_of(L_o, keepl, "invalid parts") : NULL, *Cs = Ls ? seq_of(C_o, keepl, "invalid parts") : NULL,
-		 *cl = Cs ? seq_of(cols_o, keepl, "invalid parts") : NULL;
-	int sel = PyObject_IsTrue(sel_o);
-	if (!cl || sel < 0) goto done;
+		 *dc = en ? seq_of(dict_o, keepl, "invalid dictionaries") : NULL;
+	int sel = PyObject_IsTrue(sel_o), width = 0;
+	if (!dc || sel < 0) goto done;
 	if (PySequence_Fast_GET_SIZE(lev) != nv || PySequence_Fast_GET_SIZE(en) != nv ||
-	    PySequence_Fast_GET_SIZE(dc) != nv || PySequence_Fast_GET_SIZE(Ls) != np ||
-	    PySequence_Fast_GET_SIZE(Cs) != np || PySequence_Fast_GET_SIZE(cl) != np) {
+	    PySequence_Fast_GET_SIZE(dc) != nv) {
 	    PyErr_SetString(PyExc_ValueError, "invalid description of the design for the predictions");
 	    goto done;
 	}
@@ -3359,14 +3116,7 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	job.ndict = (const int *) pool_alloc(&P, (size_t) nv * sizeof(int));
 	job.lev = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
 	job.dict = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
-	job.Lt = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
-	job.ncol = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
-	job.L = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
-	job.C = (const double **) pool_alloc(&P, (size_t) np * sizeof(double *));
-	job.map = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
-	job.cols = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
-	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict || !job.Lt || !job.ncol || !job.L || !job.C ||
-	    !job.map || !job.cols) goto done;
+	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict) goto done;
 	for (Py_ssize_t j = 0; j < nv; j++) {
 	    PyObject *l = PySequence_Fast_GET_ITEM(lev, j), *dj = PySequence_Fast_GET_ITEM(dc, j);
 	    int e = PyObject_IsTrue(PySequence_Fast_GET_ITEM(en, j));
@@ -3380,45 +3130,35 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	    ((int *) job.ndict)[j] = dj == Py_None ? 0 : (int) n;
 	}
 	for (Py_ssize_t t = 0; t < np; t++) {
-	    PyObject *l = PySequence_Fast_GET_ITEM(Ls, t), *c = PySequence_Fast_GET_ITEM(Cs, t),
-		     *k = PySequence_Fast_GET_ITEM(cl, t);
-	    if (l == Py_None) continue;
-	    job.L[t] = ints_of(&P, keepl, l, &n);
-	    if (!job.L[t]) goto done;
-	    if (PyTuple_Check(c)) {
-		/* (map, ncols): an index map of the part's rows */
-		PyObject *mo;
-		int nc;
-		if (!PyArg_ParseTuple(c, "Oi", &mo, &nc)) goto done;
-		PyArrayObject *Ma = as_array(mo, NPY_INT32, 0, 1);
-		if (!Ma) goto done;
-		if (PyList_Append(keepl, (PyObject *) Ma) < 0) { Py_DECREF(Ma); goto done; }
-		Py_DECREF(Ma);
-		if (PyArray_NDIM(Ma) != 1) { PyErr_SetString(PyExc_ValueError, "invalid contrast map"); goto done; }
-		job.Lt[t] = (int) PyArray_DIM(Ma, 0);
-		job.map[t] = (const int *) PyArray_DATA(Ma);
-		job.cols[t] = ints_of(&P, keepl, k, &n);
-		if (!job.cols[t]) goto done;
-		if (n != nc) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
-		continue;
+	    int nc = d.pcols[t];
+	    if (nc < 0 || nc > INT_MAX - width) {
+		PyErr_SetString(PyExc_ValueError, "invalid part width for SQL prediction");
+		goto done;
 	    }
-	    PyArrayObject *Ca = as_array(c, NPY_FLOAT64, 1, 2);
-	    if (!Ca) goto done;
-	    if (PyList_Append(keepl, (PyObject *) Ca) < 0) { Py_DECREF(Ca); goto done; }
-	    Py_DECREF(Ca);
-	    if (PyArray_NDIM(Ca) != 2) { PyErr_SetString(PyExc_ValueError, "the contrasts of a part must be a matrix"); goto done; }
-	    job.Lt[t] = (int) PyArray_DIM(Ca, 0);
-	    job.C[t] = (const double *) PyArray_DATA(Ca);
-	    job.cols[t] = ints_of(&P, keepl, k, &n);
-	    if (!job.cols[t]) goto done;
-	    if (n != PyArray_DIM(Ca, 1)) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
+	    width += nc;
 	}
-	B = as_array(B_o, NPY_FLOAT64, 1, 2);
-	if (!B) goto done;
-	if (PyArray_NDIM(B) != 2) { PyErr_SetString(PyExc_ValueError, "B must be a matrix"); goto done; }
-	job.p = (int) PyArray_DIM(B, 0);
-	job.Kc = (int) PyArray_DIM(B, 1);
-	job.B = (const double *) PyArray_DATA(B);
+	if (remote_terms(&R, terms, width, (int)nv, 0) < 0) goto done;
+	if (R.D.nt != np) { PyErr_SetString(PyExc_ValueError, "one term per SQL part"); goto done; }
+	job.terms = &R.D;
+	job.p = width;
+	if (PyLong_Check(B_o)) {
+	    long p = PyLong_AsLong(B_o);
+	    if (PyErr_Occurred()) goto done;
+	    if (!sel || PyBool_Check(B_o) || p != width) {
+		PyErr_SetString(PyExc_ValueError, "implicit selector requires the design width");
+		goto done;
+	    }
+	    job.Kc = width;  /* job.B remains NULL */
+	} else {
+	    B = as_array(B_o, NPY_FLOAT64, 1, 2);
+	    if (!B) goto done;
+	    if (PyArray_NDIM(B) != 2 || PyArray_DIM(B, 0) != width || PyArray_DIM(B, 1) > INT_MAX) {
+		PyErr_SetString(PyExc_ValueError, "B must be a matrix with one row per design column");
+		goto done;
+	    }
+	    job.Kc = (int) PyArray_DIM(B, 1);
+	    job.B = (const double *) PyArray_DATA(B);
+	}
 	job.expr = (char **) calloc(job.Kc > 0 ? (size_t) job.Kc : 1, sizeof(char *));
 	if (!job.expr) { PyErr_NoMemory(); goto done; }
     }
@@ -3440,18 +3180,17 @@ done:
     free(job.joins);
     Py_XDECREF(B);
     pool_free(&P);
-    Py_DECREF(keepl);
+    remote_free(&R);
     return out;
 }
 
 typedef struct { int G, p, np; const xtx_cellpart *part; double *X; } cdjob;
 static void do_cell_design(void *v) { cdjob *a = v; xtx_core_cell_design(a->G, a->p, a->np, a->part, NAN, a->X); }
 
-/* plan_names(): the numbers of the kinds of operations, of the types of values and of the steps, by name */
 static PyObject *py_plan_names(PyObject *self, PyObject *args)
 {
-    PyObject *out = PyTuple_New(3);
-    for (int t = 0; out && t < 3; t++) {
+    PyObject *out = PyTuple_New(2);
+    for (int t = 0; out && t < 2; t++) {
 	PyObject *d = PyDict_New();
 	if (!d) { Py_CLEAR(out); break; }
 	PyTuple_SET_ITEM(out, t, d);
@@ -3467,19 +3206,6 @@ static PyObject *py_plan_names(PyObject *self, PyObject *args)
     return out;
 }
 
-/* values: a list of None or (type, ndim, rows, cols, design, scale) */
-static int plan_values(PyObject *list, xtx_value *v)
-{
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(list); i++) {
-	PyObject *t = PyList_GET_ITEM(list, i);
-	v[i] = (xtx_value) {0};
-	if (t == Py_None) continue;
-	if (!PyTuple_Check(t) || !PyArg_ParseTuple(t, "iinnii", &v[i].type, &v[i].ndim, &v[i].rows, &v[i].cols, &v[i].design, &v[i].scale))
-	    return -1;
-    }
-    return 0;
-}
-
 static PyObject *plan_ints(const int *x, int n)
 {
     PyObject *out = PyTuple_New(n);
@@ -3491,41 +3217,38 @@ static PyObject *plan_ints(const int *x, int n)
     return out;
 }
 
-/* plan(graph, state, outside, values): (stages, steps) of a block (xtx_plan()). Each step is a tuple: its kind and
-   its numbers. */
+static int plan_input(PyObject *seq, int *dest, int limit)
+{
+    Py_ssize_t n = PyList_GET_SIZE(seq);
+    if (n > limit) return 0;
+    for (int i = 0; i < n; i++) {
+        PyObject *value = PyList_GET_ITEM(seq,i);
+        if (!PyLong_Check(value)) return 0;
+        long x = PyLong_AsLong(value);
+        if (x < INT_MIN || x > INT_MAX || (x == -1 && PyErr_Occurred())) return 0;
+        dest[i] = (int)x;
+    }
+    return (int)n;
+}
+
 static PyObject *py_plan(PyObject *self, PyObject *args)
 {
-    PyObject *graph, *state, *outside, *values, *steps = NULL, *out = NULL;
-    if (!PyArg_ParseTuple(args, "O!O!O!O!", &PyList_Type, &graph, &PyList_Type, &state, &PyList_Type, &outside, &PyList_Type, &values))
-	return NULL;
-    Py_ssize_t m = PyList_GET_SIZE(graph), n = PyList_GET_SIZE(state), k = PyList_GET_SIZE(outside);
-    if (m > INT_MAX / 4 || n > INT_MAX / 4 || k > INT_MAX / 4 || PyList_GET_SIZE(values) != n)
-	return PyErr_Format(PyExc_ValueError, "Invalid graph");
-    int *mem = malloc((size_t) (m + 2 * n + 1) * sizeof(int)), *plan = NULL, size = 0;
-    xtx_value *v = malloc((size_t) (n + k + 1) * sizeof(xtx_value));
-    if (!mem || !v) { PyErr_NoMemory(); goto done; }
-    for (Py_ssize_t i = 0; i < m + n; i++) {
-	long x = PyLong_AsLong(i < m ? PyList_GET_ITEM(graph, i) : PyList_GET_ITEM(state, i - m));
-	if (x == -1 && PyErr_Occurred()) goto done;
-	mem[i] = x > INT_MAX || x < INT_MIN ? INT_MAX : (int) x; /* (refused below) */
-    }
-    if (plan_values(outside, v) < 0 || plan_values(values, v + k) < 0) goto done;
-    plan = xtx_plan((int) n, (int) m, mem, mem + m, (int) k, v, v + k, 0, mem + m + n, &size);
-    if (!plan) { PyErr_SetString(PyExc_ValueError, "Invalid graph"); goto done; }
-    if (!(steps = PyList_New(0))) goto done;
-    for (int i = 1; i < size; i += plan[i] + 1) {
-	PyObject *one = plan_ints(plan + i + 1, plan[i]);
-	int bad = !one || PyList_Append(steps, one) < 0;
-	Py_XDECREF(one);
-	if (bad) goto done;
-    }
-    out = Py_BuildValue("(NO)", plan_ints(mem + m + n, (int) n), steps);
-done:
-    Py_XDECREF(steps);
-    free(plan);
-    free(mem);
-    free(v);
-    return out;
+    PyObject *graph, *types;
+    if (!PyArg_ParseTuple(args,"O!O!",&PyList_Type,&graph,&PyList_Type,&types)) return NULL;
+    int ops[3*XTX_GRAPH_MAX], inputs[2*XTX_EXPR_MAX], out[XTX_PROGRAM_SIZE];
+    int m = plan_input(graph,ops,3*XTX_GRAPH_MAX);
+    int k = plan_input(types,inputs,2*XTX_EXPR_MAX);
+    int slots[XTX_GRAPH_MAX];
+    int size = xtx_plan(m,ops,k,inputs,0,out,slots);
+    if (PyErr_Occurred()) return NULL;
+    if (!size) return PyErr_Format(PyExc_ValueError,"Invalid graph");
+    int n = xtx_plan_slots(m);
+    while (n && slots[n-1] < 0) n--;
+    PyObject *packet = plan_ints(out,size);
+    if (!packet) return NULL;
+    PyObject *map = plan_ints(slots,n);
+    if (!map) { Py_DECREF(packet); return NULL; }
+    return Py_BuildValue("(NN)", packet, map);
 }
 
 static PyObject *py_block_rows(PyObject *self, PyObject *args)
@@ -3543,40 +3266,39 @@ static PyObject *py_group_size(PyObject *self, PyObject *args)
     return PyFloat_FromDouble(xtx_group_size(groups, p, q));
 }
 
-/* cell_design(G, p, parts) -> X (G x p, Fortran order): the design of G cells.  A part is
-   (cols (0-based design columns), codes (int32 arrays, 1-based levels, 0: missing), strides, ms (float64 arrays,
-   the numeric columns multiplied in), C (levels x len(cols), float64)). */
+/* cell_design(G, p, nvar, terms, parts), with the codes and
+   ordered numeric columns of each part in the grouped scan. */
 static PyObject *py_cell_design(PyObject *self, PyObject *args)
 {
-    PyObject *parts_o, *keepl = PyList_New(0), *out = NULL;
-    int G, p;
+    PyObject *parts_o, *terms, *out = NULL;
+    int G, p, nvar;
+    remote R;
+    if (remote_open(&R) < 0) return NULL;
+    PyObject *keepl = R.keep;
     pool P = {0};
     xtx_cellpart *q = NULL;
     Py_ssize_t np;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "iiO", &G, &p, &parts_o)) goto done;
+    if (!PyArg_ParseTuple(args, "iiiOO", &G, &p, &nvar, &terms, &parts_o)) goto done;
+    if (remote_terms(&R, terms, p, nvar, 0) < 0) goto done;
     {
 	PyObject *pl = seq_of(parts_o, keepl, "invalid parts");
 	if (!pl) goto done;
 	np = PySequence_Fast_GET_SIZE(pl);
+	if (np != R.D.nt) { PyErr_SetString(PyExc_ValueError, "one part per term"); goto done; }
 	q = (xtx_cellpart *) pool_alloc(&P, (size_t) np * sizeof(xtx_cellpart));
 	if (!q) goto done;
 	for (Py_ssize_t t = 0; t < np; t++) {
 	    PyObject *el = seq_of(PySequence_Fast_GET_ITEM(pl, t), keepl, "invalid part");
 	    if (!el) goto done;
-	    if (PySequence_Fast_GET_SIZE(el) != 5) { PyErr_SetString(PyExc_ValueError, "invalid part"); goto done; }
-	    Py_ssize_t nc, ns, nst, nm;
-	    int *cols = ints_of(&P, keepl, PySequence_Fast_GET_ITEM(el, 0), &nc);
-	    PyObject *codes = cols ? seq_of(PySequence_Fast_GET_ITEM(el, 1), keepl, "invalid codes") : NULL;
-	    if (!codes) goto done;
-	    double *strides = doubles_of(&P, keepl, PySequence_Fast_GET_ITEM(el, 2), &nst);
-	    PyObject *ms = strides ? seq_of(PySequence_Fast_GET_ITEM(el, 3), keepl, "invalid columns") : NULL;
+	    if (PySequence_Fast_GET_SIZE(el) != 2) { PyErr_SetString(PyExc_ValueError, "invalid part"); goto done; }
+	    PyObject *codes = seq_of(PySequence_Fast_GET_ITEM(el, 0), keepl, "invalid codes");
+	    PyObject *ms = codes ? seq_of(PySequence_Fast_GET_ITEM(el, 1), keepl, "invalid columns") : NULL;
 	    if (!ms) goto done;
-	    ns = PySequence_Fast_GET_SIZE(codes);
-	    nm = PySequence_Fast_GET_SIZE(ms);
-	    if (nst != ns) { PyErr_SetString(PyExc_ValueError, "one stride per factor"); goto done; }
-	    for (Py_ssize_t j = 0; j < nc; j++)
-		if (cols[j] < 0 || cols[j] >= p) { PyErr_SetString(PyExc_ValueError, "column out of range"); goto done; }
+	    Py_ssize_t ns = PySequence_Fast_GET_SIZE(codes), nm = PySequence_Fast_GET_SIZE(ms);
+	    if (ns != R.D.t[t].nf || nm != R.D.t[t].nn) {
+		PyErr_SetString(PyExc_ValueError, "invalid cell columns");
+		goto done;
+	    }
 	    const int **code = (const int **) pool_alloc(&P, (size_t) (ns > 0 ? ns : 1) * sizeof(int *));
 	    const double **mv = (const double **) pool_alloc(&P, (size_t) (nm > 0 ? nm : 1) * sizeof(double *));
 	    if (!code || !mv) goto done;
@@ -3598,38 +3320,8 @@ static PyObject *py_cell_design(PyObject *self, PyObject *args)
 		Py_DECREF(a);
 		if (bad) { PyErr_SetString(PyExc_ValueError, "the numeric columns must have one value per cell"); goto done; }
 	    }
-	    PyObject *C_o = PySequence_Fast_GET_ITEM(el, 4);
-	    if (PyTuple_Check(C_o)) {
-		/* (map, ncols): an index map of the rows of C */
-		PyObject *mo;
-		int mnc;
-		if (!PyArg_ParseTuple(C_o, "Oi", &mo, &mnc)) goto done;
-		PyArrayObject *Ma = as_array(mo, NPY_INT32, 0, 1);
-		if (!Ma) goto done;
-		if (PyList_Append(keepl, (PyObject *) Ma) < 0) { Py_DECREF(Ma); goto done; }
-		Py_DECREF(Ma);
-		const int *mp = (const int *) PyArray_DATA(Ma);
-		int bad = PyArray_NDIM(Ma) != 1 || mnc != nc;
-		for (npy_intp a = 0; !bad && a < PyArray_SIZE(Ma); a++) bad = mp[a] >= mnc;
-		if (bad) { PyErr_SetString(PyExc_ValueError, "invalid contrast map"); goto done; }
-		q[t].C = NULL;
-		q[t].map = mp;
-		q[t].L = (int) PyArray_SIZE(Ma);
-		q[t].ncol = (int) nc; q[t].col = cols; q[t].nS = (int) ns; q[t].code = code; q[t].strides = strides;
-		q[t].nM = (int) nm; q[t].M = mv;
-		continue;
-	    }
-	    PyArrayObject *C = as_array(C_o, NPY_FLOAT64, 1, 2);
-	    if (!C) goto done;
-	    q[t].C = (const double *) PyArray_DATA(C);
-	    q[t].map = NULL;
-	    q[t].L = PyArray_NDIM(C) == 2 ? (int) PyArray_DIM(C, 0) : (int) PyArray_SIZE(C);
-	    int badc = (PyArray_NDIM(C) == 2 ? PyArray_DIM(C, 1) : 1) != nc;
-	    if (PyList_Append(keepl, (PyObject *) C) < 0) { Py_DECREF(C); goto done; }
-	    Py_DECREF(C);
-	    if (badc) { PyErr_SetString(PyExc_ValueError, "C must have one column per design column of the part"); goto done; }
-	    q[t].ncol = (int) nc; q[t].col = cols; q[t].nS = (int) ns; q[t].code = code; q[t].strides = strides;
-	    q[t].nM = (int) nm; q[t].M = mv;
+	    q[t].part = (xtx_rpart){&R.D.t[t], R.D.C[t], 0};
+	    q[t].code = code; q[t].nM = (int) nm; q[t].M = mv;
 	}
     }
     {
@@ -3641,7 +3333,7 @@ static PyObject *py_cell_design(PyObject *self, PyObject *args)
     }
 done:
     pool_free(&P);
-    Py_DECREF(keepl);
+    remote_free(&R);
     return out;
 }
 
@@ -3704,200 +3396,294 @@ static int integers(held *h, PyObject *o, npy_intp len, const char *what, const 
     return 0;
 }
 
-/* A compiled row expression borrows only buffers pinned by the caller.
-   No Python operation occurs on the worker threads. */
-typedef struct {
-    const sctx *S;
-    const double *matrix, *b;
-    xtx_len n;
-    int p, order, threads, ok;
-    xtx_expr_program program;
-    double *gram, *rhs, value;
-} expr_job;
+/* Only this capsule can vouch for a dense matrix. Never trust a flag
+   supplied by Python or a read-only view of caller-owned storage. */
+static const char dense_snapshot_name[] = "XtX.prepared_dense";
 
-static void do_expr(void *v)
+static void dense_snapshot_free(PyObject *cap)
 {
-    expr_job *a = v;
-    if ((a->matrix && !xtx_core_safe_product(a->matrix, a->n * a->p)) ||
-        (a->b && !xtx_core_safe_product(a->b, a->p))) return;
-    xtx_tiles *tiles = xtx_tiles_new(a->S, a->matrix, a->n, a->p, a->order, a->S != NULL);
-    if (!tiles) return;
-    /* A non-null beta selects the callback path, even without an ETA instruction. */
-    const double *beta = a->b;
-    if (!beta) {
-        double *zero = xtx_alloc(a->p, sizeof(double));
-        xtx_zero(zero, a->p);
-        beta = zero;
+    PyArrayObject *matrix = PyCapsule_GetPointer(cap, dense_snapshot_name);
+    Py_XDECREF(matrix);
+}
+
+static PyObject *py_prepare_dense(PyObject *self, PyObject *x)
+{
+    (void) self;
+    PyArrayObject *a = (PyArrayObject *) x;
+    if (!PyArray_CheckExact(x) || PyArray_NDIM(a) != 2 || !PyArray_SIZE(a) ||
+        PyArray_DIM(a, 1) > INT_MAX || !(PyArray_TYPE(a) == NPY_BOOL ||
+        PyTypeNum_ISINTEGER(PyArray_TYPE(a)) || PyTypeNum_ISFLOAT(PyArray_TYPE(a))))
+        return PyErr_Format(PyExc_ValueError, "X must be a nonempty numeric matrix.");
+    PyArrayObject *matrix;
+    if (PyArray_TYPE(a) == NPY_DOUBLE && PyArray_ISFARRAY_RO(a) && immutable_array(a)) {
+        matrix = immutable_view(a, 2, PyArray_DIMS(a), NPY_DOUBLE);
+        if (!matrix) return NULL;
+    } else {
+        matrix = (PyArrayObject *) PyArray_FromAny(x, PyArray_DescrFromType(NPY_DOUBLE),
+            2, 2, NPY_ARRAY_IN_FARRAY | NPY_ARRAY_ENSUREARRAY | NPY_ARRAY_ENSURECOPY | NPY_ARRAY_FORCECAST, NULL);
+        if (!matrix) return NULL;
     }
-    a->value = xtx_tiles_run(tiles, beta, NULL, a->threads, xtx_tile_expr, &a->program,
-                             NULL, a->rhs, a->gram);
-    a->ok = isfinite(a->value) && (!a->rhs || xtx_core_all_finite(a->rhs, a->p)) &&
-        (!a->gram || xtx_core_all_finite(a->gram, (xtx_len) a->p * a->p));
+    int ok;
+    Py_BEGIN_ALLOW_THREADS
+    ok = xtx_core_safe_product((const double *) PyArray_DATA(matrix), PyArray_SIZE(matrix));
+    Py_END_ALLOW_THREADS
+    if (!ok) {
+        Py_DECREF(matrix);
+        return PyErr_Format(PyExc_ValueError, "Non-finite design entries or unsupported product range.");
+    }
+    PyObject *cap = PyCapsule_New(matrix, dense_snapshot_name, dense_snapshot_free);
+    if (!cap) Py_DECREF(matrix);
+    return cap;
+}
+
+/* Pin numeric buffers for the call. Copy the instructions and result
+   shapes before allocating outputs and releasing the GIL. */
+typedef struct {
+    int nd, nc, nodes, nr, threads, status, G;
+    const int *codes;
+    xtx_row_design designs[XTX_EXPR_MAX];
+    xtx_row_input columns[XTX_EXPR_MAX];
+    int ops[3 * XTX_EXPR_MAX], results[XTX_RESULT_WORDS * XTX_EXPR_MAX];
+    double *out[XTX_EXPR_MAX];
+} rows_job;
+
+static void do_rows(void *v)
+{
+    rows_job *a = v;
+    a->status = xtx_reduce_rows(a->nd, a->designs, a->nc, a->columns, a->nodes, a->ops,
+                                a->nr, a->results, a->out, a->threads,
+                                xtx_group_membership(a->codes,a->designs[0].n,a->G,0),
+                                XTX_ROW_STRICT);
+}
+
+/* Does the array hold C ints? On Windows int32 is a long of the same size
+   with another type number, also after NumPy restores a pickled array. */
+static int is_int(PyArrayObject *a)
+{
+    return PyArray_EquivTypenums(PyArray_TYPE(a), NPY_INT);
+}
+
+static int row_records(PyArrayObject *a, int width, int *dest)
+{
+    if (!is_int(a) || !PyArray_ISCARRAY_RO(a) || PyArray_NDIM(a) != 2 ||
+        PyArray_DIM(a, 1) != width || PyArray_DIM(a, 0) < 1 || PyArray_DIM(a, 0) > XTX_EXPR_MAX) return 0;
+    int n = (int) PyArray_DIM(a, 0);
+    memcpy(dest, PyArray_DATA(a), (size_t)n * width * sizeof(int));
+    return n;
+}
+
+/* Selection precedes host input conversion and generation of SQL joins.
+   The numerical and SQL entry points validate their own records again. */
+static PyObject *py_row_dependencies(PyObject *self, PyObject *args)
+{
+    PyArrayObject *ops, *records;
+    int nd, nc, instructions[3 * XTX_EXPR_MAX], results[XTX_RESULT_WORDS * XTX_EXPR_MAX];
+    xtx_row_selection use;
+    (void)self;
+    if (!PyArg_ParseTuple(args, "iiO!O!", &nd, &nc, &PyArray_Type, &ops,
+                          &PyArray_Type, &records)) return NULL;
+    int nodes = row_records(ops, 3, instructions);
+    int nr = row_records(records, XTX_RESULT_WORDS, results);
+    if (!xtx_row_dependencies(&use, nd, nc, nodes, instructions, nr, results))
+        return PyErr_Format(PyExc_ValueError, "Invalid row program");
+    return Py_BuildValue("(y#y#)", (const char *)use.design, (Py_ssize_t)nd,
+                         (const char *)use.input, (Py_ssize_t)nc);
+}
+
+/* Each group is a tuple of SQL expressions. The arguments own the
+   immutable strings until the core returns. */
+static const char **row_sql_fields(pool *P, PyObject *groups, int *widths)
+{
+    Py_ssize_t total = 0;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(groups); i++) {
+        PyObject *fields = PyTuple_GET_ITEM(groups, i);
+        /* A dormant slot may be empty. The C dependency check enforces this. */
+        if (!PyTuple_Check(fields) || PyTuple_GET_SIZE(fields) > INT_MAX - total) {
+            PyErr_SetString(PyExc_ValueError, "Expected a tuple of SQL expressions");
+            return NULL;
+        }
+        widths[i] = (int)PyTuple_GET_SIZE(fields);
+        total += widths[i];
+    }
+    const char **strings = pool_alloc(P, (size_t)total * sizeof(*strings));
+    if (!strings) return NULL;
+    int at = 0;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(groups); i++) {
+        PyObject *fields = PyTuple_GET_ITEM(groups, i);
+        for (int j = 0; j < widths[i]; j++)
+            if (!(strings[at++] = str_of(PyTuple_GET_ITEM(fields, j)))) return NULL;
+    }
+    return strings;
+}
+
+typedef struct {
+    const char *source, **designs, **inputs, *key;
+    int npairs, *pairs;
+    int nd, nc, nodes, nr, widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
+    int ops[3 * XTX_EXPR_MAX], results[XTX_RESULT_WORDS * XTX_EXPR_MAX];
+    char *sql;
+} row_sql_job;
+
+static void do_rows_sql(void *v)
+{
+    row_sql_job *a = v;
+    a->sql = xtx_rows_sql(a->source, a->nd, a->widths, a->designs, a->nc, a->lengths,
+                          a->inputs, a->nodes, a->ops, a->nr, a->results, a->key, a->npairs, a->pairs);
+}
+
+static PyObject *py_rows_sql(PyObject *self, PyObject *args)
+{
+    PyObject *designs, *columns, *pairs = Py_None, *out = NULL;
+    PyArrayObject *ops, *results;
+    pool P = {0};
+    row_sql_job job = {0};
+    (void)self;
+    if (!PyArg_ParseTuple(args, "sO!O!O!O!|zO", &job.source, &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+                          &PyArray_Type, &ops, &PyArray_Type, &results, &job.key, &pairs)) return NULL;
+    job.nodes = row_records(ops, 3, job.ops);
+    job.nr = row_records(results, XTX_RESULT_WORDS, job.results);
+    if (!job.nodes || !job.nr || !PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
+        PyTuple_GET_SIZE(columns) > XTX_EXPR_MAX)
+        return PyErr_Format(PyExc_ValueError, "Invalid row SQL program");
+    job.nd = (int)PyTuple_GET_SIZE(designs);
+    job.nc = (int)PyTuple_GET_SIZE(columns);
+    if (pairs != Py_None) {
+        PyArrayObject *a = (PyArrayObject *)pairs;
+        if (!PyArray_Check(pairs) || !is_int(a) || !PyArray_ISCARRAY_RO(a) ||
+            PyArray_NDIM(a) != 2 || PyArray_DIM(a, 1) != 2 || PyArray_DIM(a, 0) > INT_MAX)
+            return PyErr_Format(PyExc_ValueError, "Expected a contiguous two-column array of integer pairs");
+        job.npairs = (int)PyArray_DIM(a, 0);
+        if (job.npairs) {
+            /* Copy indices before run_core releases the GIL. */
+            size_t bytes = (size_t)PyArray_NBYTES(a);
+            job.pairs = pool_alloc(&P, bytes);
+            if (!job.pairs) goto done;
+            memcpy(job.pairs, PyArray_DATA(a), bytes);
+        }
+    }
+    job.designs = row_sql_fields(&P, designs, job.widths);
+    if (!job.designs) goto done;
+    job.inputs = row_sql_fields(&P, columns, job.lengths);
+    if (!job.inputs || run_core(do_rows_sql, &job) < 0) goto done;
+    if (job.sql) out = PyUnicode_FromString(job.sql);
+    else PyErr_SetString(PyExc_ValueError, "Cannot translate this row program to DuckDB SQL");
+done:
+    free(job.sql);
+    pool_free(&P);
+    return out;
 }
 
 static PyObject *py_tile_expr(PyObject *self, PyObject *args)
 {
-    int p, g, h, sum, threads, width;
-    PyObject *x, *b, *inputs, *out = NULL, *gram = NULL, *rhs = NULL;
-    PyArrayObject *ops;
-    const double *values[XTX_EXPR_MAX];
-    xtx_len lengths[XTX_EXPR_MAX];
-    const design *D = NULL;
+    PyObject *designs, *columns, *out = NULL, *results = NULL;
+    PyArrayObject *ops, *records, *codes = NULL;
+    PyObject *groups = Py_None;
+    int threads;
     held refs = {0};
-    expr_job job = {0};
-    (void) self;
-    if (!PyArg_ParseTuple(args, "OOO!O!iiii", &x, &b, &PyArray_Type, &ops,
-                          &PyTuple_Type, &inputs, &g, &h, &sum, &threads)) return NULL;
-    if (PyArray_Check(x) ? PyArray_NDIM((PyArrayObject *) x) != 2 || PyArray_DIM((PyArrayObject *) x, 1) > INT_MAX : !a_design(x, &D)) {
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "expected a design or a matrix");
-        return NULL;
-    }
-    Py_ssize_t n = D ? (Py_ssize_t) D->S.n : PyArray_DIM((PyArrayObject *) x, 0);
-    p = D ? D->S.p : (int) PyArray_DIM((PyArrayObject *) x, 1);
-    Py_ssize_t count = PyTuple_GET_SIZE(inputs);
-    if (n <= 0 || p <= 0 || count > XTX_EXPR_MAX || PyArray_TYPE(ops) != NPY_INT || !PyArray_ISCARRAY_RO(ops) ||
-        PyArray_NDIM(ops) != 2 || PyArray_DIM(ops, 1) != 3 || PyArray_DIM(ops, 0) > XTX_EXPR_MAX)
+    rows_job job = {.G = 1};
+    double sums[XTX_EXPR_MAX];
+    (void)self;
+    if (!PyArg_ParseTuple(args, "O!O!O!O!i|Oi", &PyTuple_Type, &designs, &PyTuple_Type, &columns,
+                          &PyArray_Type, &ops, &PyArray_Type, &records, &threads,
+                          &groups, &job.G)) return NULL;
+    if (groups != Py_None) {
+        if (!PyArray_Check(groups)) return PyErr_Format(PyExc_TypeError, "Expected grouping codes");
+        codes = (PyArrayObject *)groups;
+    } else if (job.G != 1) Py_RETURN_NONE;
+    if (!PyTuple_GET_SIZE(designs) || PyTuple_GET_SIZE(designs) > XTX_EXPR_MAX ||
+        PyTuple_GET_SIZE(columns) > XTX_EXPR_MAX) Py_RETURN_NONE;
+    job.nd = (int) PyTuple_GET_SIZE(designs);
+    job.nc = (int) PyTuple_GET_SIZE(columns);
+    job.nodes = row_records(ops, 3, job.ops);
+    job.nr = row_records(records, XTX_RESULT_WORDS, job.results);
+    xtx_row_selection use;
+    if (!xtx_row_dependencies(&use, job.nd, job.nc, job.nodes, job.ops, job.nr, job.results))
         Py_RETURN_NONE;
-    for (int i = 0; i < count; i++) {
-        PyArrayObject *a = as_array(PyTuple_GET_ITEM(inputs, i), NPY_FLOAT64, 0, 1);
+    job.threads = threads_of(threads);
+    for (int i = 0; i < job.nd; i++) {
+        PyObject *x = PyTuple_GET_ITEM(designs, i);
+        xtx_row_design *d = job.designs + i;
+        d->order = XTX_ROWS_FORMULAIC;
+        if (PyCapsule_IsValid(x, dense_snapshot_name) && PyCapsule_GetDestructor(x) == dense_snapshot_free) {
+            x = PyCapsule_GetPointer(x, dense_snapshot_name);
+            if (!x) goto done;
+            d->validated = 1;
+        }
+        if (PyTuple_CheckExact(x)) {
+            /* Dormant slot. xtx_reduce_rows rejects a live slot without
+               data, but still uses these dimensions for its row budget. */
+            Py_ssize_t n;
+            if (!PyArg_ParseTuple(x, "ni", &n, &d->p)) goto done;
+            d->n = n;
+        } else if (PyArray_Check(x)) {
+            PyArrayObject *a = (PyArrayObject *)x;
+            if (PyArray_NDIM(a) != 2 || PyArray_DIM(a, 1) > INT_MAX) goto done;
+            d->n = PyArray_DIM(a, 0);
+            d->p = (int) PyArray_DIM(a, 1);
+            if (use.design[i]) {
+                a = as_array(x, NPY_FLOAT64, 1, 2);
+                if (!a || hold(&refs, a) < 0) goto done;
+                d->matrix = PyArray_DATA(a);
+            }
+        } else {
+            design *D;
+            if (!a_design(x, &D)) goto done;
+            d->S = &D->S;
+            d->n = D->S.n;
+            d->p = D->S.p;
+            if (use.design[i]) {
+                if (structural_verdict(D, NULL) <= 0) goto done;
+                d->validated = 1;
+            }
+        }
+        if (d->n <= 0 || d->p <= 0 || d->n != job.designs[0].n) goto done;
+    }
+    for (int i = 0; i < job.nc; i++) {
+        PyObject *x = PyTuple_GET_ITEM(columns, i);
+        if (!use.input[i] || x == Py_None) continue;
+        PyArrayObject *a = as_array(x, NPY_FLOAT64, 0, 1);
         if (!a || hold(&refs, a) < 0) goto done;
         if (PyArray_NDIM(a) > 1) goto done;
-        values[i] = (const double *) PyArray_DATA(a);
-        lengths[i] = PyArray_SIZE(a);
+        job.columns[i] = (xtx_row_input){PyArray_DATA(a), NULL, PyArray_SIZE(a)};
     }
-    if (!xtx_expr_init(&job.program, n, (int) PyArray_DIM(ops, 0), (const int *) PyArray_DATA(ops),
-                       (int) count, values, NULL, lengths, g, h, sum) ||
-        (job.program.uses_eta && b == Py_None)) goto done;
-    if (!D) {
-        if (doubles(&refs, x, n, &width, "matrix", &job.matrix) < 0 || width != p) goto done;
-    } else job.S = &D->S;
-    if (doubles(&refs, b, p, NULL, "beta", &job.b) < 0) goto done;
-    job.n = n;
-    job.p = p;
-    job.order = h >= 0 ? 2 : g >= 0;
-    job.threads = threads_of(threads);
-    npy_intp dims[] = {p, p};
-    if (job.order) {
-        rhs = PyArray_EMPTY(1, dims, NPY_FLOAT64, 0);
-        if (!rhs) goto done;
-        job.rhs = (double *) PyArray_DATA((PyArrayObject *) rhs);
+    if (codes) {
+        if (PyTuple_GET_SIZE(args) < 7 || job.G < 1 || !is_int(codes) ||
+            !PyArray_ISCARRAY_RO(codes) || PyArray_NDIM(codes) != 1 ||
+            PyArray_DIM(codes, 0) != job.designs[0].n) goto done;
+        /* Validation and indexed accesses run without the GIL.
+           They must observe precisely the same codes. */
+        codes = index_buffer(groups, 1);
+        if (!codes || hold(&refs, codes) < 0) goto done;
+        job.codes = PyArray_DATA(codes);
     }
-    if (h >= 0) {
-        gram = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
-        if (!gram) goto done;
-        job.gram = (double *) PyArray_DATA((PyArrayObject *) gram);
+    results = PyTuple_New(job.nr);
+    if (!results) goto done;
+    for (int i = 0; i < job.nr; i++) {
+        const int *r = job.results + XTX_RESULT_WORDS*i;
+        xtx_row_shape shape;
+        if (!xtx_result_shape(&shape,r,job.nd,job.designs,job.nodes,codes ? job.G : 0)) goto done;
+        if (!shape.rank) {
+            job.out[i] = sums + i;
+        } else {
+            npy_intp dims[] = {shape.rows, shape.cols};
+            PyObject *a = PyArray_EMPTY(shape.rank, dims, NPY_FLOAT64, !codes);
+            if (!a) goto done;
+            PyTuple_SET_ITEM(results, i, a);
+            job.out[i] = PyArray_DATA((PyArrayObject *)a);
+        }
     }
-    if (run_core(do_expr, &job) == 0 && job.ok)
-        out = Py_BuildValue("OOd", gram ? gram : Py_None, g >= 0 ? rhs : Py_None, job.value);
+    int status = run_core(do_rows, &job);
+    if (status < 0 || job.status != XTX_ROW_OK) goto done;
+    for (int i = 0; i < job.nr; i++)
+        if (!codes && job.results[XTX_RESULT_WORDS*i+1] == -1 && put(results, i, PyFloat_FromDouble(sums[i])) < 0) goto done;
+    out = results;
+    results = NULL;
 done:
-    Py_XDECREF(gram);
-    Py_XDECREF(rhs);
+    Py_XDECREF(results);
     release(&refs);
     if (!out && !PyErr_Occurred()) Py_RETURN_NONE;
     return out;
 }
-
-typedef struct { const double *X, *V, *b; npy_intp n; int p, T, ok; double *out, *xb; } dquad_job;
-static void do_dense_quad(void *v)
-{
-    dquad_job *a = v;
-    a->ok = xtx_core_dense_quad(a->X, a->n, a->p, a->V, a->T, a->out, a->b, a->xb);
-}
-
-/* dense_quad(X, V, nthreads[, b]): diag(X V X') of a matrix, or (X b, diag(X V X')),
-   or None when the core declines. */
-static PyObject *py_dense_quad(PyObject *self, PyObject *args)
-{
-    PyObject *X_o, *V_o, *b_o = Py_None, *q = NULL, *xb = NULL, *out = NULL;
-    PyArrayObject *X = NULL, *V = NULL;
-    held h = {0};
-    const double *b;
-    int nthreads;
-    if (!PyArg_ParseTuple(args, "OOi|O", &X_o, &V_o, &nthreads, &b_o)) return NULL;
-    X = as_array(X_o, NPY_FLOAT64, 1, 1);
-    V = X ? as_array(V_o, NPY_FLOAT64, 1, 1) : NULL;
-    if (!V) goto done;
-    if (PyArray_NDIM(X) != 2 || PyArray_NDIM(V) != 2 || PyArray_DIM(X, 1) > INT_MAX ||
-	PyArray_DIM(V, 0) != PyArray_DIM(X, 1) || PyArray_DIM(V, 1) != PyArray_DIM(X, 1)) {
-	PyErr_SetString(PyExc_ValueError, "`V` must have one row and one column per column of `X`");
-	goto done;
-    }
-    if (doubles(&h, b_o, PyArray_DIM(X, 1), NULL, "b", &b) < 0) goto done;
-    npy_intp n = PyArray_DIM(X, 0);
-    if (!(q = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)) || (b && !(xb = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0)))) goto done;
-    dquad_job job = {(const double *) PyArray_DATA(X), (const double *) PyArray_DATA(V), b, n, (int) PyArray_DIM(X, 1),
-		     threads_of(nthreads), 0, (double *) PyArray_DATA((PyArrayObject *) q),
-		     b ? (double *) PyArray_DATA((PyArrayObject *) xb) : NULL};
-    if (run_core(do_dense_quad, &job) < 0) goto done;
-    out = !job.ok ? Py_NewRef(Py_None) : b ? PyTuple_Pack(2, xb, q) : Py_NewRef(q);
-done:
-    Py_XDECREF(X);
-    Py_XDECREF(V);
-    Py_XDECREF(q);
-    Py_XDECREF(xb);
-    release(&h);
-    return out;
-}
-
-/* contract_predict(design, b, V, cap, threads): (X b, diag(X V X')) from the tables of the terms, or None
-   when they would hold more than cap doubles; b None: no X b. */
-typedef struct { const sctx *S; const double *b, *V; double cap; int T, ok; double *xb, *q; } cpredict_job;
-static void do_cpredict(void *v)
-{
-    cpredict_job *a = v;
-    a->ok = xtx_core_predict(a->S, a->V, a->cap, a->T, a->q, a->b, a->xb);
-}
-
-/* rows_predict(spec, b, V, threads): the same from the entries of each row (spec: a jspec). */
-typedef struct { jspec *J; const double *b, *V; int k, T; double *xb, *q; } rpredict_job;
-static void do_rpredict(void *v)
-{
-    rpredict_job *a = v;
-    xtx_jrows J;
-    jspec_rows(a->J, &J);
-    if (a->J->cols)
-	xtx_rows_predict_sel(&J, (const int *) PyArray_DATA(a->J->cols), a->k, a->V, NULL, a->T, a->q, a->b, a->xb);
-    else predict_rows(a->J, &J, a->V, a->T, a->q, a->b, a->xb);
-}
-
-static PyObject *predict(PyObject *args, int rows)
-{
-    int nthreads, k = 0, ok = 0;
-    double cap = 0;
-    PyObject *spec = NULL, *b_o, *V_o, *xb = NULL, *q = NULL, *out = NULL;
-    const double *b, *V;
-    const design *D = NULL;
-    jspec J = {0};
-    held h = {0};
-    if (rows ? !PyArg_ParseTuple(args, "OOOi", &spec, &b_o, &V_o, &nthreads)
-	: !PyArg_ParseTuple(args, "O&OOdi", a_design, &D, &b_o, &V_o, &cap, &nthreads)) return NULL;
-    if (rows && jspec_build(&J, spec) < 0) goto done;
-    npy_intp n = rows ? J.n : D->S.n;
-    int p = !rows ? D->S.p : J.cols ? (int) PyArray_SIZE(J.cols) : J.p;
-    if (doubles(&h, b_o, p, NULL, "b", &b) < 0 || doubles(&h, V_o, p, &k, "V", &V) < 0) goto done;
-    if (!V || k != p) { PyErr_SetString(PyExc_ValueError, "`V` must be p x p"); goto done; }
-    if (!(xb = b ? PyArray_EMPTY(1, &n, NPY_FLOAT64, 0) : Py_NewRef(Py_None)) || !(q = PyArray_EMPTY(1, &n, NPY_FLOAT64, 0))) goto done;
-    double *xbp = b ? (double *) PyArray_DATA((PyArrayObject *) xb) : NULL, *qp = (double *) PyArray_DATA((PyArrayObject *) q);
-    if (rows) {
-	rpredict_job job = {&J, b, V, p, threads_of(nthreads), xbp, qp};
-	if (run_core(do_rpredict, &job) < 0) goto done;
-	ok = 1;
-    } else {
-	cpredict_job job = {&D->S, b, V, cap, threads_of(nthreads), 0, xbp, qp};
-	if (run_core(do_cpredict, &job) < 0) goto done;
-	ok = job.ok;
-    }
-    out = ok ? PyTuple_Pack(2, xb, q) : Py_NewRef(Py_None);
-done:
-    Py_XDECREF(xb);
-    Py_XDECREF(q);
-    release(&h);
-    jspec_free(&J);
-    return out;
-}
-
-static PyObject *py_contract_predict(PyObject *self, PyObject *args) { (void) self; return predict(args, 0); }
-static PyObject *py_rows_predict(PyObject *self, PyObject *args) { (void) self; return predict(args, 1); }
 
 /* gram_many(spec, w, B, threads): X' diag(w) X B (p x K), a row at a time (every column of spec). */
 typedef struct { jspec *J; const double *w, *B; int k, T; double *out; } many_job;
@@ -3905,7 +3691,7 @@ static void do_many(void *v)
 {
     many_job *a = v;
     xtx_jrows J;
-    jspec_rows(a->J, &J);
+    jspec_rows(a->J, &J, 0);
     xtx_rows_gram_many(&J, a->w, a->B, a->k, a->T, a->out);
 }
 
@@ -3957,7 +3743,7 @@ static void do_gop_solve(void *v) { gop_job *a = v; a->ok = xtx_core_gop_solve(a
 static PyObject *py_gop_plan(PyObject *self, PyObject *args)
 {
     PyObject *out = NULL;
-    const design *D;
+    design *D;
     gop_job job = {0};
     (void) self;
     if (!PyArg_ParseTuple(args, "O&ii", optional_design, &D, &job.p, &job.moments)) return NULL;
@@ -3973,7 +3759,7 @@ static PyObject *py_gop_plan(PyObject *self, PyObject *args)
 static PyObject *py_gop_build(PyObject *self, PyObject *args)
 {
     PyObject *plan, *w, *ridge, *rhs, *d, *numbers = NULL, *diag = NULL, *prod = NULL, *out = NULL;
-    const design *D;
+    design *D;
     held h = {0};
     gop_job job = {0};
     npy_intp len, size;
@@ -4143,11 +3929,11 @@ static PyObject *py_patterns_totals(PyObject *self, PyObject *args)
     return out;
 }
 
-/* stat_new(stat, G, p): a reduction within groups over blocks of rows
+/* stat_new(stat, G, p, threads): a reduction within groups over blocks of rows
    (xtx_stat_start() in core/xtx_core.h).  stat_add(state, m, codes, X, w): one
    block of m rows (codes and w may be None).  stat_next(state): None when the
    same blocks are needed again, else the results (G x p). */
-typedef struct { xtx_stat *A; PyObject *out; } stat_state;
+typedef struct { xtx_stat *A; PyObject *out; int threads; } stat_state;
 
 static void stat_free(PyObject *cap)
 {
@@ -4157,11 +3943,118 @@ static void stat_free(PyObject *cap)
     PyMem_Free(s);
 }
 
+/* The core validates codes before using them as indices without the GIL.
+   Reuse immutable memberships and snapshot any writable source once. */
+static int stat_codes(held *h, PyObject *by, xtx_len n, const int **codes)
+{
+    if (by == Py_None) return 0;
+    PyArrayObject *a = (PyArrayObject *)by;
+    if (!PyArray_CheckExact(by) || PyArray_NDIM(a) != 1 || PyArray_SIZE(a) != n ||
+        !PyTypeNum_ISINTEGER(PyArray_TYPE(a))) {
+        PyErr_SetString(PyExc_ValueError, "Expected one integer group index per row");
+        return -1;
+    }
+    a = index_buffer(by, 1);
+    if (!a || hold(h, a) < 0) return -1;
+    *codes = PyArray_DATA(a);
+    return 0;
+}
+
+typedef struct {
+    const sctx *s;
+    const double *x, *w;
+    xtx_len n;
+    int p, op, G, threads, ok;
+    const int *codes;
+    double *out;
+} stat_columns_job;
+
+static void do_stat_columns(void *v)
+{
+    stat_columns_job *a = v;
+    a->ok = a->s ? xtx_stat_design(a->s, a->op, a->codes, a->G, a->threads, NAN, a->out)
+                 : xtx_stat_dense(a->op, a->x, a->n, a->p, a->codes, a->G, a->w, a->threads, NAN, a->out);
+}
+
+static PyObject *stat_columns(stat_columns_job *job, const char *name, PyObject *by)
+{
+    job->op = xtx_stat_code(name);
+    if (job->op < 0 || (job->w && job->op != XTX_STAT_VAR && job->op != XTX_STAT_SD) ||
+        job->G < 0 || (!job->G && job->n) || (by == Py_None && job->G != 1))
+        return PyErr_Format(PyExc_ValueError, "Invalid statistic or group count");
+    job->threads = threads_of(job->threads);
+    held h = {0};
+    PyObject *out = NULL;
+    npy_intp dims[] = {job->G, job->p};
+    if (stat_codes(&h, by, job->n, &job->codes) < 0) goto done;
+    out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
+    if (!out) goto done;
+    job->out = PyArray_DATA((PyArrayObject *)out);
+    if (run_core(do_stat_columns, job) < 0) Py_CLEAR(out);
+    else if (!job->ok) Py_SETREF(out, Py_NewRef(Py_None));
+done:
+    release(&h);
+    return out;
+}
+
+static PyObject *py_stat_design(PyObject *self, PyObject *args)
+{
+    design *d;
+    const char *name;
+    PyObject *by;
+    stat_columns_job job = {0};
+    if (!PyArg_ParseTuple(args, "O&sOii", a_design, &d, &name, &by, &job.G, &job.threads)) return NULL;
+    job.s = &d->S;
+    job.n = job.s->n;
+    job.p = job.s->p;
+    return stat_columns(&job, name, by);
+}
+
+/* The argument tuple pins the matrix and frequency views for all passes.
+   Never normalize a full matrix here. The host converts panels as needed. */
+static PyObject *py_stat_dense(PyObject *self, PyObject *args)
+{
+    const char *name;
+    PyArrayObject *x;
+    PyObject *by, *weights;
+    stat_columns_job job = {0};
+    if (!PyArg_ParseTuple(args, "O!sOiOi", &PyArray_Type, &x, &name, &by, &job.G, &weights, &job.threads))
+        return NULL;
+    if (!PyArray_CheckExact(x) || PyArray_NDIM(x) != 2 || PyArray_DIM(x, 1) > INT_MAX ||
+        PyArray_TYPE(x) != NPY_DOUBLE || !PyArray_ISFARRAY_RO(x))
+        return PyErr_Format(PyExc_ValueError, "Expected an aligned native column-major double matrix");
+    job.x = PyArray_DATA(x);
+    job.n = PyArray_DIM(x, 0);
+    job.p = (int)PyArray_DIM(x, 1);
+    if (weights != Py_None) {
+        PyArrayObject *w = (PyArrayObject *)weights;
+        if (!PyArray_CheckExact(weights) || PyArray_NDIM(w) != 1 || PyArray_SIZE(w) != job.n ||
+            PyArray_TYPE(w) != NPY_DOUBLE || !PyArray_ISCARRAY_RO(w))
+            return PyErr_Format(PyExc_ValueError, "Expected one aligned native double weight per row");
+        job.w = PyArray_DATA(w);
+    }
+    return stat_columns(&job, name, by);
+}
+
+/* A streamed panel can require reconstructing the same rows on each
+   pass. Keep all its columns together when their shared state fits. */
+static PyObject *py_stat_width(PyObject *self, PyObject *args)
+{
+    const char *name;
+    Py_ssize_t n;
+    int G, p, threads;
+    if (!PyArg_ParseTuple(args, "sinii", &name, &G, &n, &p, &threads)) return NULL;
+    int op = xtx_stat_code(name);
+    if (op < 0 || G < 0 || n < 0 || p < 0 || (n && !G))
+        return PyErr_Format(PyExc_ValueError, "Invalid statistic or dimensions");
+    return PyLong_FromLong(xtx_stat_width(op, G, p));
+}
+
 static PyObject *py_stat_new(PyObject *self, PyObject *args)
 {
     const char *name;
-    int G, p;
-    if (!PyArg_ParseTuple(args, "sii", &name, &G, &p)) return NULL;
+    int G, p, threads;
+    if (!PyArg_ParseTuple(args, "siii", &name, &G, &p, &threads)) return NULL;
     int op = xtx_stat_code(name);
     if (op < 0 || G < 0 || p < 0) { PyErr_SetString(PyExc_ValueError, "invalid statistic"); return NULL; }
     npy_intp dims[2] = {G, p};
@@ -4170,6 +4063,7 @@ static PyObject *py_stat_new(PyObject *self, PyObject *args)
     PyObject *cap = PyCapsule_New(s, "XtX.stat", stat_free);
     if (!cap) { PyMem_Free(s); return NULL; }
     void *memory = PyMem_Malloc(xtx_stat_size(op, G, p));
+    s->threads = threads_of(threads);
     s->A = (xtx_stat *) memory;
     s->out = PyArray_EMPTY(2, dims, NPY_FLOAT64, 1);
     if (!memory || !s->out) { Py_DECREF(cap); return PyErr_Occurred() ? NULL : PyErr_NoMemory(); }
@@ -4177,25 +4071,56 @@ static PyObject *py_stat_new(PyObject *self, PyObject *args)
     return cap;
 }
 
-typedef struct { xtx_stat *A; const int *codes; npy_intp m; const double *X, *w; } stat_job;
-static void do_stat_add(void *v) { stat_job *a = v; xtx_stat_add(a->A, a->codes, a->m, a->X, a->m, a->w); }
+typedef struct { stat_state *s; const int *codes; npy_intp m, ld; const double *X, *w; } stat_job;
+
+static void do_stat_add(void *v)
+{
+    stat_job *a = v;
+    xtx_stat_add(a->s->A, a->codes, a->m, a->X, a->ld, a->w, a->s->threads);
+}
+
+/* A row slice of a column-major matrix retains its parent's leading
+   dimension. Borrow its columns for this call, even when there are gaps. */
+static int stat_matrix(stat_job *job, held *h, PyObject *o)
+{
+    npy_intp p = PyArray_DIM((PyArrayObject *) job->s->out, 1);
+    if (PyArray_CheckExact(o)) {
+        PyArrayObject *x = (PyArrayObject *) o;
+        const npy_intp item = sizeof(double);
+        if (PyArray_TYPE(x) == NPY_DOUBLE && PyArray_ISALIGNED(x) && PyArray_ISNOTSWAPPED(x) &&
+            PyArray_NDIM(x) == 2 && PyArray_DIM(x, 0) == job->m && PyArray_DIM(x, 1) == p &&
+            PyArray_STRIDE(x, 0) == item && PyArray_STRIDE(x, 1) % item == 0) {
+            npy_intp ld = PyArray_STRIDE(x, 1) / item;
+            if (p && ld >= job->m && ld <= PTRDIFF_MAX / p) {
+                job->X = (const double *) PyArray_DATA(x);
+                job->ld = ld;
+                return 0;
+            }
+        }
+    }
+    int width;
+    job->ld = job->m;
+    if (doubles(h, o, job->m, &width, "X", &job->X) < 0) return -1;
+    if (!job->X || width != p) {
+        PyErr_SetString(PyExc_ValueError, "`X` has the wrong dimensions");
+        return -1;
+    }
+    return 0;
+}
 
 static PyObject *py_stat_add(PyObject *self, PyObject *args)
 {
     PyObject *cap, *codes, *X_o, *w, *out = NULL;
     held h = {0};
     stat_job job = {0};
-    int p;
     if (!PyArg_ParseTuple(args, "OnOOO", &cap, &job.m, &codes, &X_o, &w)) return NULL;
     stat_state *s = (stat_state *) PyCapsule_GetPointer(cap, "XtX.stat");
     if (!s) return NULL;
-    job.A = s->A;
-    if (integers(&h, codes, job.m, "codes", &job.codes, NULL) == 0 &&
-	doubles(&h, w, job.m, NULL, "weights", &job.w) == 0 && doubles(&h, X_o, job.m, &p, "X", &job.X) == 0) {
-	if (!job.X || p != PyArray_DIM((PyArrayObject *) s->out, 1))
-	    PyErr_SetString(PyExc_ValueError, "`X` has the wrong dimensions");
-	else if (run_core(do_stat_add, &job) == 0) out = Py_NewRef(Py_None);
-    }
+    job.s = s;
+    if (stat_codes(&h, codes, job.m, &job.codes) == 0 &&
+        doubles(&h, w, job.m, NULL, "weights", &job.w) == 0 &&
+        stat_matrix(&job, &h, X_o) == 0 && run_core(do_stat_add, &job) == 0)
+        out = Py_NewRef(Py_None);
     release(&h);
     return out;
 }
@@ -4210,37 +4135,23 @@ static PyObject *py_stat_next(PyObject *self, PyObject *cap)
 static PyMethodDef methods[] = {
     {"fill", py_fill, METH_VARARGS, "The dense model matrix."},
     {"sparse", py_sparse, METH_VARARGS, "The CSC form of the dense model matrix."},
+    {"rows_ok", py_rows_ok, METH_O, "Are the term dimensions, codes and magnitudes safe for row programs?"},
     {"struct_ok", py_struct_ok, METH_VARARGS, "Can the structured kernels handle the design?"},
-    {"gram", py_gram, METH_VARARGS, "[X Y]' diag(w) [X Y]."},
     /* 3fya */
-    {"safe_scale", py_safe_scale, METH_O, "Can row scales be folded into products?"},
-    {"can_fold", py_can_fold, METH_VARARGS, "Check left, right, outer, weights and operand before folding."},
-    {"scale_product", py_scale_product, METH_VARARGS, "Compose checked scales and optional weights."},
-    {"safe_product", py_safe_product, METH_VARARGS, "Is the operand safe for regrouping, optionally with scale bounds?"},
+    {"safe_scale", py_safe_scale, METH_O, "Are the row scales finite and within the allowed magnitude range?"},
+    {"safe_product", py_safe_product, METH_O, "Is the operand in the safe product range?"},
     {"response_split", py_response_split, METH_O, "Split QR responses into safe bands if necessary."},
     {"response_restore", py_response_restore, METH_VARARGS, "Recombine QR response bands."},
-    {"in_range", py_in_range, METH_VARARGS, "Are all values finite, with non-zero absolute values within [lo, hi]?"},
-    {"contract_xty", py_contract_xty, METH_VARARGS, "X'Y (p x K), contracted in the core."},
-    {"contract_mult", py_contract_mult, METH_VARARGS, "X B, contracted in the core."},
-    {"contract_gsum", py_contract_gsum, METH_VARARGS, "Sums of the design's columns by group from the cells."},
-    {"contract_quad_sparse", py_contract_quad_sparse, METH_VARARGS, "Is the row kernel better than the tables for diag(X V X')?"},
-    {"dense_quad", py_dense_quad, METH_VARARGS, "diag(X V X') of a matrix, or None when the core declines."},
-    {"gram_diag", py_gram_diag, METH_VARARGS, "diag(X' diag(w) X), contracted in the core."},
-    {"cross", py_cross, METH_VARARGS, "X' diag(w) Y of two designs, or None when the core prefers the row entries."},
-    {"gsum", py_gsum, METH_VARARGS, "Sums of the design's columns by group, or None when the tables would be too large."},
+
     /* xrtg */
-    {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs the structured kernels decline."},
-    {"gram_select_plan", py_gram_select_plan, METH_VARARGS, "Use selected columns if the full temporary is oversized."},
-    {"large_groups", py_large_groups, METH_VARARGS, "Can a grouped Gram benefit from structured products?"},
-    {"gram_partition", py_gram_partition, METH_VARARGS, "Stable row partition for a structured grouped Gram, or None."},
-    {"quad_sel", py_quad_sel, METH_VARARGS, "Quadratic forms of selected columns."},
+    {"rows", py_rows, METH_VARARGS, "Row-entry kernels for designs and combinations."},
     {"needed_terms", py_needed_terms, METH_VARARGS, "The terms of a joint design that a product lists."},
-    {"collapse", py_collapse, METH_VARARGS, "Sum repeated coefficients or both dimensions of a square form."},
-    {"gram_sel", py_gram_sel, METH_VARARGS, "Gram blocks of selected columns (and per group) by the row-entry kernels."},
+    {"gram_sel", py_gram_sel, METH_VARARGS, "Ordinary design products, including selected and grouped blocks."},
     {"all_finite", py_all_finite, METH_VARARGS, "Are all values finite?"},
+    {"prepare_dense", py_prepare_dense, METH_O, "Own a validated dense matrix for compiled row expressions."},
+    {"row_dependencies", py_row_dependencies, METH_VARARGS, "Design and input masks for selected reductions."},
+    {"rows_sql", py_rows_sql, METH_VARARGS, "Generate one DuckDB query for the selected row reductions."},
     {"tile_expr", py_tile_expr, METH_VARARGS, "Evaluate a row expression on tiles, or None."},
-    {"contract_predict", py_contract_predict, METH_VARARGS, "(X b, diag(X V X')) from tables, or None."},
-    {"rows_predict", py_rows_predict, METH_VARARGS, "(X b, diag(X V X')) from the entries of each row."},
     {"gram_many", py_gram_many, METH_VARARGS, "X' diag(w) X B, a row at a time."},
     {"gop_plan", py_gop_plan, METH_VARARGS, "gram_operator(): what depends on the design alone."},
     {"gop_build", py_gop_build, METH_VARARGS, "gram_operator(): the numbers for given weights."},
@@ -4249,11 +4160,11 @@ static PyMethodDef methods[] = {
     {"patterns_add", py_patterns_add, METH_VARARGS, "Add a batch: the rows of its new patterns, or None when full."},
     {"patterns_totals", py_patterns_totals, METH_VARARGS, "Counts and sums of the patterns."},
     /* a2yq */
-    {"group_sum", py_group_sum, METH_VARARGS, "Sums of the columns of a matrix within groups."},
     {"crosstab", py_crosstab, METH_VARARGS, "A weighted crosstab of two codes, as compressed sparse rows."},
     {"group_lookup", py_group_lookup, METH_VARARGS, "values[codes], NaN outside 1..G."},
     {"group_nested", py_group_nested, METH_VARARGS, "Is the second code nested in the first?"},
     {"key_groups", py_key_groups, METH_O, "The groups of the rows, from the variables of a key."},
+    {"text_codes", py_text_codes, METH_O, "The strings of a vector as codes, and its distinct strings in order."},
     {"key_match", py_key_match, METH_VARARGS, "The rows of new data among the levels of a key."},
     {"blas_threads", py_blas_threads, METH_VARARGS, "The number of threads of SciPy's BLAS (None: not controlled), set to n if it is given."},
     {"accelerate_state", py_accelerate_state, METH_NOARGS, "Whether Accelerate is on one thread here, and whether a kernel has kept it to one since the last call (None: not controlled)."},
@@ -4275,8 +4186,8 @@ static PyMethodDef methods[] = {
     /* 6099 */
     {"sql_predict", py_sql_predict, METH_VARARGS, "X B of a remote design as SQL expressions and joins."},
     /* 0hc1 */
-    {"plan_names", py_plan_names, METH_NOARGS, "The numbers of the kinds, types and steps of plan()."},
-    {"plan", py_plan, METH_VARARGS, "The stages and the steps of a design_fuse() block."},
+    {"plan_names", py_plan_names, METH_NOARGS, "Operation kinds and value types for compiled row programs."},
+    {"plan", py_plan, METH_VARARGS, "Compile a closed sequence of row operations and reductions."},
     {"block_rows", py_block_rows, METH_VARARGS, "Rows per dense block, optionally for a subset repair."},
     {"group_size", py_group_size, METH_VARARGS, "Values in a batch of grouped Gram matrices."},
     {"cell_design", py_cell_design, METH_VARARGS, "The design of the cells of a grouped scan."},
@@ -4285,8 +4196,6 @@ static PyMethodDef methods[] = {
     {"sql_text", py_sql_text, METH_VARARGS, "A statement or expression of the core, by name."},
     {"sql_repeatable", py_sql_repeatable, METH_VARARGS, "Whether identical expressions can share a column."},
     {"sql_volatile", py_sql_volatile, METH_VARARGS, "Whether a source gives other rows each time it is read."},
-    {"sql_fusible", py_sql_fusible, METH_VARARGS, "Whether a statement can be put with others."},
-    {"sql_fuse", py_sql_fuse, METH_VARARGS, "The plan of several statements as fewer."},
     {"sql_quote", py_sql_quote, METH_VARARGS, "Quoted identifiers."},
     {"sql_is_column", py_sql_is_column, METH_VARARGS, "Whether an expression is a column read as a DOUBLE."},
     {"sql_vnames", py_sql_vnames, METH_VARARGS, "Names of numeric columns in the base statement."},
@@ -4294,6 +4203,9 @@ static PyMethodDef methods[] = {
     {"remote_gram", py_remote_gram, METH_VARARGS, "X'WX of a remote design from the sums by cell."},
     {"remote_xty", py_remote_xty, METH_VARARGS, "X'WY of a remote design from the sums by cell."},
     {"remote_gsum", py_remote_gsum, METH_VARARGS, "Sums of the columns by group of a remote design."},
+    {"stat_dense", py_stat_dense, METH_VARARGS, "Reduce contiguous columns within groups."},
+    {"stat_design", py_stat_design, METH_VARARGS, "Reduce mapped design columns within groups."},
+    {"stat_width", py_stat_width, METH_VARARGS, "Columns per streamed pass under the reduction budget."},
     {"stat_new", py_stat_new, METH_VARARGS, "Start a reduction within groups over blocks of rows."},
     {"stat_add", py_stat_add, METH_VARARGS, "Add a block of rows."},
     {"stat_next", py_stat_next, METH_O, "The results, or None when the same blocks are needed again."},
@@ -4307,7 +4219,7 @@ static struct PyModuleDef module = {
 
 PyMODINIT_FUNC PyInit__core(void)
 {
-    load_pid = current_pid();
+    load_pid = xtx_process_id();
     PyObject *threading = PyImport_ImportModule("threading");
     PyObject *thread = threading ? PyObject_CallMethod(threading, "main_thread", NULL) : NULL;
     PyObject *ident = thread ? PyObject_GetAttrString(thread, "ident") : NULL;
@@ -4319,9 +4231,9 @@ PyMODINIT_FUNC PyInit__core(void)
     PyObject *m = PyModule_Create(&module);
     if (!m) return NULL;
     PyObject *max_cells = PyFloat_FromDouble(XTX_COMPRESS_MAX);
-    if (!max_cells || PyType_Ready(&DesignType) < 0 || PyModule_AddObjectRef(m, "Design", (PyObject *) &DesignType) < 0 || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
+    if (!max_cells || PyType_Ready(&ScanType) < 0 || PyType_Ready(&DesignType) < 0 ||
+        PyModule_AddObjectRef(m, "Design", (PyObject *) &DesignType) < 0 || PyModule_AddIntConstant(m, "TABLE_CAP", XTX_TABLE_CAP) < 0 ||
         PyModule_AddIntConstant(m, "DENSE_CHUNK", XTX_DENSE_CHUNK) < 0 ||
-        PyModule_AddIntConstant(m, "PLAN_NONE", XTX_PLAN_NONE) < 0 ||
         PyModule_AddIntConstant(m, "GROUP_MAX", XTX_GROUP_MAX) < 0 ||
         PyModule_AddObjectRef(m, "COMPRESS_MAX", max_cells) < 0) {
         Py_CLEAR(m);

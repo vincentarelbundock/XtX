@@ -12,7 +12,7 @@ $X$ has $n$ observations and $p$ columns. Row $i$ is $x_i^top$, $y$ is the respo
 
 For example, `y ~ x * g` with groups A and B and reference level A gives the columns `(Intercept)`, `x`, `gB`, and `x:gB`. At $x=3$, the row is $(1,3,0,0)$ for A and $(1,3,1,3)$ for B. Multiplying either row by $beta$ gives its fitted value in a linear model.
 
-See the guides for #link("r.html")[R] and #link("python.html")[Python] for the syntax, and #link("recipes/algebra.html")[Algebra] for worked examples.
+See the guides for #link("r.html")[R] and #link("python.html")[Python] for the syntax, and #link("recipes.html")[Recipes] for worked examples.
 
 #let glossary(..cells) = table(
   columns: (auto, 1fr, 1fr),
@@ -52,7 +52,7 @@ See the guides for #link("r.html")[R] and #link("python.html")[Python] for the s
   [Crossproduct], [$X^top Z$ pairs columns of designs with aligned rows.], [Compute the block linking two sets of predictors.],
   [Gram matrix], [$G=X^top X$ contains all pairwise column inner products.], [Reuse $G$ to fit several responses.],
   [Weighted Gram], [$G=X^top W X = sum_i w_i x_i x_i^top$.], [Give precise observations more influence in weighted least squares.],
-  [Augmented Gram], [Crossproducts of the columns of $X$ and $y$ together.], [`design_fuse()` can return $X^top W X$, $X^top W y$ and $y^top W y$ for fitting and residual sums of squares.],
+  [Augmented Gram], [Crossproducts of the columns of $X$ and $y$ together.], [A prepared function can return $X^top W X$, $X^top W y$ and $y^top W y$ for fitting and residual sums of squares.],
   [Block, submatrix], [$G_(I J)$ selects rows $I$ and columns $J$.], [Compute only the crossproducts of two formula terms.],
   [Diagonal], [$"diag"(A)$ extracts $A_(i i)$. On a vector it constructs a diagonal matrix.], [Extract variances from a covariance matrix.],
   [Gram diagonal], [$"diag"(X^top W X)$ gives $p$ weighted column sums of squares.], [Scale predictors or build a diagonal preconditioner.],
@@ -135,7 +135,7 @@ See the guides for #link("r.html")[R] and #link("python.html")[Python] for the s
   [Kernel], [A low-level routine for one calculation.], [A structured kernel uses grouped moments. A row kernel uses the active columns of one design row at a time.],
   [Gram operator], [`gram_operator()` applies a weighted Gram matrix to a vector.], [Reuse the operator for several directions at the same weights.],
   [Tile, panel], [A small block of rows or columns processed together.], [Multiply a dense panel by several coefficient vectors at once.],
-  [Fusion], [Combine operations in one traversal.], [#link("fused-operations.html")[`design_fuse()`] can compute predictions, loss and derivatives together.],
+  [Fusion], [Combine operations in one traversal.], [#link("fused-operations.html")[`design_prepare()`] can share a predictor between a loss and its derivatives.],
   [Batch, stream, pass], [A batch is a chunk of rows, a stream supplies batches, and a pass reads all batches once.], [Replay a `design_matrix()` reader for the next optimizer step.],
   [Reduction], [Combine partial results into one summary.], [`design_reduce()` can sum batch Gram matrices to get the full Gram.],
   [Remote, out of core], [The rows of a remote design stay in a database or in Parquet files. Out-of-core work keeps only part of the data in memory.], [Fit a model from crossproducts computed in the database.],

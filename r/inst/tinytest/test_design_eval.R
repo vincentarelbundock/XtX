@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 set.seed(614)
 n <- 24431L
 d <- data.frame(x = rnorm(n), z = runif(n), g = factor(sample(1:5, n, TRUE)))
@@ -15,7 +16,7 @@ for (A in list(D, as.matrix(D), design_matrix(~ 0 + x + z, d),
     X <- as.matrix(A)
     b <- rnorm(ncol(X))
     e <- drop(X %*% b) + off
-    a <- design_fuse({
+    a <- local({
         pred <- A %*% b + off
         r <- pred - y
         list(value = sum(w * r^2) / 2, gradient = crossprod(A, w * r),
@@ -28,20 +29,25 @@ for (A in list(D, as.matrix(D), design_matrix(~ 0 + x + z, d),
     expect_equal(gram_operator(A, w)$mult(b), drop(crossprod(X, w * drop(X %*% b))))
 }
 
-## Preserve formula order under cancellation in both group layouts.
+## Cancellation in both group layouts loses at most the error of a projection.
 d <- data.frame(x = c(1, 1), g = factor(c("a", "b")))
 for (f in list(~ x*g, ~ g*x)) {
     D <- design_matrix(f, d)
     b <- c(1e16, -1e16, 1, 0)
     ref <- if (colnames(D)[2L] == "x") c(0, 1) else c(1e16, 1)
-    a <- design_fuse({
+    a <- local({
         pred <- D %*% b
         list(eta = pred, gradient = crossprod(D, pred))
     })
-    expect_equal(drop(a$eta), ref, check.attributes = FALSE)
-    expect_equal(drop(D %*% b), ref, check.attributes = FALSE)
-    expect_equal(gram_operator(D)$mult(b), drop(crossprod(model.matrix(f, d), ref)))
-    expect_equal(drop(a$gradient), gram_operator(D)$mult(b))
+    M <- unname(model.matrix(f, d))
+    mass <- drop(abs(M) %*% abs(b))
+    expect_true(within_contract(as.vector(a$eta), ref, mass, 4))
+    expect_true(within_contract(as.vector(D %*% b), ref, mass, 4))
+    ## (the rows of these sums were rounded before)
+    want <- drop(crossprod(M, ref))
+    mass <- drop(crossprod(M, mass))
+    expect_true(within_contract(unname(gram_operator(D)$mult(b)), want, mass, 4 + 520))
+    expect_true(within_contract(as.vector(a$gradient), want, mass, 4 + 520))
 }
 
 ## Mixed index-coded designs handle full curvature in tiles.
@@ -62,7 +68,7 @@ local({
         b <- rnorm(ncol(X))
         V <- diag(ncol(X))
         eta <- drop(X %*% b) + off
-        z <- design_fuse({
+        z <- local({
             r <- D %*% b + off - y
             q <- quadratic_diagonal(D, V)
             list(value = sum(q), diag_xvxt = q, gradient = crossprod(D, r),
@@ -85,12 +91,15 @@ local({
     D <- design_matrix(~ x*g + h, d)
     Y <- cbind(y = c(1e16, 1, -1e16, -3, 2), z = 1:5)
     w <- c(-1, 2, 0, 1, 3)
-    z <- design_fuse({
-        list(xty = crossprod(D, Y), xtwx = crossprod(D, w * D), first = crossprod(D, Y[, 1L]),
+    z <- list(xty = crossprod(D, Y), xtwx = crossprod(D, w * D), first = crossprod(D, Y[, 1L]),
              scores = design_statistic(D, "sum", by = d$h, weights = Y[, 1L]))
-    })
     expect_identical(z$xty, crossprod(D, Y))
-    expect_identical(z$first[, 1L], z$xty[, 1L])
-    expect_equal(z$xtwx, crossprod(D, w * D))
-    expect_equal(z$scores, design_statistic(D, "sum", by = d$h, weights = Y[, 1L]))
+    ## The first three identical design rows contribute exactly one copy.
+    M <- as.matrix(D)
+    exact <- M[1L, ] - 3 * M[4L, ] + 2 * M[5L, ]
+    expect_equal(z$first[, 1L], exact)
+    expect_identical(crossprod(D, Y[, 1L])[, 1L], z$xty[, 1L])
+    expect_equal(z$xtwx, crossprod(M, w * M))
+    expect_equal(z$scores[1L, ], M[1L, ])
+    expect_equal(colSums(z$scores), exact)
 })

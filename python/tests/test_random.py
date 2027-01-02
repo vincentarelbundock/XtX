@@ -1,4 +1,4 @@
-"""Random formulas on random data, compared with formulaic bit for bit.
+"""Random formulas compared with formulaic, ignoring only NaN representations.
 
 The formulas combine numeric, integer, boolean, string and categorical
 variables (with an unused category), contrasts and stateful transforms,
@@ -25,7 +25,24 @@ CASES = 300
 
 
 def bits(a):
-    return np.ascontiguousarray(a, dtype=np.float64).view(np.int64)
+    values = np.array(a, dtype=np.float64, order="C", copy=True)
+    values[np.isnan(values)] = np.nan
+    return values.view(np.uint64)
+
+
+def test_dense_equality_normalizes_only_nans():
+    payloads = np.array([0x7FF8000000000001, 0xFFF800000000002A], dtype=np.uint64)
+    original = payloads.copy()
+    values = payloads.view(np.float64)
+    values.flags.writeable = False
+    normalized = bits(values)
+    assert normalized[0] == normalized[1]
+    assert np.isnan(normalized.view(np.float64)).all()
+    np.testing.assert_array_equal(payloads, original)
+
+    others = np.array([0.0, -0.0, np.inf, -np.inf, np.finfo(np.float64).smallest_subnormal])
+    np.testing.assert_array_equal(bits(others), others.view(np.uint64))
+    assert not np.array_equal(bits([0.0]), bits([-0.0]))
 
 
 def random_data(rng, n, special):
@@ -77,9 +94,10 @@ def test_random_formula_identical_to_formulaic(seed):
         assert (ref_err is None) == (err is None), (f, ref_err, err)
         if ref_err is not None:
             return
-        assert D.columns == list(mm.columns), f
+        assert D.columns == list(mm.columns) == list(D.model_spec.column_names), f
         assert np.array_equal(bits(np.asarray(D)), bits(mm.to_numpy(dtype=np.float64))), f
         F = D.to_formulaic()
+        assert list(F.columns) == D.columns, f
         # products involving a numeric factor are float64 (XtX computes them so)
         prods = {nm for t in (D._structure.terms if D._structure is not None else ())
                  if len(t.components) > 1 and any(c.kind == "n" for c in t.components) for nm in t.names}

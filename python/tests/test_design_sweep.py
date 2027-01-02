@@ -13,10 +13,9 @@ def _check(d, x):
         z = XtX.design_sweep(d, stats, op)
         assert len(getattr(d, "_log", [])) == n
         np.testing.assert_allclose(z.T @ z, ref.T @ ref)
-    with XtX.design_fuse() as out:
-        centered = XtX.design_sweep(d, d.mean(axis=0))
-        scaled = XtX.design_sweep(centered, stats, "/")
-        out.output(gram=scaled.T @ scaled)
+    centered = XtX.design_sweep(d, d.mean(axis=0))
+    scaled = XtX.design_sweep(centered, stats, "/")
+    out = dict(gram=scaled.T @ scaled)
     expected = (x - x.mean(axis=0)) / stats
     np.testing.assert_allclose(out["gram"], expected.T @ expected)
 

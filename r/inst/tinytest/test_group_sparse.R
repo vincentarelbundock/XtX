@@ -3,16 +3,19 @@ library(XtX)
 df <- data.frame(g = c(1, 1, 2, 2, 2, 3), h = c("z", "x", "y", "x", "y", "z"),
                  w = c(-1, 2, 3, 4, 5, 6), x = 1:6)
 products <- function(g, h, w, X, which = "both") {
-    design_fuse({
-        N <- crossprod(g, w * h)
-        d <- crossprod(g, w)
-        b <- crossprod(g, w * X)
-        if (which == "gram") crossprod(N, N / d)
-        else if (which == "rhs") crossprod(N, b / d)
-        else if (which == "scale") N / d
-        else if (which == "collect") design_compute(list(N = N, d = d, b = b))
-        else list(S = crossprod(N, N / d), B = crossprod(N, b / d))
-    })
+    N <- crossprod(g, w * h)
+    totals <- crossprod(g, w)
+    d <- as.numeric(as.matrix(totals))
+    if (any(!is.finite(d) | d == 0)) stop("Group totals must be finite and nonzero.")
+    scaled <- Matrix::Diagonal(x = 1 / d) %*% N
+    if (which %in% c("rhs", "both", "collect")) b <- crossprod(g, w * X)
+    switch(which,
+        gram = Matrix::crossprod(N, scaled),
+        rhs = Matrix::crossprod(N, b / d),
+        scale = scaled,
+        collect = list(N = N, d = totals, b = b),
+        both = list(S = Matrix::crossprod(N, scaled), B = Matrix::crossprod(N, b / d))
+    )
 }
 D <- design_matrix(~ x, df)
 g <- design_groups(D, df$g)

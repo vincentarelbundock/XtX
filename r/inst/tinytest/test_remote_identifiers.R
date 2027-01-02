@@ -46,7 +46,7 @@ if (requireNamespace("duckdb", quietly = TRUE)) local({
     z <- eval(bquote(with(D, f == .(a))))
     expect_equal(sum(z), 2)
     expect_equal(c(crossprod(D, 1 * z)), c(2, 4))
-    expect_equal(c(design_fuse(a = crossprod(D, 1 * z), b = sum(z))$a), c(2, 4))
+    expect_equal(c(crossprod(D, 1 * z)), c(2, 4))
     expect_equal(design_groups(D, "f")$levels$f, c("b", a))
     expect_equal(sum(design_groups(D, "f") %*% c(1, 10)), 22)
 })

@@ -37,17 +37,16 @@ def to_polars(df: pd.DataFrame):
 
 def moments(D, y, *, weights=None):
     """Compute X'WX, X'Wy and y'Wy together for a single response."""
-    with XtX.design_fuse() as out:
-        if isinstance(y, str):
-            y = D.column(y)
-        elif not isinstance(y, XtX.RemoteColumn):
-            y = np.asarray(y)
-        if isinstance(weights, str):
-            weights = D.column(weights)
-        elif weights is not None and not isinstance(weights, XtX.RemoteColumn):
-            weights = out.input(np.asarray(weights))
-        wy = y if weights is None else weights * y
-        out.output(xtx=D.crossprod(weights=weights), xty=D.T @ wy, yty=y.T @ wy)
+    if isinstance(y, str):
+        y = D.column(y)
+    elif not isinstance(y, XtX.RemoteColumn):
+        y = np.asarray(y)
+    if isinstance(weights, str):
+        weights = D.column(weights)
+    elif weights is not None and not isinstance(weights, XtX.RemoteColumn):
+        weights = np.asarray(weights)
+    wy = y if weights is None else weights * y
+    out = dict(xtx=D.crossprod(weights=weights), xty=D.T @ wy, yty=y.T @ wy)
     return out
 
 

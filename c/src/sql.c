@@ -439,9 +439,7 @@ static int scan_exprs(const xtx_sqlscan *sc, int *indices)
 
 /* DuckDB computes every aggregate in every grouping set. Split only wide,
    sparse plans: each item needs one (set, expression) pair, so ni bounds
-   the number used. Limit the size of the UNION tree the binder sees.
-   (fuse.c does not read the result. Merged with another statement it would
-   compute the unused sums again, which costs more than a second scan.) */
+   the number used. Limit the size of the UNION tree the binder sees. */
 static int prune_grouping_sets(const xtx_sqlscan *sc, int ni, int nsets, int nge)
 {
     double slots = (double) nsets * nge;
@@ -644,8 +642,8 @@ int xtx_sqlscan_plan(xtx_sqlscan *sc)
     if (ntop > 1 && (one <= ctop || (one <= XTX_FEW_CELLS && one * nue <= few))) {
 	tops[0] = all; ntops[0] = nall; ntop = 1; ctop = one;
     }
-    /* (GROUPING() is read as an integer) */
-    if (ctop * nue <= cap && nall <= 30
+    /* Only multiple sets encode missing keys in an integer GROUPING mask. */
+    if (ctop * nue <= cap && (ntop == 1 || nall <= 30)
         && nue <= sc->max_columns - sc->nby - nall - (ntop > 1)) {
 	for (i = 0; i < sc->ni; i++) { items[i] = i; sc->istmt[i] = 0; }
 	if (!make_statement(sc, &sc->st[0], sc->ni, items, ntop, (const int *const *) tops, ntops, idx, local)) goto done;
@@ -967,7 +965,7 @@ xtx_sqlscan *xtx_sql_moments_scan_na(const xtx_sql *g, const xtx_sql_moments_req
 #define PRED_MAX_COMPARED 8
 
 typedef struct { int set, nlev, is_enum, ndict; const char *const *lev, *const *dict; } predvar;
-typedef struct { int set, Lt; const int *L; const double *C; const int *map; const int *cols; } predpart;
+typedef struct { xtx_rpart part; int Lt, mapped; const int *L; } predpart;
 
 struct xtx_sqlpred {
     const xtx_sql *g;
@@ -1020,19 +1018,20 @@ int xtx_sqlpred_levels(xtx_sqlpred *q, int j, int nlev, const char *const *level
     return 1;
 }
 
-int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *C, const int *cols)
+int xtx_sqlpred_part(xtx_sqlpred *q, int t, xtx_rpart part)
 {
-    predpart *p;
-    if (t < 1 || t > q->g->npart) return 0;
-    p = &q->pt[t - 1];
-    p->set = 1; p->Lt = Lt; p->L = L; p->C = C; p->map = NULL; p->cols = cols;
-    return 1;
-}
-
-int xtx_sqlpred_part_map(xtx_sqlpred *q, int t, int Lt, const int *L, const int *map, const int *cols)
-{
-    if (!xtx_sqlpred_part(q, t, Lt, L, NULL, cols)) return 0;
-    q->pt[t - 1].map = map;
+    const sterm *T = part.term;
+    if (t < 1 || t > q->g->npart || !T || T->L < 1 || part.u < 0 || part.u >= T->ns) return 0;
+    const sqlpart *P = &q->g->part[t-1];
+    if (P->nS != T->nf || P->ncols != T->count ||
+        (!part.C && (size_t)T->kc * T->ns != (size_t)T->count)) return 0;
+    int mapped = !part.C;
+    for (int f = 0; f < T->nf; f++) {
+        if (T->fvar[f] != P->S[f]-1 || T->nrc[f] < 1 || T->fnc[f] < 1 ||
+            (!part.C && !T->cm[f] && !T->cmap[f])) return 0;
+        if (!T->cmap[f]) mapped = 0;
+    }
+    q->pt[t-1] = (predpart){part, T->L, mapped, T->nrc};
     return 1;
 }
 
@@ -1089,9 +1088,11 @@ static const char *pred_code(predctx *c, int j)
     if (v->kind == XTX_SQL_LOGICAL) {
 	if (v->coltype == XTX_SQL_COL_LOGICAL) sb_printf(&b, "(CAST(%s AS INTEGER) + 1)", ref);
 	else sb_puts(&b, ref);
-    } else if (pv->is_enum && pv->dict && pv->ndict <= PRED_MAX_INLINE) {
+    } else if (pv->is_enum && pv->dict) {
 	if (pred_same_levels(pv)) {
 	    sb_printf(&b, "(enum_code(%s) + 1)", ref);
+	} else if (pv->ndict > PRED_MAX_INLINE) {
+	    return NULL; /* Only a reordered dictionary needs an inline list. */
 	} else {
 	    /* the position of each value of the type among the levels (NULL: none; the first, if repeated) */
 	    strpos *sorted = (strpos *) malloc((size_t) (pv->nlev > 0 ? pv->nlev : 1) * sizeof *sorted);
@@ -1195,6 +1196,79 @@ static void pred_piece(predctx *c, int j)
 /* The joined tables: per set of factors, its key columns and values. */
 typedef struct { int nS, Lt; const int *S, *L; int nvals, cap; double **vals; } predtab;
 
+/* One join per ordered set of factor keys, shared by its terms. */
+static int pred_table(predtab *tabs, int *n, int nf, const int *S, const int *L, int Lt)
+{
+    for (int i = 0; i < *n; i++)
+        if (tabs[i].nS == nf && !memcmp(tabs[i].S, S, (size_t)nf*sizeof(int))) return i;
+    tabs[*n] = (predtab){nf, Lt, S, L, 0, 0, NULL};
+    return (*n)++;
+}
+
+static double *pred_append(predtab *tb)
+{
+    if (tb->nvals == tb->cap) {
+        if (tb->cap > INT_MAX/2) return NULL;
+        int cap = tb->cap ? 2 * tb->cap : 8;
+        double **cols = realloc(tb->vals, (size_t)cap * sizeof(double *));
+        if (!cols) return NULL;
+        tb->vals = cols;
+        tb->cap = cap;
+    }
+    double *col = malloc((size_t)tb->Lt * sizeof(double));
+    if (col) tb->vals[tb->nvals++] = col;
+    return col;
+}
+
+/* For a mixed or dense interaction selector the product separates by
+   factor. Emit each dense component column once per part, joining on
+   that factor alone. A single indicator needs only a key comparison. */
+static int pred_interaction(predctx *c, predtab *tabs, int *ntabs, const sqlpart *P,
+                            const sterm *T, int K, const int *positions, const int *local, const sbuf *N)
+{
+    for (int j = 0; j < K; j++) {
+        if (!local[positions ? positions[j]-1 : j]) continue;
+        pred_piece(c,j);
+        if (N->n) sb_add(&c->pred[j], N->p, N->n);
+        sb_puts(&c->pred[j], "(");
+    }
+    for (int f = 0; f < T->nf; f++) {
+        int *slot = calloc((size_t)T->fnc[f], sizeof(int));
+        if (!slot) return -1;
+        if (T->cmap[f]) for (int a = 0; a < T->nrc[f]; a++) {
+            int k = T->cmap[f][a];
+            if (k >= 0) slot[k] = slot[k] ? INT_MIN : -a-1;
+        }
+        int ti = -1;
+        for (int j = 0; j < K; j++) {
+            int col = local[positions ? positions[j]-1 : j]-1;
+            if (col < 0) continue;
+            int k = col / T->fstride[f] % T->fnc[f];
+            sbuf *o = &c->pred[j];
+            if (f) sb_puts(o, " * ");
+            if (slot[k] < 0 && slot[k] != INT_MIN) {
+                sb_puts(o, "CAST(");
+                if (!pred_level_test(c, o, P->S[f], -slot[k])) { free(slot); return -2; }
+                sb_puts(o, " AS DOUBLE)");
+            } else {
+                int L = T->nrc[f];
+                if (ti < 0) ti = pred_table(tabs,ntabs,1,P->S+f,T->nrc+f,L);
+                if (slot[k] <= 0) {
+                    double *v = pred_append(&tabs[ti]);
+                    if (!v) { free(slot); return -1; }
+                    for (int a = 0; a < L; a++)
+                        v[a] = T->cm[f] ? T->cm[f][a+(size_t)L*k] : T->cmap[f][a] == k;
+                    slot[k] = tabs[ti].nvals;
+                }
+                sb_printf(o, "xtx_p%d.v%d", ti+1, slot[k]);
+            }
+            if (f == T->nf-1) sb_puts(o, ")");
+        }
+        free(slot);
+    }
+    return 0;
+}
+
 /* A strict prediction: `known`, whether the key of each factor of the parts is one of its levels or missing, and `bad`,
    the error for the first that is not.  A factor of many levels adds a table to `tabs`, unless a term of it alone has one; `id`
    and `L` (one per variable) are what such a table refers to. */
@@ -1252,15 +1326,87 @@ static void pred_known(predctx *c, predtab *tabs, int *ntabs, int *id, int *L, s
     if (known->bad || bad->bad) c->bad = 1;
 }
 
-int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
+/* The mapped factors fix digits of a term column. Enumerate only the
+   remaining digits, first factor fastest, so each output sees its
+   coefficients in the original design order. A grid has no such digits.
+   If an exceptional contrast could produce Inf * 0, retain all entries. */
+static void pred_product(const predpart *T, int p, int K, const double *B, double *V, int *single)
+{
+    const sterm *term = T->part.term;
+    int dense[SMAXC], n = 0, width = T->part.C ? term->count : 1;
+    double bound = 1;
+    if (!T->part.C) for (int f = 0; f < term->nf; f++) if (term->cm[f]) {
+        dense[n++] = f;
+        width *= term->fnc[f];
+        double largest = 1;
+        for (size_t i = 0; i < (size_t)term->fnc[f]*term->nrc[f]; i++) {
+            double v = fabs(term->cm[f][i]);
+            if (!isfinite(v)) { largest = INFINITY; break; }
+            if (v > largest) largest = v;
+        }
+        bound *= largest;
+    }
+    if (!isfinite(bound)) {
+        n = term->nf;
+        for (int f = 0; f < n; f++) dense[f] = f;
+        width = term->kc;
+    }
+    for (int a = 0; a < T->Lt; a++) {
+        int base = num_offset(term, T->part.u);
+        if (!T->part.C && isfinite(bound)) for (int f = 0; f < term->nf; f++) if (term->cmap[f]) {
+            int k = term->cmap[f][a / term->lstride[f] % term->nrc[f]];
+            if (k < 0) { base = -1; break; }
+            base += term->fstride[f]*k;
+        }
+        if (base < 0) continue;
+        if (T->mapped) {
+            if (single) single[base] = single[base] == -1 ? a : -2;
+            else for (int j = 0; j < K; j++) V[(size_t)j*T->Lt+a] = B[term->off+base+(size_t)p*j];
+            continue;
+        }
+        for (int i = 0; i < width; i++) {
+            int col = T->part.C ? i : base;
+            for (int d = 0, rem = i; d < n; d++) {
+                int f = dense[d];
+                col += (rem % term->fnc[f])*term->fstride[f];
+                rem /= term->fnc[f];
+            }
+            double x = xtx_part_value(T->part,a,col);
+            if (x == 0) continue;
+            for (int j = 0; j < K; j++) {
+                double b = B[term->off+col+(size_t)p*j];
+                if (b != 0) V[(size_t)j*T->Lt+a] += b*x;
+            }
+        }
+    }
+}
+
+typedef struct { const double *values; xtx_rpart part; int index; } pred_column;
+
+static pred_column prediction_column(const predpart *T, const double *V, const int *local,
+                                     const int *positions, int j)
+{
+    int k = V ? j : local[positions ? positions[j]-1 : j]-1;
+    return (pred_column){V ? V + (size_t)k*T->Lt : NULL,T->part,k};
+}
+
+static inline double pred_at(pred_column column, size_t level)
+{
+    return column.values ? column.values[level] : xtx_part_value(column.part,level,column.index);
+}
+
+int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B, const int *positions)
 {
     const xtx_sql *g = q->g;
     predctx c;
     predtab *tabs = NULL;
     int ntabs = 0, t, j, i, rc = 0, nv = g->nvar;
-    int *id = NULL;
+    int *id = NULL, *local = NULL;
     sbuf joins, known, bad;
     pred_clear(q);
+    if (p < 0 || K < 0 || (B && positions) || (!B && (!q->select || (!positions && K != p)))) return -2;
+    if (positions) for (j = 0; j < K; j++)
+        if (positions[j] < 1 || positions[j] > p) return -2;
     sb_init(&known);
     sb_init(&bad);
     memset(&c, 0, sizeof c);
@@ -1275,85 +1421,76 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
     sb_init(&joins);
     if (!c.key || !c.code || !c.cstate || !c.pred || !c.cnt || !tabs || !id) { rc = -1; goto done; }
     for (j = 0; j < K; j++) sb_init(&c.pred[j]);
+    if (!B && !(local = calloc(p ? (size_t)p : 1,sizeof(int)))) { rc = -1; goto done; }
 
     for (t = 0; t < g->npart && !rc; t++) {
 	const sqlpart *P = &g->part[t];
 	const predpart *T = &q->pt[t];
 	double *V = NULL;
-	int *rest = NULL, nrest = 0;
-	size_t *nzrow = NULL;
+	int *rest = NULL, *single = NULL, nrest = 0;
 	size_t Lt;
 	sbuf N;
 	int swap = P->nM == 2 && strcmp(P->M[0], P->M[1]) > 0;
 	sb_init(&N);
 	if (P->ncols <= 0) continue;
-	if (!T->set || T->Lt < 1) { rc = -2; break; }
+	const sterm *term = T->part.term;
+	if (!term || term->off < 0 || term->off > p - P->ncols) { rc = -2; break; }
 	Lt = (size_t) T->Lt;
-	/* V = C_t B_t: the values of the term at each combined level, per column of B (as the product C %*% B[cols, ]) */
-	V = (double *) calloc(Lt * (size_t) (K > 0 ? K : 1), sizeof(double));
-	rest = (int *) malloc(sizeof(int) * (size_t) (K > 0 ? K : 1));
-	if (!T->map) nzrow = (size_t *) malloc(sizeof(size_t) * Lt);
-	if (!V || !rest || (!T->map && !nzrow)) { rc = -1; goto term_done; }
-	if (T->map) {
-	    /* an index map: one column per level at most, so each V[a] gets one term, as from the matrix */
-	    size_t a;
-	    for (i = 0; i < P->ncols; i++)
-		if (T->cols[i] < 1 || T->cols[i] > p) { rc = -2; goto term_done; }
-	    for (a = 0; a < Lt; a++) {
-		int c = T->map[a], row;
-		if (c < 0) continue;
-		if (c >= P->ncols) { rc = -2; goto term_done; }
-		row = T->cols[c] - 1;
-		for (j = 0; j < K; j++) {
-		    double bc = B[(size_t) row + (size_t) p * (size_t) j];
-		    if (bc == 0) continue;
-		    V[(size_t) j * Lt + a] += bc * 1.0;
-		}
-	    }
+	/* A real prediction needs C_t B_t. A selector already names a
+	   column of C_t. Resolve it by position, never by a p x K matrix. */
+	rest = malloc(sizeof(int) * (size_t)(K > 0 ? K : 1));
+	if (!rest) { rc = -1; goto term_done; }
+	if (!B) for (i = 0; i < P->ncols; i++)
+	    if (xtx_part_column(T->part,i)) local[term->off+i] = i+1;
+	if (B) {
+	    if (K && Lt > SIZE_MAX / (size_t)K / sizeof(double)) { rc = -1; goto term_done; }
+	    V = calloc(Lt * (size_t)(K > 0 ? K : 1),sizeof(double));
+	    if (!V) { rc = -1; goto term_done; }
+	} else if (T->mapped) {
+	    single = malloc(sizeof(int) * (size_t)P->ncols);
+	    if (!single) { rc = -1; goto term_done; }
+	    for (i = 0; i < P->ncols; i++) single[i] = -1;
 	}
-	for (i = 0; i < P->ncols && !T->map; i++) {
-	    int row = T->cols[i];
-	    const double *Ci = T->C + (size_t) i * Lt;
-	    size_t a, m = 0;
-	    if (row < 1 || row > p) { rc = -2; goto term_done; }
-	    row--;
-	    /* (a zero of C or B adds nothing: the contrasts are mostly zeros, the selections of columns too) */
-	    for (a = 0; a < Lt; a++) if (Ci[a] != 0) nzrow[m++] = a;
-	    if (!m) continue;
-	    for (j = 0; j < K; j++) {
-		double bc = B[(size_t) row + (size_t) p * (size_t) j];
-		double *Vj = V + (size_t) j * Lt;
-		size_t k;
-		if (bc == 0) continue;
-		for (k = 0; k < m; k++) Vj[nzrow[k]] += bc * Ci[nzrow[k]];
-	    }
-	}
+	if (B || single) pred_product(T, p, K, B, V, single);
 	/* N_t: the product of the numeric columns, sorted by bytes, each followed by " * " */
 	for (i = 0; i < P->nM; i++) {
 	    if (!pred_numeric(g, P->M[swap ? 1 - i : i], &N)) { rc = -2; goto term_done; }
 	    sb_puts(&N, " * ");
 	}
 	if (N.bad) { rc = -1; goto term_done; }
+	if (!B && !T->mapped && !T->part.C && term->nf > 1) {
+	    rc = pred_interaction(&c, tabs, &ntabs, P, term, K, positions, local, &N);
+	    goto term_done;
+	}
 	/* Dummies and pairwise contrasts (including sum contrasts) need
 	   one or two tests each. A table for all such columns would grow
 	   quadratically. Keep zeros in products for NULLs. */
 	for (j = 0; j < K; j++) {
-	    const double *v = V + (size_t) j * Lt;
+	    pred_column v = prediction_column(T,V,local,positions,j);
 	    sbuf *o = &c.pred[j];
 	    size_t a, at[2];
 	    int nz = 0;
-	    for (a = 0; a < Lt; a++) if (v[a] != 0) {
+	    if (v.index < 0) continue;
+	    /* Invert indicators once for all columns. A column covering
+	       multiple levels (-2) takes the general contrast path. */
+	    if (single && single[v.index] != -2) {
+		if (single[v.index] >= 0) at[nz++] = (size_t)single[v.index];
+		a = Lt;
+	    } else for (a = 0; a < Lt; a++) if (pred_at(v,a) != 0) {
 		if (nz == 2) break;
 		at[nz++] = a;
 	    }
-	    if (q->select && !nz) continue;
+	    /* A selected contrast can itself be zero everywhere. Keep
+	       its lookup and multiplier so NULL * 0 and Inf * 0 survive.
+	       Only a padded product uses zero to omit a whole part. */
+	    if (B && q->select && !nz) continue;
 	    if (Lt == 1) {
 		pred_piece(&c, j);
-		if (q->select && N.n && v[0] == 1) sb_add(o, N.p, N.n - 3);
-		else { if (N.n) sb_add(o, N.p, N.n); double_into(o, v[0]); }
+		if (q->select && N.n && pred_at(v,0) == 1) sb_add(o, N.p, N.n - 3);
+		else { if (N.n) sb_add(o, N.p, N.n); double_into(o, pred_at(v,0)); }
 		continue;
 	    }
-	    if (!nz || a < Lt || (nz == 2 && (Lt == 2 || !isfinite(v[at[0]]) || !isfinite(v[at[1]])))) {
+	    if (!nz || a < Lt || (nz == 2 && (Lt == 2 || !isfinite(pred_at(v,at[0])) || !isfinite(pred_at(v,at[1]))))) {
 		rest[nrest++] = j;
 		continue;
 	    }
@@ -1364,7 +1501,7 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		int s;
 		a = at[i];
 		if (i) sb_puts(o, " + ");
-		if (v[a] != 1) { double_into(o, v[a]); sb_puts(o, " * "); }
+		if (pred_at(v,a) != 1) { double_into(o, pred_at(v,a)); sb_puts(o, " * "); }
 		for (s = 0; s < P->nS; s++) {
 		    int level = (int) ((a / pred_stride(P, T, s)) % (size_t) T->L[s]) + 1;
 		    if (s) sb_puts(o, " * ");
@@ -1390,43 +1527,27 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 		    sb_printf(&lev, "(CAST(%s AS INTEGER) - 1) * %.0f", pred_code(&c, P->S[i]), (double) pred_stride(P, T, i));
 		}
 		for (i = 0; i < nrest; i++) {
-		    const double *Vj = V + (size_t) rest[i] * Lt;
+		    pred_column Vj = prediction_column(T,V,local,positions,rest[i]);
 		    size_t a;
 		    sbuf *o = &c.pred[rest[i]];
 		    pred_piece(&c, rest[i]);
 		    if (N.n) sb_add(o, N.p, N.n);
 		    sb_puts(o, "list_extract([");
-		    for (a = 0; a < Lt; a++) { if (a) sb_puts(o, ", "); double_into(o, Vj[a]); }
+		    for (a = 0; a < Lt; a++) { if (a) sb_puts(o, ", "); double_into(o, pred_at(Vj,a)); }
 		    sb_printf(o, "], %s + 1)", lev.p ? lev.p : "");
 		}
 		if (lev.bad) rc = -1;
 		sb_free(&lev);
 	    } else {
 		/* a joined table per set of the factors (the same one for the terms that share them) */
-		int ti;
-		predtab *tb = NULL;
-		for (ti = 0; ti < ntabs; ti++) {
-		    if (tabs[ti].nS != P->nS) continue;
-		    for (i = 0; i < P->nS && tabs[ti].S[i] == P->S[i]; i++) {}
-		    if (i == P->nS) { tb = &tabs[ti]; break; }
-		}
-		if (!tb) {
-		    tb = &tabs[ntabs++];
-		    tb->nS = P->nS; tb->S = P->S; tb->L = T->L; tb->Lt = T->Lt;
-		}
+		int ti = pred_table(tabs, &ntabs, P->nS, P->S, T->L, T->Lt);
+		predtab *tb = &tabs[ti];
 		for (i = 0; i < nrest; i++) {
-		    double *col;
 		    sbuf *o = &c.pred[rest[i]];
-		    if (tb->nvals == tb->cap) {
-			int cap = tb->cap ? 2 * tb->cap : 8;
-			double **nv2 = (double **) realloc(tb->vals, (size_t) cap * sizeof(double *));
-			if (!nv2) { rc = -1; break; }
-			tb->vals = nv2; tb->cap = cap;
-		    }
-		    col = (double *) malloc(Lt * sizeof(double));
+		    double *col = pred_append(tb);
 		    if (!col) { rc = -1; break; }
-		    memcpy(col, V + (size_t) rest[i] * Lt, Lt * sizeof(double));
-		    tb->vals[tb->nvals++] = col;
+		    pred_column Vj = prediction_column(T,V,local,positions,rest[i]);
+		    for (size_t a = 0; a < Lt; a++) col[a] = pred_at(Vj,a);
 		    pred_piece(&c, rest[i]);
 		    if (N.n) sb_add(o, N.p, N.n);
 		    sb_printf(o, "xtx_p%d.v%d", (int) (tb - tabs) + 1, tb->nvals);
@@ -1434,7 +1555,8 @@ int xtx_sqlpred_build(xtx_sqlpred *q, int K, int p, const double *B)
 	    }
 	}
     term_done:
-	free(V); free(rest); free(nzrow);
+	if (!rc && local) for (i = 0; i < P->ncols; i++) local[term->off+i] = 0;
+	free(V); free(rest); free(single);
 	if (N.bad && !rc) rc = -1;
 	sb_free(&N);
     }
@@ -1515,7 +1637,7 @@ done:
     free(tabs);
     if (c.key) for (j = 0; j < nv; j++) free(c.key[j]);
     if (c.code) for (j = 0; j < nv; j++) free(c.code[j]);
-    free(c.key); free(c.code); free(c.cstate); free(c.pred); free(c.cnt); free(id);
+    free(c.key); free(c.code); free(c.cstate); free(c.pred); free(c.cnt); free(id); free(local);
     sb_free(&joins);
     sb_free(&known);
     sb_free(&bad);
@@ -1598,8 +1720,7 @@ char *xtx_sql_filter_ok(int n, const char *const *conds)
     const char **u = (const char **) malloc((size_t) (n > 0 ? n : 1) * sizeof(char *));
     sb_init(&b);
     if (!u) return NULL;
-    /* each condition once, those that are TRUE dropped, sorted: ~ x + z and ~ z + x have the same rows, and fuse.c
-       compares their text */
+    /* each condition once, those that are TRUE dropped, sorted: ~ x + z and ~ z + x have the same rows */
     for (i = 0; i < n; i++) u[i] = conds[i];
     qsort(u, (size_t) n, sizeof(char *), cmp_bytes);
     for (i = 0; i < n; i++) if (strcmp(u[i], "TRUE") && (!m || strcmp(u[m - 1], u[i]))) u[m++] = u[i];
@@ -1790,6 +1911,82 @@ static int names_it(const char *sql, const xtx_sql_token *t, const char *w)
     }
     return i == end && !*w;
 }
+
+/* Repeatability of SQL expressions and sources. */
+typedef struct { const char *sql; xtx_sql_token *t; int n; } source;	/* a statement and its tokens */
+static int is(const source *q, int i, const char *w) { return xtx_sql_is(q->sql, q->t, q->n, i, w); }
+static int is_name(const source *q, int i) { return i >= 0 && i < q->n && (q->t[i].k == 'i' || q->t[i].k == 'q'); }
+
+/* A function call or sampling clause that can give a different result on each read. */
+static int redraw(const source *q, int i)
+{
+    static const char *const fn[] = {"random", "rand", "uuid", "uuidv4", "uuidv7", "gen_random_uuid", "nextval"};
+    size_t j;
+    int next = i + 1;
+    while (next < q->n && q->t[next].k == 'c') next++;
+    if (is(q, i, "tablesample") || (is(q, i, "using") && is(q, next, "sample"))) return 1;
+    if (is(q, next, "("))
+        for (j = 0; j < sizeof fn / sizeof fn[0]; j++) if (names_it(q->sql, &q->t[i], fn[j])) return 1;
+    return 0;
+}
+
+/* Reject unfamiliar syntax and volatile expressions before sharing columns. */
+static int plain(const source *q)
+{
+    int i;
+    for (i = 0; i < q->n; i++) {
+	const char *a = q->sql + q->t[i].s;
+	if (q->t[i].k == 'c' || *a == '$' || *a == '{') return 0;
+	if (i + 1 < q->n && q->t[i].e == q->t[i + 1].s && q->t[i].k == 'i' && q->t[i + 1].k == 's') return 0;
+	if (redraw(q, i)) return 0;
+    }
+    return !strpbrk(q->sql, "\001\002\003");
+}
+
+/* Share only simple arithmetic on source columns and constants. In
+   particular an arbitrary function in a user's SQL may be volatile. */
+int xtx_sql_repeatable(const char *sql)
+{
+    source q = {sql, NULL, 0};
+    int i, ok = xtx_sql_tokenize(sql, &q.t, &q.n);
+    if (ok <= 0) { free(q.t); return ok == 0 ? -1 : 0; }
+    ok = q.n > 0 && plain(&q);
+    for (i = 0; ok && i < q.n; i++) {
+	if (is(&q, i, "s") && is(&q, i + 1, ".") && is_name(&q, i + 2) && !is(&q, i + 3, "(")) {
+	    i += 2;
+	    if (is(&q, i + 1, "collate") && is(&q, i + 2, "\"binary\"")) i += 2;
+	} else if (!strchr("ns()+-*/", q.t[i].k) && !is(&q, i, "cast") && !is(&q, i, "as") &&
+	           !is(&q, i, "double")) ok = 0;
+    }
+    free(q.t);
+    return ok;
+}
+
+static int redraws(const char *sql, int n, const char *const *names, const char *const *texts, char *seen)
+{
+    source q = {sql, NULL, 0};
+    int i, j, ok = xtx_sql_tokenize(sql, &q.t, &q.n), out = ok ? 0 : -1;	/* (-1: no memory) */
+    if (ok <= 0) q.n = 0;
+    for (i = 0; !out && i < q.n; i++) {
+	out = redraw(&q, i);
+	for (j = 0; !out && j < n; j++) if (!seen[j] && names_it(sql, &q.t[i], names[j])) {
+	    seen[j] = 1;
+	    out = redraws(texts[j], n, names, texts, seen);
+	}
+    }
+    free(q.t);
+    return out;
+}
+
+/* A sample or a random function in the text of a source, or in that of a view it names. */
+int xtx_sql_volatile(const char *sql, int n, const char *const *names, const char *const *texts)
+{
+    char *seen = (char *) calloc((size_t) n + 1, 1);
+    int out = seen ? redraws(sql, n, names, texts, seen) : -1;
+    free(seen);
+    return out;
+}
+
 
 /* Can the name at token i be that of a table?  Not after the word of another clause than FROM.  (A table can also come
    after the condition of a join and a comma.) */

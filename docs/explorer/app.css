@@ -1,0 +1,240 @@
+#xtx-explorer {
+  position: relative;
+  container-type: inline-size;
+  --rule: var(--calepin-color-border);
+  --ink: var(--calepin-color-text);
+  --muted: var(--calepin-color-muted);
+  --accent: var(--calepin-color-accent-strong);
+  color: var(--ink);
+  font-size: clamp(14px, .8rem, 16px);
+  line-height: 1.4;
+}
+
+#xtx-explorer :is(form, fieldset, legend, label, figure, figcaption) {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+}
+
+#xtx-explorer :is(.explorer-heading, .toolbar, .key, #legend, .links) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35em 1em;
+}
+#xtx-explorer .explorer-heading { justify-content: space-between; padding-bottom: .65em; border-bottom: 1px solid var(--rule); }
+#xtx-explorer .explorer-heading h1 { margin: 0; }
+#xtx-explorer .toolbar { column-gap: .65em; }
+#xtx-explorer :is(.segments, select) {
+  flex-shrink: 0;
+  display: inline-flex;
+  width: fit-content;
+  height: 32px;
+  box-sizing: border-box;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  font-size: .94em;
+}
+#xtx-explorer select {
+  margin: 0;
+  appearance: auto;
+  background-image: none;
+  font-family: inherit;
+  color: var(--accent);
+  font-weight: 600;
+  background-color: var(--calepin-color-accent-soft);
+  padding: 0 .5em;
+  cursor: pointer;
+}
+#xtx-explorer .segments label + label { border-left: 1px solid var(--rule); }
+#xtx-explorer .segments span {
+  display: grid;
+  align-items: center;
+  height: 100%;
+  padding: 0 .95em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#xtx-explorer :is(input, #summary) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+#xtx-explorer .segments span:hover { background: var(--calepin-surface-muted); }
+#xtx-explorer .segments input:checked + span {
+  color: var(--accent);
+  background: var(--calepin-color-accent-soft);
+  font-weight: 600;
+}
+#xtx-explorer select:focus-visible,
+#xtx-explorer input:focus-visible + span {
+  outline: 2px solid var(--calepin-color-focus);
+  outline-offset: -2px;
+}
+#xtx-explorer .chart-head {
+  background: var(--calepin-color-background);
+  position: sticky;
+  top: var(--calepin-topbar-height);
+  z-index: 2;
+  border-bottom: 1px solid var(--rule);
+}
+#xtx-explorer .key { padding: .45em 0; font-size: .92em; }
+#xtx-explorer #guide { margin-left: auto; color: var(--muted); }
+#xtx-explorer #legend span { display: inline-flex; align-items: center; gap: .45em; }
+#xtx-explorer .reference::before {
+  content: "";
+  width: 1.45em;
+  border-top: 1.5px dashed var(--muted);
+}
+#xtx-explorer .comparison::before {
+  content: "";
+  width: .6em;
+  height: .6em;
+  border: 1.5px solid var(--muted);
+}
+#xtx-explorer .series::before {
+  content: "";
+  width: .72em;
+  height: .72em;
+  border-radius: 50%;
+  background: var(--accent);
+}
+#xtx-explorer .facets {
+  display: grid;
+  grid-template-columns: 7em 2.5em repeat(3, minmax(0, 1fr));
+  gap: .5em .45em;
+  align-items: center;
+}
+#xtx-explorer #head {
+  text-align: center;
+  font-weight: 500;
+  padding: .3em 0 .55em;
+}
+#xtx-explorer #head span:first-child { text-align: left; }
+#xtx-explorer #head span:nth-child(n+3) { padding-left: 1.6em; }
+#xtx-explorer #head code {
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: .9em;
+}
+#xtx-explorer #grid .facets {
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, auto);
+  padding: .7em 0;
+  break-inside: avoid;
+}
+#xtx-explorer #grid .facets + .facets { border-top: 1px solid var(--rule); }
+#xtx-explorer .width { text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+#xtx-explorer .operation { grid-row: 1 / 3; white-space: pre-line; font-weight: 500; }
+#xtx-explorer figcaption { display: none; }
+#xtx-explorer .plot { display: block; width: 100%; height: auto; margin: 0; }
+#xtx-explorer .plot text { fill: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#xtx-explorer .gridline { stroke: var(--rule); }
+#xtx-explorer .parity { stroke: var(--muted); stroke-dasharray: 5 4; }
+#xtx-explorer .trace {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#xtx-explorer .trace.comparison {
+  stroke: var(--muted);
+  stroke-dasharray: 5 4;
+}
+#xtx-explorer .point .square {
+  pointer-events: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  fill: var(--calepin-color-background);
+}
+#xtx-explorer .point:is(.highlight, :focus-visible) .square { stroke-width: 2.5; }
+#xtx-explorer .point { outline: none; scroll-margin-top: calc(var(--calepin-topbar-height) + 7rem); }
+#xtx-explorer .point circle {
+  pointer-events: none;
+  fill: var(--accent);
+  stroke: var(--calepin-color-background);
+  stroke-width: 1;
+}
+#xtx-explorer .point:is(.highlight, :focus-visible) circle {
+  r: 4.25px;
+  fill: var(--calepin-color-background);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+#xtx-explorer #timing {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  background: var(--calepin-color-background);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: .45em .7em;
+  min-width: 13em;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#xtx-explorer #timing div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  white-space: nowrap;
+}
+#xtx-explorer #timing div:first-child { margin-bottom: .25em; }
+#xtx-explorer #timing strong { color: var(--accent); }
+#xtx-explorer #timing table {
+  border-collapse: collapse;
+  margin: 0;
+  font: inherit;
+  white-space: nowrap;
+}
+#xtx-explorer #timing :is(td, th) {
+  text-align: right;
+  border: none;
+  padding: 0 0 0 .65em;
+}
+#xtx-explorer #timing th:first-child { text-align: left; padding: 0; font-weight: 400; }
+#xtx-explorer #timing thead th:last-child { color: var(--accent); }
+#xtx-explorer .links {
+  align-items: start;
+  justify-content: space-between;
+  border-top: 1px solid var(--rule);
+  padding-top: .9em;
+}
+#xtx-explorer details { margin: 0; }
+#xtx-explorer summary { color: var(--accent); }
+#xtx-explorer #notes p { font: inherit; margin: .7em 0; }
+
+@container (max-width: 800px) {
+  #xtx-explorer .segments span { padding: 0 .7em; }
+}
+@container (max-width: 715px) {
+  #xtx-explorer #head, #xtx-explorer .width { display: none; }
+  #xtx-explorer #grid .facets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
+    grid-auto-flow: row;
+  }
+  #xtx-explorer .operation { grid-area: auto / 1 / auto / -1; text-align: center; font-weight: 600; }
+  #xtx-explorer figcaption { display: block; text-align: center; font-size: .9em; color: var(--muted); }
+}
+@container (max-width: 520px) {
+  #xtx-explorer .toolbar { column-gap: .6em; }
+  #xtx-explorer .segments span { padding: 0 .55em; }
+}
+@container (max-width: 355px) {
+  #xtx-explorer .key { gap: .2em; }
+  #xtx-explorer #timing { font-size: 12px; }
+  #xtx-explorer .toolbar { gap: .35em; }
+  #xtx-explorer #guide { width: 100%; }
+}
+@container (max-width: 295px) {
+  #xtx-explorer .segments span { padding: 0 .5em; }
+  #xtx-explorer #grid .facets { grid-template-columns: 1fr; }
+}

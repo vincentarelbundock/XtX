@@ -17,6 +17,6 @@ SEXP build_sctx(sctx *S, SEXP x);
 /* The same from a design that is read already, for xtx_core_fill(): any number
    of variables in a term, and `variable`, the variables, may have integers for
    the numbers. */
-void design_terms(sctx *S, const xtx_design *D, SEXP variable);
+void xtx_bind_terms(sctx *S, const xtx_design *D, SEXP variable);
 
 #endif

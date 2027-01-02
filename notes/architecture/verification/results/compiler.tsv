@@ -1,0 +1,11 @@
+compiler	version	mode	ldbl_mant_dig	flt_eval_method	accepted	replayed
+gcc	gcc (GCC) 15.2.0	debug	64	0	12	27
+gcc	gcc (GCC) 15.2.0	library-fma	64	0	12	27
+gcc	gcc (GCC) 15.2.0	volatile	64	0	12	27
+gcc	gcc (GCC) 15.2.0	hardware-fma	64	0	12	27
+gcc	gcc (GCC) 15.2.0	ld64	53	0	12	27
+clang	clang version 21.1.8	debug	64	0	12	27
+clang	clang version 21.1.8	library-fma	64	0	12	27
+clang	clang version 21.1.8	volatile	64	0	12	27
+clang	clang version 21.1.8	hardware-fma	64	0	12	27
+clang	clang version 21.1.8	ld64	53	0	12	27

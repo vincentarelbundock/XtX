@@ -59,7 +59,7 @@ fit_chart("lm")
 
 #fit-diagram("lm")
 
-`compress` decides between patterns and rows: `FALSE` fits the rows, `TRUE` the patterns unless every row is one, and `"auto"` (the default) the patterns when they are few. In memory, few means at most half as many patterns as rows: the search stops beyond that, and `options(xtx.dedup = FALSE)` skips it. In a database it means at most 0.1% of the rows and, for a weighted fit, a design with at least 8 numeric columns: see #link("../architecture.html#compression")[Compression]. The patterns come back to R, so a compressed fit runs in memory wherever the rows are.
+`compress` decides between patterns and rows: `FALSE` fits the rows, `TRUE` the patterns unless every row is one, and `"auto"` (the default) the patterns when they are few. In memory, few means at most half as many patterns as rows: the search stops beyond that, and `options(xtx.dedup = FALSE)` skips it. In a database it means at most 0.1% of the rows and, for a weighted fit, a design with at least 8 numeric columns: see #link("../architecture.html")[Compression]. The patterns come back to R, so a compressed fit runs in memory wherever the rows are.
 
 $kappa$ is the condition number of the kept columns scaled to unit norm, estimated from the Cholesky factor. Up to the threshold the solution of the normal equations is accurate to about `1e-12`, and the residual sum of squares comes from the moments unless it cancels. Otherwise one refinement step corrects the coefficients from the residuals, as for fixed effects; with `options(xtx.fe_refine = )` set to a count, that many steps are always taken. When a collinear column prevents mapping the coefficients of the centered design back, the design is fitted as it is.
 
@@ -142,7 +142,7 @@ d$k <- rpois(n, exp(0.2 * d$z))
 DBI::dbWriteTable(con, "d", d)
 ```
 
-`lm_xtx()` fits a linear model on data in a database with the same algorithm as in memory: with few design patterns, on the patterns with their counts and sums of the response; otherwise, from the moments `X'X` and `X'y`, computed in the database in one scan (see #link("#algorithm")[Algorithm]). Either way, the coefficients, aliased columns, covariance and residual standard error are those of `lm()` on the same rows, and `weights` names a column.
+`lm_xtx()` fits a linear model on data in a database with the same algorithm as in memory: with few design patterns, on the patterns with their counts and sums of the response; otherwise, from the moments `X'X` and `X'y`, computed in the database (see #link("#algorithm")[Algorithm]). Either way, the coefficients, aliased columns, covariance and residual standard error are those of `lm()` on the same rows, and `weights` names a column.
 
 ```r
 fit <- lm_xtx(y ~ x + f, con, table = "d", weights = "w")

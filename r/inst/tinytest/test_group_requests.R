@@ -60,9 +60,8 @@ for (where in c("memory", "DuckDB")) {
     expect_equal(design_statistic(y, "sd", by = w * g), design_statistic(y, "sd", by = g, weights = w), info = where)
     same(design_statistic(D, "sum", by = w * g)[, "x"], sums(d$w * d$x, d$g), where)
     expect_equal(rowsum(D, w * g), crossprod(w * g, D), info = where)
-    expect_equal(design_fuse({
-        design_statistic(y, "sum", by = w * g)
-    }), wy, info = where)
+    lazy <- design_groups(D, if (memory) d["g"] else "g", lazy = TRUE)
+    expect_equal(as.matrix(design_statistic(y, "sum", by = w * lazy)), wy, info = where)
     expect_error(design_statistic(y, "sum", by = w * g, weights = w), "once", info = where)
     expect_error(design_statistic(y, "max", by = w * g), "take weights", info = where)
     expect_error(design_statistic(w * g, "counts"), "do not use weights", info = where)

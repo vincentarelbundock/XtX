@@ -111,9 +111,9 @@ def test_missing_key_is_an_error(engine, missing, name):
         with pytest.raises(ValueError, match="grouping variable `k` has missing values"):
             np.asarray((g @ stat(D, name, by=g)).sum(axis=0))
         g = XtX.design_groups(D, "k", lazy=True)
-        with pytest.raises(ValueError, match="grouping variable `k` has missing values"), XtX.design_fuse() as out:
+        with pytest.raises(ValueError, match="grouping variable `k` has missing values"):
             s = stat(D, name, by=g).values
-            out.output(gram=s.T @ s)
+            _ = s.T @ s
     finally:
         con.close()
 
@@ -128,16 +128,15 @@ def test_repeated_column_means(engine):
         con.execute("CREATE TABLE d(x DOUBLE, z DOUBLE, g INTEGER, h INTEGER)")
         con.executemany("INSERT INTO d VALUES (?, ?, ?, ?)", np.column_stack([x, *keys]).tolist())
         d = design_matrix("~ 0 + x + z", con, table="d")
-        groups = [XtX.design_groups(d, name) for name in ("g", "h")]
+        groups = [XtX.design_groups(d, name, lazy=True) for name in ("g", "h")]
         if engine == "sqlite":
             for g in groups:
                 assert g.G > 0
         start = len(d._log)
-        with XtX.design_fuse() as out:
-            z = d
-            for g in groups * 2:
-                z = z - g @ stat(z, "mean", by=g)
-            out.output(gram=z.T @ z)
+        z = d
+        for g in groups * 2:
+            z = z - g @ stat(z, "mean", by=g)
+        out = dict(gram=z.T @ z)
         assert len(d._log) == start + 1
         for k in keys * 2:
             for level in np.unique(k):
@@ -217,7 +216,7 @@ def test_statistics_do_not_depend_on_the_blocks():
     for stat in ("min", "max", "varying", "nobs", "var", "sd"):
         got = []
         for step in (1000, 7, 1):
-            state, out = _core.stat_new(stat, 5, 2), None
+            state, out = _core.stat_new(stat, 5, 2, 1), None
             while out is None:
                 for i in range(0, 1000, step):
                     _core.stat_add(state, min(step, 1000 - i), g[i:i + step], x[i:i + step], None)
@@ -227,7 +226,7 @@ def test_statistics_do_not_depend_on_the_blocks():
         np.testing.assert_array_equal(got[0], got[2])
         assert (got[0][4] == 0).all() if stat == "nobs" else np.isnan(got[0][4]).all()  # (no row)
     with pytest.raises(RuntimeError, match="group index"):
-        _core.stat_add(_core.stat_new("var", 3, 2), 1000, g, x, None)
+        _core.stat_add(_core.stat_new("var", 3, 2, 1), 1000, g, x, None)
 
 
 def test_statistics_of_special_values():

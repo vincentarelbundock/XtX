@@ -19,3 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: make sync-check
+      - name: Verify floating-point build requirements
+        run: |
+          cc -O3 -fsyntax-only -x c c/include/xtx_core.h
+          for flag in -ffast-math -ffinite-math-only -funsafe-math-optimizations; do
+            if cc "$flag" -fsyntax-only -x c c/include/xtx_core.h 2>diagnostic; then
+              echo "XtX unexpectedly accepted $flag"
+              exit 1
+            fi
+            grep -q 'XtX requires strict floating-point semantics' diagnostic
+          done

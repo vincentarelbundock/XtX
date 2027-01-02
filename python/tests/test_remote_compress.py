@@ -1,4 +1,4 @@
-"""Extreme and missing weights of remote designs, and blocks compressed by design_fuse(compress=True)."""
+"""Extreme and missing weights of remote designs, and explicit DuckDB cell totals."""
 
 import numpy as np
 import pandas as pd
@@ -104,85 +104,134 @@ def test_row_products_that_overflow_take_the_rows():
               XtX.design_statistic(D, "mean", by="g", weights="w")):
         assert np.isnan(np.asarray(r, dtype=float)).all()
     D = design_matrix("y ~ 0 + x", c, table="d6")
-    with XtX.design_fuse() as out:
-        out.output(xty=(D * D.column("w")).T @ D.column("y"))
-    assert out["xty"][0] == 0.0
+    xty = (D * D.column("w")).T @ D.column("y")
+    assert xty[0] == 0.0
+    with pytest.raises(ValueError, match="non-finite"):
+        XtX.design_cells(D, wy=D.column("w") * D.column("y"))
     c.close()
 
 
-def test_compressed_block(con):
+def test_cell_products_and_cluster_scores(con):
     D = design_matrix("y ~ k * f", con, table="d")
     y, w, z = [D.column(name) for name in ("y", "w", "y2")]
-    group = XtX.design_groups(D, "g")
     frame = _frame()
     x = np.asarray(design_matrix("y ~ k * f", frame))
     assert D.p == x.shape[1]
     D._log.clear()
-    with XtX.design_fuse(compress=True) as out:
-        A = D.crossprod(weights=w)
-        beta = np.linalg.solve(A, D.T @ (w * y))
-        e = y - D @ beta
-        scores = group.T @ ((w * e) * D)
-        out.output(beta=beta, plain=D.crossprod(), rss=(e**2).sum(), n=D.n,
-                   rhs=D.T @ XtX.column_stack([y, z]), yz=y @ z,
-                   meat=D.crossprod(weights=(w * e)**2), cluster=scores.T @ scores,
-                   other=D.T @ z, mixed=((e + z)**3 * w).sum())
+    v = y + z
+    cells = XtX.design_cells(
+        D, by="g", y=y, z=z, yy=y*y, yz=y*z, w=w, wy=w*y,
+        ww=w*w, wwy=w*w*y, wwyy=(w*y)**2, wv=w*v, wvv=w*v**2, wvvv=w*v**3)
     assert len(D._log) == 1 and "GROUP BY" in D._log[0]
+    X, n, t, group = (cells[key] for key in ("X", "n", "totals", "by"))
+    assert X.shape == (frame.groupby(["k", "f", "g"]).ngroups, x.shape[1])
+    assert n.shape == group.shape == (len(X),) and n.sum() == D.n == len(x)
+    assert all(col.shape == n.shape for col in t.values())
+
+    # Fit on cells. The fitted value is constant within a cell, but y
+    # and w can vary. Expand each residual polynomial using its totals.
+    gram = X.T @ (t["w"][:, None] * X)
+    estimate = np.linalg.solve(gram, X.T @ t["wy"])
+    fit = X @ estimate
+    rss = (t["yy"] - 2 * fit * t["y"] + fit**2 * n).sum()
+    weight = t["wwyy"] - 2 * fit * t["wwy"] + fit**2 * t["ww"]
+    mixed = (t["wvvv"] - 3 * fit * t["wvv"] + 3 * fit**2 * t["wv"] - fit**3 * t["w"]).sum()
+    cluster = np.zeros((3, X.shape[1]))
+    np.add.at(cluster, group, (t["wy"] - fit * t["w"])[:, None] * X)
+    assert len(D._log) == 1
+
     y, w, z = [frame[name].to_numpy() for name in ("y", "w", "y2")]
     beta = np.linalg.solve(x.T @ (w[:, None] * x), x.T @ (w * y))
     e = y - x @ beta
     scores = np.zeros((3, x.shape[1]))
     np.add.at(scores, frame.g, (w * e)[:, None] * x)
-    _close(out["beta"], beta)
-    assert out["n"] == len(x)
-    _close(out["rhs"], x.T @ np.column_stack([y, z]))
-    _close(out["yz"], y @ z)
-    _close(out["plain"], x.T @ x)
-    _close(out["rss"], e @ e)
-    _close(out["meat"], x.T @ ((w * e)[:, None]**2 * x))
-    _close(out["cluster"], scores.T @ scores)
-    _close(out["other"], x.T @ z)
-    _close(out["mixed"], np.sum((e + z)**3 * w))
+    _close(estimate, beta)
+    _close(X.T @ np.column_stack([t["y"], t["z"]]), x.T @ np.column_stack([y, z]))
+    _close(t["yz"].sum(), y @ z)
+    _close(X.T @ (n[:, None] * X), x.T @ x)
+    _close(rss, e @ e)
+    _close(X.T @ (weight[:, None] * X), x.T @ ((w * e)[:, None]**2 * x))
+    _close(cluster, scores)
+    _close(cluster.T @ cluster, scores.T @ scores)
+    _close(X.T @ t["z"], x.T @ z)
+    _close(mixed, np.sum((e + z)**3 * w))
 
 
-def test_compressed_block_errors(con):
-    D = design_matrix("y ~ k", con, table="d")
+def test_cell_errors(con):
+    D = design_matrix("~ k", con, table="d")
+    other = design_matrix("~ k", con, table="d")
     y = D.column("y")
-    with pytest.raises(NotImplementedError, match="individual row"), XtX.design_fuse(compress=True) as out:
-        out.output(rows=y**2)
-    with pytest.raises(NotImplementedError, match="power"), XtX.design_fuse(compress=True) as out:
-        out.output(norm=(y**0.5).sum())
-    old = XtX.options()
+    with pytest.raises(TypeError, match="unscaled DuckDB"):
+        XtX.design_cells(y * D)
+    with pytest.raises(TypeError, match="unscaled DuckDB"):
+        XtX.design_cells(design_matrix("~ k", _frame()))
+    for invalid in (1, np.ones(3), other.column("y"), XtX.column_stack([y, y])):
+        with pytest.raises(TypeError, match="single remote column"):
+            XtX.design_cells(D, y=invalid)
+    for bad_key in ("abs(g)", "unknown", y):
+        with pytest.raises(ValueError, match="by must name"):
+            XtX.design_cells(D, by=bad_key)
+    old = XtX.options(remote_compress_max=3)
     try:
-        XtX.options(remote_compress_max=1)
-        with pytest.raises(ValueError, match="Too many cells"), XtX.design_fuse(compress=True) as out:
-            out.output(A=D.crossprod())
+        assert len(XtX.design_cells(D)["n"]) == 3
+        with pytest.raises(ValueError, match="Too many cells"):
+            XtX.design_cells(D, by="g")
+        XtX.options(remote_compress_max=0)
+        with pytest.raises(ValueError, match="positive finite integer"):
+            XtX.design_cells(D)
     finally:
         XtX.options(**old)
 
 
-def test_compressed_missing_and_inspection(con):
-    con.execute("UPDATE d SET y = NULL WHERE rowid = 0")
+def test_cell_missing_and_counts(con):
+    con.execute("UPDATE d SET y = NULL, g = NULL WHERE rowid = 0")
     D = design_matrix("~ k", con, table="d")
-    with pytest.raises(NotImplementedError, match="missing"), XtX.design_fuse(compress=True) as out:
-        out.output(b=D.T @ D.column("y"))
-    with XtX.design_fuse(compress=True) as out:
-        gram = D.crossprod()
-        report = out.explain(gram, details=True, analyze=True)
-        out.output(gram=gram)
-    assert len(report["statements"]) == 1
-    assert "block compression" in report["optimizations"]
-    _close(out["gram"], D.crossprod())
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_cells(D, y=D.column("y"))
+    with pytest.raises(ValueError, match="missing"):
+        XtX.design_cells(D, by="g")
+    D._log.clear()
+    cells = XtX.design_cells(D)
+    assert len(D._log) == 1 and "GROUP BY" in D._log[0]
+    assert cells["by"] is None and cells["totals"] == {}
+    X = cells["X"]
+    _close(X.T @ (cells["n"][:, None] * X), D.crossprod())
+    empty = D.filter(D.column("k") < 0)
+    with pytest.raises(ValueError, match="empty"):
+        XtX.design_cells(empty)
 
 
-def test_compressed_cholesky(con):
+def test_cell_cholesky(con):
     D = design_matrix("y ~ k + m", con, table="d")
     y = D.column("y")
-    with XtX.design_fuse(compress=True) as out:
-        L = np.linalg.cholesky(D.crossprod())
-        beta = np.linalg.solve(L.T, np.linalg.solve(L, D.T @ y))
-        out.output(beta=beta, rss=((y - D @ beta)**2).sum())
+    cells = XtX.design_cells(D, y=y, yy=y**2)
+    X, n, t = cells["X"], cells["n"], cells["totals"]
+    L = np.linalg.cholesky(X.T @ (n[:, None] * X))
+    beta = np.linalg.solve(L.T, np.linalg.solve(L, X.T @ t["y"]))
+    fit = X @ beta
     x = np.asarray(design_matrix("y ~ k + m", _frame()))
     target = _frame().y.to_numpy()
-    _close(out["beta"], np.linalg.solve(x.T @ x, x.T @ target))
-    _close(out["rss"], np.sum((target - x @ out["beta"])**2))
+    _close(beta, np.linalg.solve(x.T @ x, x.T @ target))
+    _close((t["yy"] - 2 * fit * t["y"] + fit**2 * n).sum(), np.sum((target - x @ beta)**2))
+
+
+def test_cells_interactions_and_scales(con):
+    d = _frame()
+    formula = "~ k * f * h"
+    D = design_matrix(formula, con, table="d")
+    w, y = D.column("w"), D.column("y")
+    cells = XtX.design_cells(D, by="f", squared=w*w, scaled=w*y, root=np.sqrt(w))
+    X, t = cells["X"], cells["totals"]
+    scaled = d.w.to_numpy()[:, None] * np.asarray(design_matrix(formula, d))
+    _close(X.T @ (t["squared"][:, None] * X), scaled.T @ scaled)
+    _close(X.T @ t["scaled"], scaled.T @ d.y.to_numpy())
+    for key, rows in d.groupby("f"):
+        _close(t["root"][cells["by"] == key].sum(), np.sqrt(rows.w).sum())
+
+
+def test_cell_group_exact_values(con):
+    con.execute("CREATE TABLE exact_keys AS SELECT 100000000000000000000::HUGEINT + i AS g FROM range(2) t(i)")
+    D = design_matrix("~ 1", con, table="exact_keys")
+    cells = XtX.design_cells(D, by="g")
+    assert sorted(cells["by"]) == [10**20, 10**20 + 1]
+    np.testing.assert_array_equal(cells["X"], np.ones((2, 1)))

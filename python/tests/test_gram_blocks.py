@@ -8,7 +8,6 @@ from _frames import design_matrix
 
 import XtX
 from XtX import quadratic_diagonal
-from XtX._algebra import _gram_sel, _sel_pays
 
 
 def mm(A, B):
@@ -75,14 +74,10 @@ def test_blocks(case):
     near(D[:, a].crossprod(D), X[:, a].T @ X)
     near(D.crossprod(D[:, b]), X.T @ X[:, b])
     near(D[:, ["x", "f[T.b]", "x"]].crossprod(), X[:, [1, 2, 1]].T @ X[:, [1, 2, 1]])
-    # the kernel itself (the dispatch picks the full product for this narrow design)
-    near(_gram_sel(D, a), X[:, a].T @ X[:, a])
-    near(_gram_sel(D, a, None, b), X[:, a].T @ X[:, b])
-    near(_gram_sel(D, None, None, b), X.T @ X[:, b])
-    near(_gram_sel(D * w, a), X[:, a].T @ (w[:, None] ** 2 * X[:, a]))
-    near(_gram_sel(D, a, D * w, b), X[:, a].T @ (w[:, None] * X[:, b]))
+    near((D * w)[:, a].crossprod(), X[:, a].T @ (w[:, None] ** 2 * X[:, a]))
+    near(D[:, a].T @ (D * w)[:, b], X[:, a].T @ (w[:, None] * X[:, b]))
     assert D[:, []].crossprod().shape == (0, 0)
-    assert _gram_sel(D, np.zeros(0, dtype=int), None, b).shape == (0, len(b))
+    assert D[:, []].crossprod(D[:, b]).shape == (0, len(b))
 
 
 def test_blocks_representations(case):
@@ -96,7 +91,6 @@ def test_blocks_representations(case):
     near(D[:50][:, a].crossprod(), X[:50, a].T @ X[:50, a])
     Dd = XtX.from_array(np.asfortranarray(X.copy()))
     near(Dd[:, a].crossprod(Dd[:, b]), X[:, a].T @ X[:, b])
-    near(_gram_sel(Dd, a, None, b), X[:, a].T @ X[:, b])
     # all the columns on one side (D[:, j] of all of them in order is D itself): not the symmetric product
     near(Dd[:, a].crossprod(Dd), X[:, a].T @ X)
     near(Dd[:, a].crossprod(Dd[:, np.arange(X.shape[1])], weights=w), X[:, a].T @ (w[:, None] * X))
@@ -108,7 +102,6 @@ def test_narrow_request_in_tall_design(p):
     data = pd.DataFrame(np.random.default_rng(1).normal(size=(4096, p - 1)),
                         columns=[f"x{i}" for i in range(p - 1)])
     d = design_matrix("1+" + "+".join(data.columns), data)
-    assert _sel_pays(d, 2, 2, None)
     a = np.asarray(d)[:, [0, p - 1]]
     near(d[:, [0, p - 1]].crossprod(), a.T @ a)
 
@@ -119,8 +112,6 @@ def test_wide_design_block():
     d = pd.DataFrame({"x": rng.normal(size=m), "f": pd.Categorical(rng.integers(0, L, m), categories=range(L)),
                       "h": rng.integers(0, 5, m).astype(str)})
     W = design_matrix("~ x + h + f", d)
-    assert _sel_pays(W, 8, 8, None)
-    assert not _sel_pays(W, W.p, W.p, None)
     K = np.array([0, 1, 2, W.p - 1, 100, 1, 1500])
     XK = np.asarray(W[:, K])
     near(W[:, K].crossprod(), XK.T @ XK)
@@ -142,18 +133,15 @@ def test_blocks_nonfinite(case):
             a_, b_ = np.array(a), np.array(b)
             same_na(Dn[:, a_].crossprod(), mm(Xn[:, a_].T, Xn[:, a_]))
             same_na(Dn[:, a_].crossprod(Dn[:, b_]), mm(Xn[:, a_].T, Xn[:, b_]))
-            same_na(_gram_sel(Dn, a_), mm(Xn[:, a_].T, Xn[:, a_]))
-            same_na(_gram_sel(Dn, a_, None, b_), mm(Xn[:, a_].T, Xn[:, b_]))
     assert np.all(np.isfinite(Dn[:, [0, 4]].crossprod()))  # (x left out)
     wn = w.copy()
     wn[3] = np.nan
-    same_na(_gram_sel(Dn * wn, np.array([0, 2])), mm(Xn[:, [0, 2]].T, wn[:, None] ** 2 * Xn[:, [0, 2]]))
-    same_na(_gram_sel(Dn, np.array([0, 4]), Dn * wn, np.array([0, 3])),
+    same_na((Dn * wn)[:, [0, 2]].crossprod(), mm(Xn[:, [0, 2]].T, wn[:, None] ** 2 * Xn[:, [0, 2]]))
+    same_na(Dn[:, [0, 4]].T @ (Dn * wn)[:, [0, 3]],
             mm(Xn[:, [0, 4]].T, wn[:, None] * Xn[:, [0, 3]]))
 
 
 def test_threads_same_values():
-    # scheduling scale lowered to 64 rows (8192 by default); the structured kernels' blocks of 2048 rows: 4 blocks
     from XtX import _core
 
     rng = np.random.default_rng(3)
@@ -165,9 +153,9 @@ def test_threads_same_values():
     old_chunk = _core.min_chunk_rows(64)
     try:
         XtX.options(threads=1)
-        a, b = _gram_sel(D, K), D.crossprod(by=d.f)
+        a, b = D[:, K].crossprod(), D.crossprod(by=d.f)
         XtX.options(threads=4)
-        near(_gram_sel(D, K), a, 1e-12)
+        near(D[:, K].crossprod(), a, 1e-12)
         near(D.crossprod(by=d.f), b, 1e-12)
     finally:
         XtX.options(threads=old)
@@ -274,9 +262,6 @@ def test_groups_shapes_and_batches(case):
 
 
 def test_groups_few_large():
-    """Few large groups: the structured product of each group's rows (the same values as the row kernels)."""
-    from XtX._algebra import _gram_groups_loop
-
     rng = np.random.default_rng(11)
     m = 9000
     d = pd.DataFrame({"x": rng.normal(size=m), "f": rng.integers(0, 5, m).astype(str), "g": rng.integers(1, 4, m)})
@@ -284,38 +269,32 @@ def test_groups_few_large():
     X = np.asarray(D)
     w = rng.uniform(size=m)
     g = d.g.to_numpy()
-    assert _gram_groups_loop(D, None, None, None, None, g.astype(np.int32), 3) is not None
     near(D.crossprod(by=g), blocks(X, X, g))
     near(D.crossprod(weights=w, by=g), blocks(X, X, g, w))
     near(D[:, [3, 1, 3]].crossprod(D[:, [0, 2]], weights=w, by=g), blocks(X[:, [3, 1, 3]], X[:, [0, 2]], g, w))
     near(D[:, [3, 1]].crossprod(D, by=g, groups=[2, 0]), blocks(X[:, [3, 1]], X, g, levels=[3, 1]))
-    near(D.crossprod(by=g), _gram_sel(D, None, codes=g, G=3))
 
 
-def test_group_partition_order():
-    # Exactly one block per group on average, including an
-    # empty middle group. Preserve source order within each segment.
-    from XtX import _core
-
-    codes = np.tile(np.array([3, 1, 0], dtype=np.int32), 3072)
-    order, cuts = _core.gram_partition(2, 2, 2, codes, 3, None)
-    np.testing.assert_array_equal(cuts, [0, 3072, 3072, 6144])
-    np.testing.assert_array_equal(order, np.r_[1:9216:3, 0:9216:3])
-    codes[0] = 0
-    assert _core.gram_partition(2, 2, 2, codes, 3, None) is None
+def test_selected_groups_preserve_order_and_signed_residuals():
+    D = XtX.from_array(np.tile([1., 2.], (7, 1)))
+    g = np.array([2, 0, 1, 2, 0, 2, 0])
+    big = 2.**60
+    w = np.array([big, big, np.inf, 1., -3., -big, -big])
+    a, b = [1, 0, 1], [0, 0]
+    base = np.array([[2., 2.], [1., 1.], [2., 2.]])
+    # Discard the nonfinite group and return the other two in request order.
+    for left, right, weights in ((D, D, w), (D, w * D, None), (w * D, D, None)):
+        out = left[:, a].crossprod(right[:, b], weights=weights, by=g, groups=[2, 0])
+        np.testing.assert_array_equal(out, np.stack((base, -3 * base)))
 
 
 def test_groups_narrow_block_and_small_batch():
-    from XtX._algebra import _gram_groups_loop
-
     codes = np.ones(2048, dtype=np.int32)
     D = design_matrix("~ 0 + f", pd.DataFrame({"f": np.tile(np.arange(512).astype(str), 4)}))
-    j = np.array([0])
-    assert _gram_groups_loop(D, None, j, j, None, codes, 1) is None
     near(D[:, 0].crossprod(by=codes, max_size=1), [[[4.0]]])
 
     codes[1:] = 0
-    assert _gram_groups_loop(D, None, None, None, None, codes, 1) is None
+    near(D[:, 0].crossprod(by=codes, groups=[1], max_size=1), [[[1.0]]])
 
 
 def test_remote_errors():
@@ -370,11 +349,17 @@ def test_direct_numeric_selection():
 
 @pytest.mark.parametrize("formula", ["~ x * z", "~ 0 + x + z", "~ x * z + u + v",
                                      "~ x * z * u", "~ x * z * u + v"])
-def test_numeric_gram_without_scan(formula):
+def test_numeric_gram_reuses_validation(formula):
     d = pd.DataFrame(np.random.default_rng(7).normal(size=(4099, 4)), columns=list("xzuv"))
     D = design_matrix(formula, d)
     G = D.crossprod()
-    assert "struct_ok" not in D._cache
+    # The native descriptor owns a scan handle per immutable buffer.
+    native = D._core_design()
+    scans = [b.scan for b in D._structure.buffers.values()]
+    assert scans and all(s is not None for s in scans)
+    np.testing.assert_array_equal(D.crossprod(), G)
+    assert D._core_design() is native
+    assert [b.scan for b in D._structure.buffers.values()] == scans
     X = np.asarray(D)
     near(G, X.T @ X)
     np.testing.assert_array_equal(G, G.T)

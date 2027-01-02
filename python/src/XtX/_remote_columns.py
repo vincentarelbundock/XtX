@@ -13,7 +13,6 @@ R's ``xtx_p_quad()``).
 
 from __future__ import annotations
 
-from ._graph import record
 
 import itertools
 from dataclasses import dataclass, field
@@ -24,7 +23,6 @@ import numpy as np
 from . import _core
 from ._numpy import floats
 from ._optional import pd
-from ._structure import kron_contrasts
 from ._remote import _exact_key, _RemoteRows, _sql_column, _sql_compare, _sql_double, _sql_fn
 from ._remote_source import in_turn
 
@@ -59,8 +57,7 @@ class _Node:
     join: str  # " LEFT JOIN ..." or ""
     deps: tuple = ()
     cte: str | None = None
-    count_group: Any = None
-    columns: tuple = ()  # generated output names, excluding group count markers
+    columns: tuple = ()  # generated output names, in projection order
     shared_input: tuple | None = None  # optional (producer id, CTE name, join)
     held: tuple = field(default=(), compare=False, repr=False)  # nodes whose SQL is in `join`: their tables stay
 
@@ -85,7 +82,7 @@ def _render_nodes(source, nodes, required=None):
         if trim:
             if i + 1 < len(nodes) and nodes[i + 1].cte and pending:
                 # Direct references, not transitive dependencies. Keep all
-                # original keys, filter inputs, and requested group counts.
+                # original keys and filter inputs.
                 refs = required + " " + " ".join(n.items + " " + n.join for n in nodes[i + 1:])
                 dead = [name for name in pending if name not in refs]
                 drop = [col for name in dead for col in pending.pop(name)]
@@ -132,30 +129,9 @@ def _enum_dict(D: Any, col: str) -> list | None:
     return cache[col]
 
 
-def _parts(D: Any):
-    """The levels, contrasts and rows of B of each term of the design, as the core's predictor reads them
-    (R's D$sql_terms): L the levels of each factor, C the Kronecker product of the factors' contrasts (the first
-    factor varying fastest), cols the 1-based design columns of the term."""
-    Ls, Cs, cols = [], [], []
-    for t in D._structure.terms:
-        if t.count <= 0:
-            Ls.append(None)
-            Cs.append(None)
-            cols.append(None)
-            continue
-        fac = [c for c in t.components if c.kind == "f"]
-        C = kron_contrasts(fac)  # (an index map and its columns, or the table)
-        if (C[1] if isinstance(C, tuple) else C.shape[1]) != t.count:
-            raise NotImplementedError("a term of this design has columns that remote predictions do not describe.")
-        Ls.append([int(c.nrc) for c in fac])
-        Cs.append(C)
-        cols.append(list(range(t.off + 1, t.off + t.count + 1)))
-    return Ls, Cs, cols
-
-
-def predict_sql(D: Any, B: np.ndarray, select: bool = False) -> tuple:
-    """X B for the rows of the source `s` of the design as SQL: one expression per column of B, and the joins
-    they read ("" when none).  `select`: B selects columns, and each is the expression of its own term alone."""
+def predict_sql(D: Any, B: np.ndarray | None) -> tuple:
+    """SQL expressions and joins for X B. With B=None, select each design
+    column in order, reading only its own term."""
     levels, is_enum, dicts = [], [], []
     for v in D._vars:
         if v.kind == "factor":
@@ -167,12 +143,11 @@ def predict_sql(D: Any, B: np.ndarray, select: bool = False) -> tuple:
             levels.append(None)
             is_enum.append(False)
             dicts.append(None)
-    Ls, Cs, cols = _parts(D)
-    return _core.sql_predict(D._desc, levels, is_enum, dicts, Ls, Cs, cols,
-                             np.asfortranarray(B, dtype=np.float64), select)
+    operand = D.p if B is None else np.asfortranarray(B, dtype=np.float64)
+    return _core.sql_predict(D._desc, levels, is_enum, dicts, D._terms, operand, B is None)
 
 
-def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = False) -> "RemoteColumn":
+def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn":
     """``D @ B``: a column (K columns for a p x K matrix B), over the rows of the design."""
     b = floats(B, "`B`")
     if b.ndim not in (1, 2):
@@ -183,24 +158,28 @@ def design_mult(D: Any, B: Any, label: str | None = ".fitted", select: bool = Fa
         raise ValueError(f"matmul: the design has {D.p} columns, the operand {M.shape[0]} rows.")
     if not np.all(np.isfinite(M)):
         raise ValueError("`B` must be finite.")
-    exprs, joins = predict_sql(D, M, select)
+    return _projection(D, M, vec=vec, label=label)
+
+
+def _projection(D, B, *, vec=False, label=None):
+    exprs, joins = predict_sql(D, B)
     stem = _stem("p", D._types)
-    names = [f"{stem}_{j + 1}" for j in range(M.shape[1])]
+    names = [f"{stem}_{j + 1}" for j in range(len(exprs))]
     node = _Node(stem, _core.sql_text("items", None, exprs, names), joins, columns=tuple(names))
     return RemoteColumn(D, [_sql_column(n) for n in names], (node,), vec=vec,
-                        label=None if label is None else [label] * M.shape[1])
+                        label=None if label is None else [label] * len(names))
 
 
 def design_columns(D: Any) -> "RemoteColumn":
     """The p columns of a remote design (scaled or not) as a matrix column."""
     base = D._base
-    # A simple selector needs no p-by-p identity or prediction projection.
+    # Simple numeric terms already have their own SQL expressions.
     if D._s is None and base.p and all(v.kind == "numeric" for v in base._vars) and all(
             len(t.components) <= 1 and t.count == 1 for t in base._structure.terms):
         exprs = [base._vars[base._ids[t.components[0].var] - 1].sql if t.components else _sql_double(1)
                  for t in base._structure.terms]
         return RemoteColumn(base, exprs, vec=False)
-    X = design_mult(base, np.eye(base.p, order="F"), None, select=True)
+    X = _projection(base, None)
     return X if D._s is None else D._s * X
 
 
@@ -441,7 +420,6 @@ class RemoteColumn:
             v = v != 0
         return v if per else v[0]
 
-    @record
     def sum(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The sum of the values (``np.sum(col)`` calls it): ``axis=None``, of all of them (a number); ``axis=0``,
         of each column (a number for a column made from a vector, k numbers for a matrix column); ``axis=1``, of
@@ -450,8 +428,9 @@ class RemoteColumn:
         ``axis`` None or 0 runs one query over the rows of the design, at each call (nothing is cached).  The
         rules are numpy's on the values that :meth:`to_numpy` reads (SQL NULL read as NaN): a NULL or NaN makes
         the sum NaN (``np.sum``, not ``np.nansum``), as do ``inf`` and ``-inf`` together; no row gives 0.  A
-        Boolean column sums to the number of rows where it holds (an integer).  The database adds in its own
-        order: the last bits can differ from numpy's.
+        Boolean column sums to the number of rows where it holds (an integer).
+        The database chooses how to accumulate values. Cancellation can
+        cause substantial differences from a local sum.
 
         Examples
         --------
@@ -472,19 +451,16 @@ class RemoteColumn:
         """
         return self._summary("sum", axis, dtype, out)
 
-    @record
     def mean(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The mean of the values (``np.mean(col)`` calls it): the sum (see :meth:`sum`, the same rules and one
         query) over the number of values.  No row gives NaN, with numpy's ``RuntimeWarning``."""
         return self._summary("mean", axis, dtype, out)
 
-    @record
     def min(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The smallest value (``np.min(col)`` calls it), with the axes and the single query of :meth:`sum`: NaN if
         a value is NULL or NaN (as ``np.min``); no row raises ``ValueError``, as numpy does."""
         return self._summary("min", axis, dtype, out)
 
-    @record
     def max(self, axis: Any = None, dtype: Any = None, out: Any = None) -> Any:
         """The largest value (``np.max(col)`` calls it), with the rules of :meth:`min`."""
         return self._summary("max", axis, dtype, out)
@@ -567,12 +543,16 @@ class RemoteColumn:
             lgl = all((isinstance(v, RemoteColumn) and v._lgl) or isinstance(v, (bool, np.bool_)) for v in (a, b))
         else:
             sql = ["(%s %s %s)" % (x, op, y) for x, y in zip(sa, sb)]
-        return RemoteColumn(self._design, sql, nodes, vec=va and vb, lgl=lgl)
+        result = RemoteColumn(self._design, sql, nodes, vec=va and vb, lgl=lgl)
+        # Name a centered column once. Later group means can then read it
+        # without repeating the arithmetic or retaining every earlier lookup.
+        if op == "-" and nb and nb[-1].id.startswith("__xtx_grp"):
+            return result.compute()
+        return result
 
     def _unary(self, f: Any) -> "RemoteColumn":
         return RemoteColumn(self._design, [f(s) for s in self._sql], self._nodes, vec=self._vec)
 
-    @record
     def __add__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):  # (`col + D`: the design gives its columns)
             return NotImplemented
@@ -581,7 +561,6 @@ class RemoteColumn:
     def __radd__(self, o: Any) -> "RemoteColumn":
         return self._binary("+", o, self)
 
-    @record
     def __sub__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):  # (`col - D`: the design gives its columns)
             return NotImplemented
@@ -590,7 +569,6 @@ class RemoteColumn:
     def __rsub__(self, o: Any) -> "RemoteColumn":
         return self._binary("-", o, self)
 
-    @record
     def __mul__(self, o: Any) -> "RemoteColumn":
         from ._remote_groups import RemoteGroups
 
@@ -601,7 +579,6 @@ class RemoteColumn:
     def __rmul__(self, o: Any) -> "RemoteColumn":
         return self._binary("*", o, self)
 
-    @record
     def __truediv__(self, o: Any) -> "RemoteColumn":
         if _is_design(o):
             return NotImplemented
@@ -610,7 +587,6 @@ class RemoteColumn:
     def __rtruediv__(self, o: Any) -> "RemoteColumn":
         return self._binary("/", o, self)
 
-    @record
     def __pow__(self, o: Any) -> "RemoteColumn":
         return self._binary("**", self, o)
 
@@ -631,7 +607,6 @@ class RemoteColumn:
         if o._design is not self._design:
             self._operand(o)  # (the error)
 
-    @record
     def __matmul__(self, o: Any) -> Any:
         """The products of the n x k matrix of the values, as numpy computes them: ``Z @ b`` (b a vector of k
         numbers, or a k x m matrix) is a lazy column; ``y @ x`` and ``y @ Z``, y a vector, are y'x and y'Z, one
@@ -807,7 +782,6 @@ class RemoteColumnT:
     def __repr__(self) -> str:
         return "Transpose of " + repr(self._column)
 
-    @record
     def __matmul__(self, o: Any) -> np.ndarray:
         """Z'X, k x m (Z'y, k values), in one query: ``o`` columns of the same design, or the design (scaled or
         not).  A missing value in a column makes its products NaN, as in numpy."""
@@ -850,36 +824,36 @@ def _products(x: RemoteColumn, y: RemoteColumn | None = None) -> np.ndarray:
     # Only exact expressions from the design filter are known present.
     present = {f"({a.sql})" for a in D._vars if a.kind == "numeric"}
     one = f"({_sql_double(1)})"  # (the intercept, in design_columns())
-    counts = [nd for nd in z._nodes if nd.count_group is not None]
     row = D._query(_core.sql_text("products", z._relation(" ".join(z._sql)), D._filter, z._sql,
-                                  [2 if e == one else e in present for e in original], 0 if y is None else k,
-                                  [nd.id for nd in counts]))
+                                  [2 if e == one else e in present for e in original], 0 if y is None else k, []))
     D._remember_n(row["n"].iloc[0])
-    for i, nd in enumerate(counts):
-        nd.count_group._size = int(row[f"g{i + 1}"].iloc[0])
     out = _row_gram(row, k, None if y is None else len(right))
     if rows is not None or cols is not None:
         return out[np.ix_(rows if rows is not None else range(k), cols if cols is not None else range(out.shape[1]))]
     return out
 
 
-@record
 def column_stack(tup: Any) -> Any:
-    """Columns side by side: :func:`numpy.column_stack` for remote columns.
+    """Place columns side by side, preserving the structure of local designs.
 
-    With a :class:`RemoteColumn` or a remote design (scaled or not) in ``tup``, all must be columns of the same
-    design: the result is a lazy column with the columns of each, in order, and nothing is read.  Without one, this
-    is ``np.column_stack(tup)``, which gives a design in memory by its dense matrix.  (A function rather than
-    ``np.column_stack`` itself, which would read the values.)
+    With a local design, numeric vectors and matrices become numeric blocks.
+    Factor encodings and their membership arrays remain separate. Row indexes
+    must agree when supplied. The result has no source data or formula.
+    The input arrays can share storage, as with :func:`from_array`. Use
+    ``np.column_stack`` to request an ordinary dense matrix.
+
+    With a :class:`RemoteColumn` or remote design, all inputs must be
+    columns of the same remote design. The result is a lazy column and
+    nothing is read. For arrays alone this is ``np.column_stack(tup)``.
 
     Parameters
     ----------
-    tup : sequence of RemoteColumn, RemoteDesign, RemoteScaled, or of array_like
-        Vectors, matrix columns and designs.
+    tup : sequence of columns, designs or array_like
+        Vectors, matrices and designs in output order.
 
     Returns
     -------
-    RemoteColumn or numpy.ndarray
+    Design, DesignColumns, RemoteColumn or numpy.ndarray
 
     Examples
     --------
@@ -905,7 +879,9 @@ def column_stack(tup: Any) -> Any:
 
     xs = [unwrap(x) for x in tup]
     if not any(isinstance(x, RemoteColumn) or _is_design(x) for x in xs):
-        return np.column_stack(xs)
+        from ._blocks import _column_stack
+
+        return _column_stack(xs)
     # Repeated designs share their factor projection and its column names.
     projected = {}
     cols = []

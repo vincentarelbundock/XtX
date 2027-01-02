@@ -22,7 +22,7 @@ old <- options(xtx.threads = 1L)
 for (x in list(D, M)) {
     if (!is.matrix(x)) XtX:::xtx_struct_ok(x) # (the cache of its checks refers to the variables)
     before <- length(serialize(x, NULL))
-    first <- design_fuse({
+    first <- local({
         predictor <- x %*% b + off
         list(gradient = crossprod(x, w * (predictor - y)), hessian = crossprod(x, w * x), eta = predictor)
     })

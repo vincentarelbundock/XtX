@@ -12,7 +12,7 @@ on the dense matrix. The designs come from
   1e12. ``qr()`` is held to a Householder QR and to the rule of ``lm()`` for the rank;
 - rare sizes (``Rare``): thousands of levels, interactions of about 30 variables, rows at the edge of a block.
 
-Other tests compare several operations in one ``design_fuse()`` block with the same calls one by one, change a table
+Other tests compare random programs on structured and dense designs, change a table
 after the design was made (an error or the right number, never another number), and use two designs of one connection
 in two threads.
 
@@ -496,9 +496,8 @@ def operations(case, obj, X, A):
 
         def sel(a, b):
             P, ca = _unsub(obj[:, a])
-            _, cb = _unsub(obj[:, b])
-            full = np.arange(P.p)
-            return _gram_sel(P, full if ca is None else ca, None, full if cb is None else cb)
+            Q, cb = _unsub(obj[:, b])
+            return _gram_sel(P, ca, Q, cb)
 
         with np.errstate(all="ignore"):
             close(obj[:, I].crossprod(), mm(XI.T, XI), mm(AI.T, AI), tol, "D[:, I].crossprod()")
@@ -728,7 +727,7 @@ def test_rare_sizes(seed):
 
 
 # ---------------------------------------------------------------------------
-# Several operations in one design_fuse() block, against the same calls outside of it
+# Compare random programs on structured, scaled and difference designs to dense storage
 # ---------------------------------------------------------------------------
 
 # The steps of a random program: a name, how to write the step, the kinds of its arguments, the kind of its value (r: one
@@ -803,7 +802,7 @@ class Program:
             taken = takes
             try:
                 value = fun(designs[which], *[values[i] for i in args])
-            except Exception:  # (not possible outside of a block either)
+            except Exception:  # incompatible shapes or operation for this design
                 continue
             if np.isfinite(np.asarray(value)).all() and np.abs(np.asarray(value)).max(initial=0) < 1e8:
                 values.append(value)
@@ -811,7 +810,6 @@ class Program:
                 self.names.append(f"v{len(self.steps)}")
                 self.kinds.append(gives)
                 self.labels.append(f"{self.names[-1]} = " + label.format(*[self.names[i] for i in args], D=which))
-        self.lift = rng.random() < 0.7  # (the inputs are part of the block)
         self.outputs = {i for i in range(4, len(values)) if rng.random() < 0.7}
 
     def designs(self, data):
@@ -825,24 +823,22 @@ class Program:
         return [r.normal(size=n), r.uniform(0.1, 1, n), b, c]
 
     def check(self, data, kept):
-        """The outputs of the steps `kept` (numbers in self.names), inside a block and outside."""
+        """The outputs of the steps `kept` (numbers in self.names), structured and dense."""
         designs = self.designs(data)
         inputs = self.inputs(designs)
 
-        def run(values):
+        def run(values, designs):
             for i, (fun, which, args) in enumerate(self.steps, 4):
                 values.append(fun(designs[which], *[values[j] for j in args]) if i in kept else None)
             return values
 
-        one, wanted = run(list(inputs)), sorted(self.outputs & kept)
-        with XtX.design_fuse() as out:
-            values = run([out.input(v) for v in inputs] if self.lift else list(inputs))
-            out.output(**{self.names[i]: values[i] for i in wanted})
+        one, wanted = run(list(inputs), designs), sorted(self.outputs & kept)
+        values = run(list(inputs), {k: XtX.from_array(np.asarray(D)) for k, D in designs.items()})
         for i in wanted:
-            a, b = np.asarray(one[i], dtype=float), np.asarray(out[self.names[i]], dtype=float)
-            assert a.shape == b.shape, f"{self.names[i]}: shape {b.shape} in the block, {a.shape} outside"
+            a, b = np.asarray(one[i], dtype=float), np.asarray(values[i], dtype=float)
+            assert a.shape == b.shape, f"{self.names[i]}: shape {b.shape} on dense, {a.shape} on original"
             err = np.abs(a - b).max(initial=0)
-            assert err <= 1e-7 * (1 + np.abs(a).max(initial=0)), f"{self.names[i]}: error {err:.3g} in the block"
+            assert err <= 1e-7 * (1 + np.abs(a).max(initial=0)), f"{self.names[i]}: error {err:.3g} on dense"
 
     def without(self, kept, i):
         """The steps `kept` without the step i and those that use its value."""
@@ -854,11 +850,11 @@ class Program:
 
     def text(self, kept):
         outputs = ", ".join(self.names[i] for i in sorted(self.outputs & set(kept)))
-        return "; ".join(self.labels[i - 4] for i in sorted(kept)) + f"; output {outputs}" + ("; y, w, b, c by out.input()" if self.lift else "")
+        return "; ".join(self.labels[i - 4] for i in sorted(kept)) + f"; output {outputs}"
 
 
 @pytest.mark.parametrize("seed", seeds(40, 250))
-def test_fused_operations(seed):
+def test_program_operations(seed):
     case = Blocks(seed) if seed % 2 else Case(seed)
     if case.info["mag"] != 1 or case.na == "ignore":  # (the test of the products has them)
         case.data["x"], case.na = np.random.default_rng(seed).normal(size=len(case.data)), "drop"
@@ -869,7 +865,7 @@ def test_fused_operations(seed):
         def failure(kept):
             try:
                 program.check(case.data, kept)
-            except Exception as e:  # noqa: BLE001 (each step works outside of the block)
+            except Exception as e:  # noqa: BLE001 (each step worked with the original storage)
                 return f"{type(e).__name__}: {e}"
 
         if failure(kept):
@@ -916,7 +912,7 @@ def by_id(column, rows):
 
 def requests(mode, D, X, rows):
     """Operations on a remote design D, whose dense matrix is X and whose data are `rows`: the name of each, a function
-    that asks for its value, one that checks the value, and whether design_fuse() can take it."""
+    that asks for its value, one that checks the value, and whether to repeat it in the shared connection checks."""
     obj = D
     if mode == "scaled":
         obj, X = D.column("z - 1.5") * D, (rows["z"].to_numpy() - 1.5)[:, None] * X
@@ -1015,14 +1011,9 @@ def remote_check(case, kind):
                     attempt(f"{kind}, {mode} / {what}", ask, check_value)
                 together = [a for a in asked if a[3]]
                 together = {f"v{i}": together[j] for i, j in enumerate(rng.integers(0, len(together), 6))}  # (some twice)
-                form = str(rng.choice(["with", "functions"]))
-                if form == "with":
-                    with XtX.design_fuse() as out:
-                        out.output(**{v: ask() for v, (_, ask, _, _) in together.items()})
-                else:
-                    out = XtX.design_fuse(**{v: ask for v, (_, ask, _, _) in together.items()})
+                out = {v: ask() for v, (_, ask, _, _) in together.items()}
                 for v, (what, _, check_value, _) in together.items():
-                    attempt(f"{kind}, {mode}, design_fuse ({form}) / {what}", lambda v=v: out[v], check_value)
+                    attempt(f"{kind}, {mode}, repeated calls / {what}", lambda v=v: out[v], check_value)
         return failures
 
     def again(data, where):
@@ -1173,14 +1164,12 @@ def test_threads_with_one_connection(seed):
                     except Exception as e:  # noqa: BLE001
                         failures.append(f"design {which} / {name}: {type(e).__name__}: {e}".splitlines()[0])
 
-        with XtX.design_fuse() as out:  # (a block belongs to its thread: the others compute at once)
-            threads = [threading.Thread(target=contextvars.copy_context().run, args=(work, i)) for i in range(2)]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
-            out.output(xtx=asked[0][0][1]())
-        asked[0][0][2](out["xtx"])
+        threads = [threading.Thread(target=contextvars.copy_context().run, args=(work, i)) for i in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        asked[0][0][2](asked[0][0][1]())
     if failures:
         failures.sort(key=lambda f: "AssertionError" not in f)  # (wrong numbers first)
         pytest.fail(f"{len(failures)} failure(s) in two threads, {case.describe().splitlines()[0]}\n" + "\n".join(failures[:4]), pytrace=False)

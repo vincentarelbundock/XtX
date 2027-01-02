@@ -1,5 +1,45 @@
 # XtX 0.0.1.8
 
+* **Breaking change**. `design_fuse()` and `design_compute()` are gone.
+  Use ordinary calls for individual operations. For repeated calculations,
+  pass a function to `design_prepare()`, or use `design_compile()` to bind
+  it to several datasets. `design_explain(step, outputs = NULL)` inspects
+  the bound function without running a database query.
+* `design_blocks()` builds a local design from numeric vectors, factor
+  codes or a `design_groups()` grouping. Use the same grouping for
+  indicators, contrasts and interactions without expanding the factors.
+* `design_own(X, fixed = list())` takes a local snapshot that multiple
+  prepared functions can share. This avoids copying a borrowed matrix
+  at every binding.
+* Local grouped sums, means and indicator products share the same
+  arithmetic checks, including on selected columns. A group containing
+  `2^60, 1, -2^60` now sums to 1. Group labels and order are preserved.
+  Database arithmetic depends on the database engine.
+* In local sums and means, `design_statistic(D, weights = w)` evaluates
+  a dot product with the weights. Explicitly scaling the rows first
+  rounds each scaled entry, which can change the result after cancellation.
+* Local cross-products of selected columns, grouped products and
+  Gram diagonals use the same arithmetic checks as full products.
+* Dense formula matrices match the values and attributes of
+  `stats::model.matrix()` in memory, including signed zeros and the
+  distinction between `NA` and `NaN`. Attribute storage order and the
+  internal encoding of missing values can differ.
+* Internal layouts have changed. Recreate saved designs, groupings and
+  compiled functions from earlier versions before reusing them.
+* Local and remote QR check the encodings of interaction terms before
+  centering. A local factorization shares private design columns and
+  copies borrowed values.
+* `cbind()` can add numeric columns to a local design while retaining
+  factor codes, contrasts and the order of repeated column selections.
+  The result supports weighted products. `tcrossprod()` rejects unused
+  arguments.
+* Prepared functions share identical reductions across output names.
+  Local products can reuse level lookups and sums for factor interactions.
+* The default thread count follows changes in the processor count
+  reported by OpenMP.
+* Use `by` for grouped results and `then` for cross-products of grouped
+  sums or scores. Use `design_groups(D, "g", lazy = TRUE)` to keep group
+  calculations in the database.
 * **Breaking change**: `design_matrix(fit)` and `design_matrix(fit, newdata = )` accept
   only the classes of models listed in `?design_parts`, each tested against its
   own `model.matrix()` and `predict()`. Any other model is an error, also with
@@ -31,10 +71,10 @@
 * `na.action` is honoured with a formula, as in `model.frame()`, in memory and on
   a database. It was ignored: with `na.fail`, rows with missing values were
   dropped. Without it, `getOption("na.action")` applies, as in `model.matrix()`.
-* `rbind()` of designs gives the matrix of their rows, as `cbind()` does of their
-  columns; it gave a matrix of internal pieces. `anyNA()` and `is.na()` see the
+* `rbind()` of designs gives the matrix of their rows. It previously
+  returned a matrix of internal pieces. `anyNA()` and `is.na()` see the
   missing values of a design, and `cbind()`, `rbind()` and `mean()` read the values of
-  a grouped statistic that `design_fuse()` or `lazy = TRUE` has deferred.
+  a grouped statistic deferred by `lazy = TRUE`.
 * A factor made by hand with codes outside its levels gives missing values in
   `as.matrix()` of a design, as in its products; memory beside the contrasts was read.
 * A rewording of `model.matrix.default()` in a new version of R no longer turns
@@ -43,9 +83,6 @@
 * Loading the package takes a third of the time; the first design does that work.
 * Products of a design made from a matrix no longer copy it: `D %*% b` is several times
   faster, and `quadratic_diagonal()` up to twice as fast.
-* A `design_fuse()` block takes less time in memory: the gradient of a loss alone, as
-  `crossprod(D, plogis(D %*% b) - y)`, half as much on 100,000 rows, and a block of
-  1,000 rows up to a third less. A repeated expression is computed once.
 * Sums of millions of rows lose fewer digits: the error of `X'X`, `X'y` and sums by
   group of 1e7 rows was up to 9e-11, and is now 2e-14.
 * Products take a logical vector or matrix as 0 and 1, as in base R:
@@ -61,27 +98,9 @@
   (`D[, j] %*% b`, 15 times) are faster on large data.
 * A matrix term with attributes (`I(ns(x, 6))`), a labelled variable or a factor with
   contrasts no longer makes the design copy every other variable of the data (#25).
-* An expression in a `design_fuse({ })` block has the same value as outside of
-  it. `s[["x"]] <- 0` was ignored, `names(s)`, `is.na(s)`, `is.numeric(s)`,
-  `isTRUE(sum(z) > 0)`, `identical()` and `c()` answered about an internal
-  object, and `if`, `ifelse()`, `order()`, `data.frame()`, `qr()` and many
-  others stopped. A function that XtX does not know now gets ordinary values.
-  Functions of other packages no longer defer their operations: their results
-  are the same, with more queries. A block can contain another block. An argument
-  of a function that nothing uses is not evaluated, as elsewhere in R, and a
-  function that the block returns finds the values that it needs.
 * `crossprod(D, E)`, with `E` a copy of the design `D` whose variables were changed
   (`E$vars$x <- z`), uses the new values. It returned `crossprod(D)`.
-* A matrix of one column with a value per row scales a design, `exp(D %*% b) * D`, also
-  outside a `design_fuse()` block. It was an error there, and only there.
-* In `design_fuse(a = , b = )`, an expression no longer depends on those beside
-  it. Two operations on a new design with `poly()`, `scale()`, `ns()` or `bs()`
-  on a table of 2,000 rows or more stopped with "promise already under
-  evaluation", and a warning, a block or contrasts of one expression could
-  reach another.
-* When the database stops a query of `design_fuse()` (an interrupt, a timeout, a
-  lost connection), the operations that share it are no longer sent again one by
-  one.
+* A matrix of one column with a value per row scales a design, `exp(D %*% b) * D`.
 * `qr()` is as accurate as `lm()` on badly conditioned designs, in memory and in
   a database: nearly collinear columns, powers of a variable, times in seconds
   since 1970. The standard errors from `qr.R()` could be off by 1e-6 to 40%
@@ -129,10 +148,6 @@
   a string of R, sends its value with the condition, as does `x %in% ids` for up
   to 1000 values. The whole table was read and written back (18 times slower with
   500,000 rows and 35 columns).
-* On DuckDB, `design_fuse()` computes `crossprod(N, N / d)`, with `N` the sums
-  of weights by pair of groups, in R from `N`, instead of by a join in the
-  database: up to 20 times faster with many groups, but 2 times slower with 200
-  by 50 groups and 2 million rows.
 * In a session whose locale is not UTF-8, such as `LC_ALL=C`, text with accents
   in an expression on a database matches the rows, and a table whose name has
   accents is found. Products were 0, without a warning.
@@ -191,9 +206,6 @@
 * `factor(x)` and `as.factor(x)` in the formula of a remote design have the levels of
   `model.matrix()` when a value occurs only in rows left out for a missing
   value of another variable.
-* Inside a transaction, `design_fuse()` reports the error of the database, and
-  not that the transaction is aborted.
-* `design_fuse()` computes `e * D[, j]` for a vector `e` made in the block.
 * In SQLite, the square root of a negative number drops the row, as in the
   other databases. It was an error with RSQLite.
 * The designs of Parquet files share one private DuckDB. Each used to start
@@ -221,20 +233,14 @@
   one of them. With 100,000 rows and one variable of `~ x + z + f` changed, they
   take less than half of the time. The results are the same up to rounding.
 * The options `xtx.remote_compress` and `xtx.remote_compress_ratio`, off by
-  default, are gone. Compress a block explicitly with
-  `design_fuse(compress = TRUE)`. `xtx.remote_compress_max` still limits the
-  number of distinct rows there and in `design_reduce(compress = TRUE)`.
+  default, are gone. `xtx.remote_compress_max` still limits the
+  number of distinct rows in `design_reduce(compress = TRUE)`.
 * A lazy statistic by group that is joined to the rows, such as the means of
   `x - g %*% design_statistic(x, "mean", by = g)`, checks its key once per
   group and no longer once per row. Every statistic now reports a missing key
   by the name of its variable.
 * Remote `crossprod(D, Y)` skips the unused response crossproducts. Wide
-  queries respect database column limits and `design_fuse()` checks the
-  combined group size before merging scans.
-* `design_fuse()` no longer slows down products of designs with many factors:
-  it sends the statements of the separate calls where merging them would compute
-  sums that nobody needs. `design_explain()` shows these statements, also for a
-  design whose levels were already read.
+  queries respect database column limits.
 * Remote products of designs with several factors group the rows once by all of
   them when they have at most 10,000 cells together, and add up the cells.
   `crossprod()` with five factors of four levels is 1.5 to 5 times as fast on
@@ -257,8 +263,7 @@
   `DECIMAL`, no longer merge groups or repeat the rows of
   `x - g %*% design_statistic(x, "mean", by = g)`. The levels of such a key are
   strings with all the digits. A `TIME` column can be a key too.
-* A missing group key is an error for every statistic, and for the sparse
-  products of `design_fuse()`, which dropped its rows, with one message.
+* A missing group key is an error for every statistic.
   Remote sums and means used to give it a row named `NA`, with a warning.
 * `design_statistic(with(D, y), "sum")` and `"mean"` work on a table without
   rows, and `"nobs"` by group on a connection with `bigint = "integer64"`.
@@ -298,7 +303,6 @@
   value computed in R now selects rows in `D[i, ]`.
   `nchar()` and other functions with no SQL translation no longer return
   numbers unrelated to the data.
-* `plogis()` works on remote columns inside `design_fuse()`.
 * A DuckDB view that draws a sample or calls a random function is now an
   error for a remote design, because each product would read other rows. So is
   a product that counts another number of rows than an earlier one.
@@ -306,7 +310,6 @@
   found" instead of an error of the SQL parser.
 * DuckDB and SQLite now distinguish text factor levels and named group keys
   by value even when the source column has case-insensitive collation.
-* `design_fuse(xtx = crossprod(D), means = design_statistic(D, "mean", by = g), ...)` computes any named operations with fewer scans of a database: those on the same rows share a query, in which each sum appears once. An expression can use the results of earlier ones by name, such as `b = solve(xtx, xty)`.
 * `design_statistic(x, "mean", by = g)` of remote columns is one query instead of two, 10 to 20% faster on 10 million rows.
 * `design_matrix(formula, con, table = )` accepts DBI connections to
   PostgreSQL, MySQL, MariaDB, SQLite, Spark, Trino, Athena and BigQuery, in
@@ -333,16 +336,13 @@
   a remote result. It used to return a meaningless list for a design in
   memory. `cbind()` of a grouping is now an error.
 * `D - Z` and `D + Z` accept columns, such as `D - g %*% means`.
-* Write related operations inside `design_fuse()`. It shares weighted
-  crossproducts, multiple responses and paired predictions with
-  `quadratic_diagonal()`. Use `gram_diagonal()` for column sums of squares.
-  These operations replace `design_products()`.
+* Use `gram_diagonal()` for column sums of squares and ordinary
+  cross-products in place of `design_products()`.
 * `gram_operator()` caches the layout of a local design across weight
   changes. Set `cells = FALSE` on the operator to disable cross-factor
-  summaries. The separate `design_prepare()` step has been removed.
-* Write loss and derivative expressions inside `design_fuse()` for tiled
-  evaluation. For custom batch functions, use `design_reduce()`. The
-  `row_kernel()` and product loss callback interfaces have been removed.
+  summaries.
+* Use `design_reduce()` for custom batch functions. The `row_kernel()`
+  and product loss callback interfaces have been removed.
 * For differences of predictions, use `quadratic_diagonal(D1 - D0, V)`
   in place of `bilinear_diagonal()`.
 * `crossprod(D, weights = w)` is exactly symmetric for weights near `1e200`, and
@@ -392,9 +392,8 @@ By default, XtX uses no more threads than the CPU limit of a container allows (L
 # XtX 0.0.1
 
 * First release.
-* `design_matrix()` builds model matrices identical, bit for bit, to those
-  of `stats::model.matrix()`, with a multi-threaded fill and reusable plans
-  for new data.
+* `design_matrix()` builds model matrices matching `stats::model.matrix()`,
+  with a multi-threaded fill and reusable plans for new data.
 * Products with the design without forming the dense matrix: `%*%`,
   `crossprod()`, `colSums()`, `augmented_gram()`, `gram_diagonal()`,
   `quadratic_diagonal()`, `bilinear_diagonal()`, and QR decompositions with

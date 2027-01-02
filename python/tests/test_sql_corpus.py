@@ -12,7 +12,7 @@ import pytest
 from _frames import design_matrix, duckdb
 
 import XtX
-from XtX import _core, _fuse
+from XtX import _core
 
 CORPUS = Path(__file__).resolve().parents[2] / "r" / "inst" / "sql-corpus"
 if not CORPUS.exists():
@@ -44,40 +44,6 @@ def rows(res):
         except ValueError:
             return str(v)
     return sorted(tuple(map(cell, r)) for r in res)
-
-
-# xtx_sql_fuse(), xtx_sql_fusible(): a statement and its part of a shared one hold the same rows
-
-def groups():
-    out = []
-    for x in lines("fuse.txt"):
-        if x.startswith("= "):
-            n, what = x[2:].split(" | ")
-            out.append(pytest.param(int(n), levels := [], sql := [], id=what))
-        elif x.startswith("levels"):
-            levels += map(int, x.split()[1:])
-        else:
-            sql.append(x)
-    return out
-
-
-@pytest.mark.parametrize("n, levels, sql", groups())
-def test_fused_is_alone(con, n, levels, sql):
-    shared, parts = _core.sql_fuse(sql, [levels] * len(sql))
-    assert sum(q is not None for q in shared) == n, shared
-    for q, part in zip(sql, parts):
-        if part is not None:
-            alone = con.execute(q).df()
-            got = _fuse._part(con.execute(shared[part[0]]).df(), *part[1:])
-            assert list(got.columns) == list(alone.columns)
-            assert rows(got.itertuples(index=False)) == rows(alone.itertuples(index=False)), shared[part[0]]
-
-
-@pytest.mark.parametrize("why, sql", cases("refuse.txt"))
-def test_fusible(why, sql):
-    assert bool(_core.sql_fusible(sql)) == (why == "ok")
-    # the check of a scan at the time it is queued reads only its base: the fusion must refuse the rest
-    assert (_core.sql_fuse([sql, sql], [[], []])[1] != [None, None]) == (why == "ok")
 
 
 # the hosts: a request gives what it gives in memory

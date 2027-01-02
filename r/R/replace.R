@@ -37,12 +37,16 @@
 #'           unname(predict(fit, transform(d, a = 0.5))))
 #' @noRd
 design_replace <- function(x, values) {
+    vars <- if (inherits(x, "xtx_matrix")) xtx_vars(x)
+    ## Never dispatch a replacement method on the private frame.
+    frame_class <- attr(vars, "class")
+    if (!is.null(frame_class)) vars <- unclass(vars)
     if (
         !inherits(x, "xtx_matrix") ||
             xtx_is_comb(x) ||
             identical(x$path, "dense") ||
-            !is.list(x$vars) ||
-            is.null(names(x$vars))
+            !is.list(vars) ||
+            is.null(names(vars))
     ) {
         stop("`x` must be a design in memory from design_matrix().", call. = FALSE)
     }
@@ -57,28 +61,37 @@ design_replace <- function(x, values) {
     if (is.null(nms) || !all(nzchar(nms)) || anyDuplicated(nms)) {
         stop("The new values must be named, once each, by variables of the design.", call. = FALSE)
     }
-    bad <- setdiff(nms, names(x$vars))
+    bad <- setdiff(nms, names(vars))
     if (length(bad)) {
         stop(
             sprintf(
                 "Not a variable of the design: %s (its variables: %s).",
                 paste0("\"", bad, "\"", collapse = ", "),
-                paste0("\"", names(x$vars), "\"", collapse = ", ")
+                paste0("\"", names(vars), "\"", collapse = ", ")
             ),
             call. = FALSE
         )
     }
     n <- x$n
-    vars <- x$vars
+    encoded <- xtx_layout(x)$nlevs[match(nms, names(vars))] > 0L
+    for (nm in nms[encoded]) {
+        ## Raw integer membership may have been recoded. A factor carries
+        ## the domain needed to check the replacement against the layout.
+        if (!is.factor(vars[[nm]]) && !is.logical(vars[[nm]])) {
+            stop("Rebuild the block with its new codes using design_blocks().", call. = FALSE)
+        }
+    }
     for (nm in nms) {
         vars[[nm]] <- xtx_replace_var(vars[[nm]], vals[[nm]], n, nm)
     }
-    out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = x$setup, path = x$path)
-    ## (the scans of the variables of x, if x was checked: those of the
-    ## variables not replaced are not redone, see xtx_struct_ok())
-    if (is.environment(x$cache)) {
-        out$cache$struct_scan <- x$cache$struct_scan
-    }
+    attr(vars, "class") <- frame_class
+    out <- xtx_new_design(xtx_design_terms(x), vars, x$contrasts, setup = .subset2(x, "setup"), path = x$path,
+                          owned = xtx_frame_owner(x), n = n)
+    ## Only the symbolic change of basis survives a replacement. Each
+    ## design computes its own shift and owns its own centered rows.
+    proofs <- xtx_layout_cache(x)$center_closed
+    if (!is.null(proofs)) out$cache$center_closed <- proofs
+    out$alignment <- xtx_row_alignment(x)
     for (f in c("training_terms", "frame_terms", "plan", "data_inputs")) {
         if (!is.null(x[[f]])) out[[f]] <- x[[f]]
     }
@@ -103,7 +116,7 @@ terms.xtx_remote <- function(x, ...) xtx_design_terms(x)
 xtx_replace_var <- function(old, new, n, nm) {
     what <- function(msg) stop(sprintf("The new value of \"%s\" %s.", nm, msg), call. = FALSE)
     if (is.factor(old)) {
-        if (!is.factor(new) || !identical(levels(new), levels(old)) || !identical(class(new), class(old))) {
+        if (!is.factor(new) || !identical(levels(new), attr(old, "levels")) || !identical(class(new), class(old))) {
             what("must be a factor with the levels and class of the variable")
         }
         if (length(new) == 1L && n != 1L) {
@@ -115,6 +128,7 @@ xtx_replace_var <- function(old, new, n, nm) {
         attr(new, "contrasts") <- attr(old, "contrasts")
         return(new)
     }
+    old <- xtx_method_input(old)
     if (!is.numeric(old)) {
         what("cannot be replaced: only numeric variables and factors can")
     }

@@ -44,19 +44,19 @@ for (threads in c(1L, 4L)) {
         ref <- list(value = sum(w * (log1p(exp(eta)) - y * eta)), gradient = crossprod(X, d1),
                     hessian = H, scores = rowsum(X * d1, by), diag_hessian = diag(H),
                     xtwx = crossprod(X, v * X), xty = crossprod(X, y), diag_xvxt = unname(rowSums((X %*% V) * X)))
-        ans <- design_fuse({
+        ans <- local({
             e <- x %*% b + off
             m <- plogis(e)
             g <- w * (m - y)
             h <- w * m * (1 - m)
-            H <- if (is.matrix(x)) crossprod(x, as.vector(h) * x) else crossprod(x, weights = h)
+            H <- crossprod(x, x * as.vector(h))
             list(value = sum(w * (log1p(exp(e)) - y * e)), gradient = crossprod(x, g),
                  hessian = H, scores = design_statistic(x, "sum", by = by, weights = g),
                  diag_hessian = gram_diagonal(x, h), xtwx = crossprod(x, v * x),
                  xty = crossprod(x, y), diag_xvxt = quadratic_diagonal(x, V))
         })
         expect_equal(ans, ref, tolerance = 1e-10, info = paste(i, threads))
-        step <- design_fuse({
+        step <- local({
             e <- x %*% b + off
             m <- plogis(e)
             list(value = sum(w * (log1p(exp(e)) - y * e)), gradient = crossprod(x, w * (m - y)))
@@ -76,7 +76,7 @@ for (by in list(sample(c(5L, -3L, 9L), n, TRUE), sample(c(.5, 0, 1e9), n, TRUE),
                 sample(c("b", "a", "\u00e9"), n, TRUE), factor(sample(c("b", "a"), n, TRUE), levels = c("z", "b", "a")),
                 sample(c(TRUE, FALSE), n, TRUE), as.Date("2020-01-01") + sample(0:3, n, TRUE),
                 c(rep(2, n - 2L), 1, 3))) {
-    out <- design_fuse({
+    out <- local({
         r <- D %*% b - y
         list(gradient = crossprod(D, r), scores = design_statistic(D, "sum", by = by, weights = r))
     })
@@ -90,11 +90,11 @@ y <- rnorm(300)
 D <- design_matrix(~ x + z + f, d)
 X <- as.matrix(D)
 b <- c(.1, .2, .3e-60, .4, .5)
-expect_equal(design_fuse({list(gradient = crossprod(D, D %*% b - y), hessian = crossprod(D))}),
+expect_equal(list(gradient = crossprod(D, D %*% b - y), hessian = crossprod(D)),
              list(gradient = crossprod(X, X %*% b - y), hessian = crossprod(X)))
 for (bad in c(NaN, Inf)) {
     d$x[7] <- bad
     E <- design_matrix(~ x + f, model.frame(~ x + f, d, na.action = na.pass))
     # The column left out is the one with the bad entry.
-    expect_true(is.finite(design_fuse({sum((E[, c(1L, 3L)] %*% c(1, 1) - y)^2)})))
+    expect_true(is.finite(sum((E[, c(1L, 3L)] %*% c(1, 1) - y)^2)))
 }

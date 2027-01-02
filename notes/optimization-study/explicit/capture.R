@@ -1,4 +1,4 @@
-src <- readLines("website/benchmarks/dev/dbreg.R")
+src <- readLines("notes/optimization-study/dbreg.R")
 eval(parse(text=src[seq_len(grep("^benchmark <-",src)-1)]))
 con <- DBI::dbConnect(duckdb::duckdb())
 DBI::dbExecute(con,"SET threads=1")

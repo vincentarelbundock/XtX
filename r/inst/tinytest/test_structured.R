@@ -62,10 +62,10 @@ D3 <- design_matrix(y ~ x * f, data.frame(x = c(1, 2, 3, 4), f = gl(2, 2), y = 1
 expect_true(XtX:::xtx_struct_ok(D3))
 X3 <- as.matrix(D3)
 w <- c(1, NA, 2, 3)
-expect_identical(is.na(crossprod(D3, w * D3)), is.na(crossprod(X3, w * X3)))
-expect_identical(is.na(crossprod(D3, w)), is.na(crossprod(X3, w)))
+expect_identical(crossprod(D3, w * D3), crossprod(X3, w * X3))
+expect_identical(crossprod(D3, w), crossprod(X3, w))
 s <- c(1, Inf, 1, 1)
-expect_identical(unname(is.nan((s * D3) %*% c(1, 1, 1, 1))), unname(is.nan((s * X3) %*% c(1, 1, 1, 1))))
+expect_true(same_numbers((s * D3) %*% rep(1, 4), (s * X3) %*% rep(1, 4)))
 
 # the option turns the structured kernels off
 expect_false(rows_only(XtX:::xtx_struct_ok(D3)))
@@ -227,7 +227,7 @@ for (n in c(30, 400)) {
             B <- matrix(rnorm(2 * ncol(X)), ncol(X))
             expect_true(close_to(D %*% B, X %*% B), info = paste(info, "mult"))
             expect_true(close_to(design_statistic(D, "sum", by = g), rowsum(X, g)), info = paste(info, "group sums"))
-            gs <- XtX:::xtx_p_colsums_groups(w * D, list(XtX:::xtx_c_codes(g, 5L)))[[1L]]
+            gs <- design_statistic(w * D, "sum", by = g)
             expect_true(close_to(gs, rowsum(w * X, g)), info = paste(info, "structured group sums"))
             expect_true(close_to(quadratic_diagonal(D, diag(ncol(X))), rowSums(X^2)), info = paste(info, "quad"))
         }
@@ -243,13 +243,14 @@ Y <- cbind(d$y, d$z)
 w <- rep(c(-1, 0, 2), 40L)
 for (fo in list(~ m * x, ~ f1 * f2 + f1 * f3 + f2 * (m + x))) {
     D <- design_matrix(fo, d)
-    A <- cbind(model.matrix(fo, d), Y)
+    A <- model.matrix(fo, d)
     expect_true(XtX:::xtx_struct_ok(D))
-    expect_true(close_to(XtX:::xtx_struct_gram(D, w, Y), crossprod(A, w * A)))
+    expect_true(close_to(crossprod(D, D * w), crossprod(A, w * A)))
+    expect_true(close_to(crossprod(D, w * Y), crossprod(A, w * Y)))
 }
 
 # ---- the range of the values of a variable (range_scan() in
-# core/structured.c: chunks of 4096 values, four chains): xtx_safe_product()
+# core/structured.c: chunks of 4096 values, four chains): xtx_safe_scale()
 # against the test value by value, at every position of a chunk and of a
 # chain, and xtx_struct_ok() on designs whose variables leave the bounds at
 # one row
@@ -257,7 +258,7 @@ in_range_ref <- function(x, lo, hi) all(is.finite(x) & abs(x) <= hi & (x == 0 | 
 set.seed(77)
 for (n in c(0L, 1L, 3L, 4L, 5L, 4095L, 4096L, 4097L, 8191L, 8200L, 12289L)) {
     x <- rnorm(n)
-    expect_identical(XtX:::xtx_safe_product(x), in_range_ref(x, 1e-100, 1e100), info = paste("n =", n))
+    expect_identical(XtX:::xtx_safe_scale(x), in_range_ref(x, 1e-50, 1e50), info = paste("n =", n))
     if (n == 0L) {
         next
     }
@@ -265,21 +266,21 @@ for (n in c(0L, 1L, 3L, 4L, 5L, 4095L, 4096L, 4097L, 8191L, 8200L, 12289L)) {
         if (pos < 1L) {
             next
         }
-        for (bad in c(Inf, -Inf, NaN, NA, 1e101, -1e101, 1e-101, -1e-101, 0)) {
+        for (bad in c(Inf, -Inf, NaN, NA, 1e51, -1e51, 1e-51, -1e-51, 0)) {
             xb <- x
             xb[pos] <- bad
             expect_identical(
-                XtX:::xtx_safe_product(xb),
-                in_range_ref(xb, 1e-100, 1e100),
+                XtX:::xtx_safe_scale(xb),
+                in_range_ref(xb, 1e-50, 1e50),
                 info = paste("n =", n, "pos =", pos, "value =", bad)
             )
         }
     }
 }
-expect_true(XtX:::xtx_safe_product(numeric(5)))
-# (not the limits 1e-100 and 1e100 themselves: R reads them with another last
+expect_true(XtX:::xtx_safe_scale(numeric(5)))
+# (not the limits 1e-50 and 1e50 themselves: R reads them with another last
 # bit than the C compiler where long double is a double, as on Apple silicon)
-expect_true(XtX:::xtx_safe_product(c(0, 1.01e-100, -0.99e100)))
+expect_true(XtX:::xtx_safe_scale(c(0, 1.01e-50, -0.99e50)))
 n <- 9000L
 ds <- data.frame(y = rnorm(n), x = rnorm(n), z = rnorm(n))
 expect_true(XtX:::xtx_struct_ok(design_matrix(y ~ x + z, ds)))
@@ -333,8 +334,8 @@ expect_true(close_to(design_statistic(D, "sum", by = ds$f), rowsum(X, ds$f)))
 # The scan of a numeric variable (range_scan() in src/structured.c, with
 # SSE2 vectors of two values in four chains, then scalar chains for the
 # rest of each chunk of 4096): the smallest non-zero and the largest
-# absolute value, 1 for either when there is none, or nothing when a value
-# is not finite. design_matrix() scans when it builds a design. Checked
+# absolute value (1 for either when there is none), and the signed range.
+# The scan stores no bounds for nonfinite inputs. The first structured operation scans the design. Checked
 # against R at every position of a vector, a chain and a chunk.
 scan_ref <- function(x) {
     if (!all(is.finite(x))) {
@@ -342,15 +343,15 @@ scan_ref <- function(x) {
     }
     a <- abs(x)
     nz <- a[a > 0]
-    c(if (length(nz)) min(nz) else 1, if (any(a > 0)) max(a) else 1)
+    c(if (length(nz)) min(nz) else 1, if (any(a > 0)) max(a) else 1, range(x))
 }
 # (rows with NA or NaN leave the model frame, so values are given by
-# within(), which scans the variable it replaces, on a design of as many
-# rows)
+# within() on a design of as many rows)
+cached_scans <- function(D) .Call(XtX:::C_xtx_struct_scans, D)
 scan_of <- function(vals) {
     D <- within(design_matrix(~x, data.frame(x = as.numeric(seq_along(vals)))), x <- vals)
     XtX:::xtx_struct_ok(D)
-    D$cache$struct_scan[[2L]][[which(names(D$vars) == "x")]]
+    cached_scans(D)[[1L]]
 }
 set.seed(78)
 for (n in c(1L, 2L, 7L, 8L, 9L, 15L, 16L, 17L, 4095L, 4096L, 4097L, 4103L, 8200L)) {
@@ -364,15 +365,125 @@ for (n in c(1L, 2L, 7L, 8L, 9L, 15L, 16L, 17L, 4095L, 4096L, 4097L, 4103L, 8200L
         }
     }
 }
-expect_identical(scan_of(numeric(20)), c(1, 1))
-expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200))
+expect_identical(scan_of(numeric(20)), c(1, 1, 0, 0))
+expect_identical(scan_of(rep(-3, 20)), c(3, 3, -3, -3))
+expect_identical(scan_of(rep(c(-3, 3), 10)), c(3, 3, -3, 3))
+expect_identical(scan_of(c(numeric(19), -3e-200)), c(3e-200, 3e-200, -3e-200, 0))
 # design_matrix() does not scan a design: its first structured operation does
 D <- design_matrix(~x, data.frame(x = c(numeric(19), -3e-200)))
-expect_true(is.null(D$cache$struct_scan))
+expect_identical(cached_scans(D), list(NULL))
 invisible(crossprod(D))
-expect_true(is.null(D$cache$struct_scan)) # numeric Gram needs no range scan
+expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200, -3e-200, 0))
 invisible(XtX:::xtx_struct_ok(D))
-expect_identical(D$cache$struct_scan[[2L]][[1L]], c(3e-200, 3e-200))
+expect_identical(cached_scans(D)[[1L]], c(3e-200, 3e-200, -3e-200, 0))
+# Neither a restored frame nor its public cache can vouch for its range.
+restored <- unserialize(serialize(D, NULL))
+restored$cache$struct_ok <- TRUE
+expect_true(is.null(cached_scans(restored)))
+expect_false(XtX:::xtx_struct_ok(restored))
+expect_true(is.null(cached_scans(restored)))
+old_setup <- append(D$setup, list(rhs_response = -1L), after = 6L)
+expect_error(.Call(XtX:::C_xtx_seal_layout, old_setup), "Obsolete XtX design format")
+
+# An immutable schema is compiled on demand and reused with fresh rows.
+# Binding must not retain an unused response or the model-frame attributes.
+layout_bytes <- function(x) .Call(XtX:::C_xtx_layout_bytes, x)
+ds <- data.frame(y = 21:26, x = c(0, 1, 2, 3, 4, 5), f = gl(3, 2))
+typed <- design_matrix(y ~ x * f, ds)
+expect_identical(layout_bytes(typed), 0)
+expect_identical(as.matrix(typed), model.matrix(y ~ x * f, ds))
+expect_true(layout_bytes(typed) > 0)
+replaced <- design_replace(typed, list(x = -ds$x))
+expect_identical(.subset2(replaced, "setup"), .subset2(typed, "setup"))
+expect_identical(as.matrix(replaced), model.matrix(y ~ x * f, transform(ds, x = -x)))
+expect_identical(as.matrix(typed), model.matrix(y ~ x * f, ds))
+reloaded <- unserialize(serialize(typed, NULL))
+expect_identical(layout_bytes(reloaded), 0)
+expect_identical(as.matrix(reloaded), model.matrix(y ~ x * f, ds))
+expect_identical(layout_bytes(reloaded), layout_bytes(typed))
+captured <- XtX:::xtx_own_design(typed)$design
+expect_identical(dim(captured$vars[[1L]]), c(nrow(ds), 0L))
+expect_null(attributes(captured$vars))
+expect_equal(unname(crossprod(captured)), unname(crossprod(model.matrix(y ~ x * f, ds))))
+
+# A failed first compilation never becomes the cached template.
+local({
+    invalid <- unclass(typed)
+    setup <- typed$setup
+    setup$assign[1L] <- 1L
+    invalid$setup <- .Call(XtX:::C_xtx_seal_layout, setup)
+    for (attempt in 1:2) {
+        expect_error(.Call(XtX:::C_xtx_fill, invalid, NULL, 1L), "terms of its columns")
+        expect_identical(layout_bytes(invalid), 0)
+    }
+})
+
+# Even a custom contrast returning a compact map does not retain a
+# reference to a caller's buffer.
+local({
+    old <- options(xtx.implicit_contrasts = FALSE)
+    on.exit(options(old))
+    frame <- data.frame(f = gl(3L, 2L))
+    map <- structure(c(-1L, 0L, 1L), class = "xtx_cmap", ncol = 2L,
+                     colnames = c("2", "3"), levels = levels(frame$f))
+    contrasts <- function(x, contrasts) map
+    setup <- .Call(XtX:::C_xtx_setup, terms(~ f), frame, environment())
+    expect_identical(setup$contr1[[1L]], map)
+    expect_false(.Call(XtX:::C_xtx_same_storage, list(map), setup$contr1))
+})
+
+# Deliberately mutate private metadata by reference. A changed frame can
+# match the edited width and still be too short for the template.
+if (requireNamespace("data.table", quietly = TRUE)) local({
+    old <- options(xtx.implicit_contrasts = TRUE)
+    on.exit(options(old))
+    fill <- function(x) .Call(XtX:::C_xtx_fill, x, NULL, 1L)
+    frame <- data.frame(x = 1:6, f = gl(3L, 2L))
+    frame$m <- matrix(1:12, 6L)
+    a <- design_matrix(~ x + m, frame)
+    invisible(fill(a))
+    widths <- XtX:::xtx_layout(a)$columns
+    holder <- structure(list(v = widths), class = "data.frame", row.names = 1:2)
+    data.table::set(holder, i = 2L, j = "v", value = 1L)
+    a$vars <- list(frame$x, frame$m[, 1L])
+    expect_error(fill(a), "compiled variable dimensions")
+    expect_error(.Call(XtX:::C_xtx_struct_info, a), "compiled variable dimensions")
+
+    b <- design_matrix(~ f, frame)
+    invisible(fill(b))
+    data.table::setattr(XtX:::xtx_layout(b)$contr1[[1L]], "ncol", 1L)
+    expect_error(fill(b), "contrast")
+
+    c <- design_matrix(~ f, frame, contrasts.arg = list(f = "contr.sum"))
+    invisible(fill(c))
+    m <- XtX:::xtx_layout(c)$contr1[[1L]]
+    data.table::setattr(m, "dimnames", NULL)
+    data.table::setattr(m, "dim", rev(dim(m)))
+    expect_error(fill(c), "contrast")
+})
+
+# The intercept and f each contribute one cell, m and m:f each
+# contribute two. Structural queries do not validate individual values.
+local({
+    frame <- data.frame(f = gl(3L, 2L))
+    frame$m <- matrix(1:12, 6L)
+    x <- design_matrix(~ m * f, frame)
+    expect_true(XtX:::kernel_ok(x))
+    expect_true(layout_bytes(x) > 0)
+    expect_identical(.Call(XtX:::C_xtx_struct_info, x), 6)
+    expect_identical(cached_scans(x), list(NULL, NULL))
+    expect_identical(.Call(XtX:::C_xtx_struct_info, x[integer(), ]), 6)
+})
+
+# Keep the owned vector scan when a neighbouring matrix is borrowed.
+dm <- data.frame(x = c(1, -2, 0, 3))
+dm$m <- matrix(c(1, 4, 2, 3, 5, 8, 7, 6), 4)
+mixed <- design_matrix(~ x + m, dm)
+expect_true(XtX:::xtx_struct_ok(mixed))
+expect_identical(cached_scans(mixed), list(c(1, 3, -2, 3), NULL))
+owned <- XtX:::xtx_own_design(mixed)$design
+expect_identical(cached_scans(owned), list(c(1, 3, -2, 3), c(1, 8, 1, 8)))
+expect_identical(cached_scans(mixed), list(c(1, 3, -2, 3), NULL))
 
 # Above the bound on the tables of X'X, products with vectors, sums and
 # diagonals keep the tables of each term: two factors with many levels
@@ -386,6 +497,14 @@ D <- design_matrix(~ x + f + g, dl)
 X <- unname(as.matrix(D))
 expect_false(XtX:::xtx_struct_ok(D))
 expect_true(XtX:::xtx_struct_ok(D, sums = TRUE))
+# Binding a row program needs safe individual terms. It cannot upgrade
+# a sums-only verdict to permission to build every pair table.
+bound <- XtX:::xtx_own_design(D)$design
+expect_true(XtX:::xtx_row_layout_ok(bound))
+expect_false(XtX:::xtx_struct_ok(bound))
+expect_identical(cached_scans(bound), cached_scans(D))
+score <- design_prepare(function(X, y) list(score = crossprod(X, y)), D, coefficients = NULL, rows = "y")
+expect_equal(score(y = dl$x)$score, drop(crossprod(X, dl$x)))
 expect_false(XtX:::xtx_struct_ok(design_matrix(~ f:g, dl), sums = TRUE))
 expect_false(XtX:::xtx_struct_ok(design_matrix(~ x + f, dl, contrasts.arg = list(f = "contr.sum")), sums = TRUE))
 expect_equal(unname(crossprod(D, dl$x)), crossprod(X, dl$x))

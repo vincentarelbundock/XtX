@@ -21,7 +21,7 @@ def _is_number(x: Any) -> bool:
 
 
 def _max_threads() -> int:
-    """The available threads: the processors or OpenMP's maximum, capped by OMP_THREAD_LIMIT; one in a forked process."""
+    """The available threads: the processors reported by OpenMP or the configured team size, capped by OMP_THREAD_LIMIT; one in a forked process."""
     return _core.max_threads()
 
 
@@ -37,7 +37,9 @@ def _resolve_threads(n: float) -> int:
 def n_threads() -> int:
     """The number of threads in use (by default, the core's choice)."""
     cur = _STATE["threads"]
-    return _core.threads(math.nan, _max_threads()) if cur is None else _resolve_threads(cur)
+    # options() already resolved the count. A fork can still lower the cap.
+    limit = _max_threads()
+    return _core.threads(math.nan, limit) if cur is None else min(cur, limit)
 
 
 def _non_negative(x: Any, what: str) -> int | float:
@@ -81,15 +83,18 @@ def options(**kwargs: Any) -> dict[str, Any]:
         count, 0 for all the available threads, or a fraction strictly
         between 0 and 1 of them (rounded up). The default is half of the
         available threads, rounded up, or fewer in a container with a smaller
-        CPU limit (Linux) unless ``OMP_NUM_THREADS`` is set. The available
-        threads are the processors, or ``OMP_NUM_THREADS`` when it is
-        set, capped by the environment variable
-        ``OMP_THREAD_LIMIT``; without OpenMP, or in a process forked from
-        the one that imported XtX, one. A larger count is capped.
-        ``XtX.options()["threads"]`` is the number in use. Results are the
-        same for a given number of threads, whatever the machine.
+        CPU limit (Linux) unless ``OMP_NUM_THREADS`` is set. Availability
+        follows the current processor count reported by OpenMP. When
+        ``OMP_NUM_THREADS`` is set, XtX uses the larger of that setting and
+        OpenMP's configured team size. ``OMP_THREAD_LIMIT`` caps both.
+        Without OpenMP or in a forked process, XtX uses one thread.
+        ``XtX.options()["threads"]`` is the number in use. Local sums and
+        products repeat for the same inputs, representation, build,
+        hardware, numerical libraries and thread settings. Changing any
+        of these can change rounding.
 
-        This is not the number of threads of SciPy's BLAS. While several
+        Sibling hardware threads can share a core. In a restricted job, set the
+        BLAS thread limit separately before starting Python. While several
         threads of XtX split the rows, the BLAS of SciPy's wheels
         (OpenBLAS, or Apple's Accelerate since macOS 15) is kept to one
         thread, then given back its threads. With one thread of XtX, it
@@ -99,7 +104,7 @@ def options(**kwargs: Any) -> dict[str, Any]:
         everything on one thread with OpenBLAS, also set the environment
         variable ``OPENBLAS_NUM_THREADS=1``.
     remote_compress_max : float
-        The most distinct rows that ``design_fuse(compress=True)`` and
+        The most distinct rows that ``design_cells()`` and
         ``design_reduce(compress=True)`` may have (default 1e6).
 
     Returns

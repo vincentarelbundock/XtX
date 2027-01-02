@@ -4,7 +4,7 @@
  *
  *  Row i of the dense matrix is the intercept followed, for each term, by
  *  the product of its components' columns (numeric columns and contrast
- *  columns), the first component varying fastest.  row_entries() lists
+ *  columns), the first component varying fastest.  xtx_row_entries() lists
  *  the columns of row i that can be non-zero, with their values: each value
  *  is computed with the multiplications of the host's dense fill, in its
  *  order, so that it equals the dense matrix's entry bit for bit.  The
@@ -38,8 +38,12 @@
 #include <float.h>
 #include <math.h>
 #include "xtx_core.h"
+#include "xtx_arithmetic.h"
 #ifdef _OPENMP
 #include <omp.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #endif
 
 #define SAFE_BOUND (DBL_MAX / 16)
@@ -65,18 +69,38 @@ int xtx_thread_id(void)
 #endif
 }
 
+long xtx_process_id(void)
+{
+#if defined(_OPENMP) && !defined(_WIN32)
+    return (long)getpid();
+#else
+    return 1;
+#endif
+}
+
 /* Not OpenMP's present maximum alone: a package that sets it to one for the
    whole process (mgcv::gam() does) must not undo a number that the user gave.
    The default of xtx_threads() follows it. */
-int xtx_max_threads(void)
+int xtx_max_threads(long owner)
 {
+    (void)owner;
     int most = 1;
 #ifdef _OPENMP
+    /* A fork inherits the OpenMP runtime without its workers. Also
+       constrain any BLAS using that runtime before querying its limits. */
+    if (owner != xtx_process_id()) {
+        omp_set_num_threads(1);
+        return 1;
+    }
     const char *set = getenv("OMP_NUM_THREADS");
     long given = set ? strtol(set, NULL, 10) : 0; /* (the first of a list: the outer level) */
-    if (given < 1 || given > INT_MAX) given = omp_get_num_procs();
-    most = omp_get_max_threads();
-    if (given > most) most = (int) given;
+    /* A launcher can narrow the CPU mask after OpenMP initializes.
+       Its team size can still reflect the old mask. */
+    if (given < 1 || given > INT_MAX) most = omp_get_num_procs();
+    else {
+        most = omp_get_max_threads();
+        if (given > most) most = (int) given;
+    }
 #endif
     const char *limit = getenv("OMP_THREAD_LIMIT");
     long m = limit ? strtol(limit, NULL, 10) : 0;
@@ -208,7 +232,8 @@ void xtx_reduce_batches(xtx_len n, int T, int partition, int unit, double work, 
        Keep the original block boundaries between workers either way. */
     xtx_len blocks = xtx_block_count(n, unit);
     if (T > 1) {
-        xtx_len longest = xtx_block_count(xtx_block_count(n, partition), T) * (partition / unit);
+        xtx_len longest = xtx_block_count(xtx_block_count(n, partition), T);
+        longest = xtx_block_count(longest*partition, unit);
         if (longest < blocks) blocks = longest;
     }
     xtx_len step = blocks;
@@ -325,7 +350,7 @@ typedef struct {
     int ncomp, off, count;
     double work;  /* what listing its entries visits, even on an all-zero row */
     int simple;   /* numeric components of one column each: one entry */
-    rcomp comp[SMAXC];
+    rcomp *comp;
 } rterm;
 
 struct xtx_rows {
@@ -393,21 +418,26 @@ static const xtx_crows *build_crows_map(const int *map, int nrc)
     return cr;
 }
 
+xtx_rows *xtx_rows_for_product(const sctx *S, int order, double na)
+{
+    xtx_rows *K = xtx_alloc(1,sizeof(*K));
+    *K = (xtx_rows){.design=*S,.n=S->n,.p=S->p,.nterm=S->nt,.order=order,.na=na};
+    return K;
+}
+
 xtx_rows *xtx_rows_new(const sctx *S, int order, double na)
 {
-    xtx_rows *K = (xtx_rows *) xtx_alloc(1, sizeof(xtx_rows));
-    K->design = *S;
-    K->n = S->n;
-    K->p = S->p;
-    K->order = order;
-    K->na = na;
-    K->nterm = S->nt;
-    K->scan_work = 0.0;
+    xtx_rows *K = xtx_rows_for_product(S,order,na);
     K->term = (rterm *) xtx_alloc(S->nt > 0 ? S->nt : 1, sizeof(rterm));
+    size_t count = 0;
+    for (int t = 0; t < S->nt; t++) count += S->t[t].nf + S->t[t].nn;
+    rcomp *components = xtx_alloc(count ? count : 1, sizeof(rcomp));
     for (int t = 0; t < S->nt; t++) {
 	const sterm *T = &S->t[t];
 	rterm *R = &K->term[t];
 	R->ncomp = T->nf + T->nn;
+	R->comp = components;
+	components += R->ncomp;
 	R->simple = !T->nf && T->nn > 0;
 	R->work = 1.0 + T->nf;
 	R->off = T->off;
@@ -574,7 +604,7 @@ static inline int term_entries(const xtx_rows *K, int t, xtx_len i, int force, i
 /* The columns of row i that can be non-zero, with their values, in
    increasing order of column; returns how many.  With `force`, every
    column.  cols and vals hold p entries. */
-static int row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
+int xtx_row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, double *vals)
 {
     int m = 0;
     for (int t = 0; t < K->nterm; t++) m += term_entries(K, t, i, force, cols + m, vals + m);
@@ -585,38 +615,56 @@ static int row_entries(const xtx_rows *K, xtx_len i, int force, int *cols, doubl
    Jacobians
    ------------------------------------------------------------------------ */
 
-void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, const double *s1, xtx_len ns1,
-		    const xtx_rows *d2, const double *s2, xtx_len ns2)
+static void check_scales(xtx_scales s, xtx_len n)
 {
-    J->d[0] = d1;
-    J->scalar[0] = s1 && ns1 == 1;
-    J->s[0] = s1;
-    J->nd = 1;
-    J->d[1] = NULL;
-    J->s[1] = NULL;
-    J->scalar[1] = 0;
-    if (d2) {
-	J->d[1] = d2;
-	J->scalar[1] = s2 && ns2 == 1;
-	J->s[1] = s2;
-	J->nd = 2;
-	if (d2->p != d1->p || d2->n != d1->n)
-	    xtx_error("the two designs must have the same dimensions");
+    if (s.count < 0 || (s.count && !s.items)) xtx_error("invalid scales");
+    for (int k = 0; k < s.count; k++) {
+        xtx_operand a = s.items[k];
+        if ((a.n != 1 && a.n != n) || (a.n && !a.v))
+            xtx_error("a scale needs one value or one per row");
     }
-    J->p = d1->p;
-    J->n = d1->n;
-    if (s1 && !J->scalar[0] && ns1 != J->n) xtx_error("'scale' must have one value per row");
-    if (J->nd == 2 && s2 && !J->scalar[1] && ns2 != J->n)
-	xtx_error("'scale2' must have one value per row");
 }
 
-typedef struct {
+void xtx_jrows_init(xtx_jrows *J, const xtx_rows *d1, xtx_scales s1,
+                    const xtx_rows *d2, xtx_scales s2, xtx_scales outer)
+{
+    if (d2 && (d2->p != d1->p || d2->n != d1->n))
+        xtx_error("the two designs must have the same dimensions");
+    if (!d2 && s2.count) xtx_error("scale without a second design");
+    check_scales(s1,d1->n);
+    check_scales(s2,d1->n);
+    check_scales(outer,d1->n);
+    *J = (xtx_jrows){.d={d1,d2}, .scale={s1,s2}, .outer=outer,
+                     .nd=d2 ? 2 : 1, .p=d1->p, .n=d1->n};
+}
+
+/* Force a full row when an implicit zero would meet a nonfinite
+   multiplier, even if a later multiplier is zero. */
+static inline int force_scales(xtx_scales s, xtx_len row)
+{
+    for (int j = 0; j < s.count; j++) {
+        xtx_operand a = s.items[j];
+        if (!isfinite(a.v[a.n == 1 ? 0 : row])) return 1;
+    }
+    return 0;
+}
+
+static inline void scale_entries(xtx_scales s, xtx_len row, double *v, int m)
+{
+    for (int j = 0; j < s.count; j++) {
+        xtx_operand a = s.items[j];
+        double w = a.v[a.n == 1 ? 0 : row];
+        for (int k = 0; k < m; k++) v[k] *= w;
+    }
+}
+
+typedef struct xtx_jwork {
+    const xtx_jrows *jac;
     int *cols;
     double *vals;
     int *where;   /* p entries, all -1 between calls */
     int *pcols;   /* the entries of the second design pending (p) */
     double *pvals;
-    int resume;   /* first unfinished outer product index of the current row */
     int aligned;  /* jac_aligned(), -1 before the first row */
 } scratch;
 
@@ -631,7 +679,6 @@ static scratch *alloc_scratch(int nthreads, int p, int nd)
 	S[t].pcols = NULL;
 	S[t].pvals = NULL;
 	S[t].aligned = -1;
-	S[t].resume = 0;
 	if (nd == 2) {
 	    S[t].where = (int *) xtx_alloc(p > 0 ? p : 1, sizeof(int));
 	    for (int j = 0; j < p; j++) S[t].where[j] = -1;
@@ -665,11 +712,9 @@ static int jac_aligned(const xtx_jrows *J)
    its entries in place, the matching entries of the second are added to
    them, and the others wait (pcols, pvals) to come after every entry of the
    first design, in the second design's order. */
-static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, double scale0,
-			       int f1, double scale1, scratch *S)
+static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, int f1, scratch *S)
 {
     const xtx_rows *d0 = J->d[0], *d1 = J->d[1];
-    const double *s0 = J->s[0], *s1 = J->s[1];
     int p = J->p, *cols = S->cols, *where = S->where;
     double *vals = S->vals;
     int *tc = cols + p;      /* the second design's term (the first takes at most p) */
@@ -677,13 +722,9 @@ static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, double sca
     int m = 0, pend = 0;
     for (int t = 0; t < d0->nterm; t++) {
 	int m1 = term_entries(d0, t, i, f0, cols + m, vals + m);
-	if (s0) {
-	    for (int u = m; u < m + m1; u++) vals[u] = scale0 * vals[u];
-	}
-	int m2 = term_entries(d1, t, i, f1, tc, tv);
-	if (s1) {
-	    for (int u = 0; u < m2; u++) tv[u] = scale1 * tv[u];
-	}
+        scale_entries(J->scale[0],i,vals+m,m1);
+        int m2 = term_entries(d1, t, i, f1, tc, tv);
+        scale_entries(J->scale[1],i,tv,m2);
 	if (m1 == 1 && m2 == 1 && cols[m] == tc[0]) {
 	    vals[m] = vals[m] + tv[0];
 	} else if (m2 > 0) {
@@ -715,37 +756,28 @@ static int jac_entries_aligned(const xtx_jrows *J, xtx_len i, int f0, double sca
 /* Row i of the Jacobian, each column at most once.  The value of a column
    present in both designs is s1 * x1 + s2 * x2, as in the dense Jacobian.
    A non-finite scale lists every column of that design (Inf * 0 is NaN). */
-static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
+static int combined_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
 {
     int *cols = S->cols;
     double *vals = S->vals;
-    const double *s0 = J->s[0];
-    double scale0 = s0 ? s0[J->scalar[0] ? 0 : i] : 1.0;
-    int f0 = force || !isfinite(scale0);
+    int f0 = force || force_scales(J->scale[0],i);
+    int f1 = force || force_scales(J->scale[1],i);
     if (J->nd == 2) {
-	if (S->aligned < 0) S->aligned = jac_aligned(J);
-	if (S->aligned) {
-	    const double *s1 = J->s[1];
-	    double scale1 = s1 ? s1[J->scalar[1] ? 0 : i] : 1.0;
-	    return jac_entries_aligned(J, i, f0, scale0, force || !isfinite(scale1), scale1, S);
-	}
+        if (S->aligned < 0) S->aligned = jac_aligned(J);
+        if (S->aligned) return jac_entries_aligned(J,i,f0,f1,S);
     }
-    int m = row_entries(J->d[0], i, f0, cols, vals);
-    if (s0) {
-	for (int u = 0; u < m; u++) vals[u] = scale0 * vals[u];
-    }
+    int m = xtx_row_entries(J->d[0],i,f0,cols,vals);
+    scale_entries(J->scale[0],i,vals,m);
     if (J->nd == 1) return m;
 
-    const double *s1 = J->s[1];
-    double scale1 = s1 ? s1[J->scalar[1] ? 0 : i] : 1.0;
-    int f1 = force || !isfinite(scale1);
     int *where = S->where;
     for (int u = 0; u < m; u++) where[cols[u]] = u;
-    int m2 = row_entries(J->d[1], i, f1, cols + m, vals + m);
+    int m2 = xtx_row_entries(J->d[1], i, f1, cols + m, vals + m);
+    scale_entries(J->scale[1],i,vals+m,m2);
     int out = m;
     for (int u = m; u < m + m2; u++) {
 	int c = cols[u];
-	double v = s1 ? scale1 * vals[u] : vals[u];
+	double v = vals[u];
 	if (where[c] >= 0) {
 	    vals[where[c]] = vals[where[c]] + v;
 	} else {
@@ -756,6 +788,56 @@ static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
     }
     for (int u = 0; u < out; u++) where[cols[u]] = -1;
     return out;
+}
+
+static int jac_entries(const xtx_jrows *J, xtx_len i, int force, scratch *S)
+{
+    int m = combined_entries(J,i,force || force_scales(J->outer,i),S);
+    scale_entries(J->outer,i,S->vals,m);
+    return m;
+}
+
+/* The physical reader can retain the parent width. Output panels and
+   all arithmetic see the requested columns only, including repeats. */
+typedef struct xtx_colsel {
+    int *start, *pos;
+    int width;
+    const double **sources;
+} colsel;
+
+static int select_entries(const colsel *, const int *, const double *, int, int *, double *);
+
+int xtx_jrows_width(const xtx_jrows *J)
+{
+    return J->selection ? J->selection->width : J->p;
+}
+
+xtx_jwork *xtx_jwork_new(const xtx_jrows *J)
+{
+    scratch *s = J->selection && J->selection->sources ? xtx_alloc(1,sizeof(*s))
+                                                        : alloc_scratch(1,J->p,J->nd);
+    s->jac = J;
+    return s;
+}
+
+int xtx_jwork_entries(xtx_jwork *s, xtx_len row, int force, int *cols, double *vals)
+{
+    if (s->jac->gather) row = s->jac->gather[row];
+    const colsel *c = s->jac->selection;
+    if (c && c->sources) {
+        for (int j = 0; j < c->width; j++) {
+            cols[j] = j;
+            vals[j] = c->sources[j] ? c->sources[j][row] : 1.0;
+        }
+        scale_entries(s->jac->scale[0],row,vals,c->width);
+        scale_entries(s->jac->outer,row,vals,c->width);
+        return c->width;
+    }
+    int m = jac_entries(s->jac,row,force,s);
+    if (c) return select_entries(c,s->cols,s->vals,m,cols,vals);
+    memcpy(cols,s->cols,(size_t)m*sizeof(*cols));
+    memcpy(vals,s->vals,(size_t)m*sizeof(*vals));
+    return m;
 }
 
 static inline xtx_len row_at(const int *rows, xtx_len r)
@@ -797,13 +879,6 @@ static double abs_max(const double *v, xtx_len len)
    bits, unless the zeros meet a NaN or an Inf. A term cancels when its
    values are the same bit for bit, finite and small enough that no product
    overflows, in rows whose two scales are finite and opposite. */
-
-/* Where each column of a design goes in a selection: the output positions
-   of column c are pos[start[c] .. start[c + 1] - 1] (none when it is not
-   selected; several when it is repeated). */
-typedef struct {
-    int *start, *pos;
-} colsel;
 
 typedef struct {
     const xtx_jrows *J;
@@ -917,17 +992,26 @@ static double opposite_scales(const xtx_jrows *J, const int *rows, xtx_len r0, i
     static const double one = 1.0;
     double buf[2][BLOCK];
     const double *s[2];
-    int step[2];
+    int step[2], opposite = 1;
     for (int d = 0; d < 2; d++) {
-	step[d] = J->s[d] && !J->scalar[d];
-	s[d] = step[d] ? rows_of(J->s[d], sizeof(double), rows, r0, m, buf[d]) : J->s[d] ? J->s[d] : &one;
+        /* Subtraction appends a sign without copying the vector.
+           Only a scalar sign can be removed without another rounding. */
+        xtx_scales sgn = J->scale[d];
+        if (sgn.count > 1) {
+            if (sgn.count != 2 || sgn.items[1].n != 1 || sgn.items[1].v[0] != -1.)
+                return INFINITY;
+            opposite ^= 1;
+        }
+        xtx_operand a = sgn.count ? sgn.items[0] : (xtx_operand){&one,1};
+        step[d] = a.n != 1;
+        s[d] = step[d] ? rows_of(a.v,sizeof(double),rows,r0,m,buf[d]) : a.v;
     }
     uint64_t a, b, other = 0;
     if (!step[0] && !step[1]) m = 1;
     for (int i = 0; i < m; i++) {
 	memcpy(&a, s[0] + i * step[0], sizeof(a));
 	memcpy(&b, s[1] + i * step[1], sizeof(b));
-	other |= a ^ b ^ (UINT64_C(1) << 63);
+	other |= a ^ b ^ ((uint64_t)opposite << 63);
     }
     /* Opposite scales have one absolute value: read the constant one, if any. */
     return other ? INFINITY : fmax(1.0, largest(s[step[0]], step[0] && step[1] ? m : 1));
@@ -1019,29 +1103,30 @@ static const xtx_rows *keep_terms(const xtx_rows *K, const char *need, int kept)
 }
 
 /* need[t]: does a product of the n rows of J need term t? It does when the
-   term has a column selected by C1 or C2 (NULL: every column) and does not
+   term has a column in the selection (NULL: every column) and does not
    cancel (see cancel_terms() for `times`). Returns how many it needs. */
-static int mark_needed(const xtx_jrows *J, const int *rows, xtx_len n, const colsel *C1, const colsel *C2,
+static int mark_needed(const xtx_jrows *J, const int *rows, xtx_len n, const colsel *C1,
 		       double times, int nthreads_req, char *need)
 {
     const xtx_rows *K = J->d[0];
     int same_columns = J->nd == 1 || jac_aligned(J), kept = 0;
     for (int t = 0; t < K->nterm; t++) {
 	int a = K->term[t].off, b = a + K->term[t].count;
-	need[t] = !same_columns || !C1 || C1->start[b] > C1->start[a] || (C2 && C2->start[b] > C2->start[a]);
+	need[t] = !same_columns || !C1 || C1->start[b] > C1->start[a];
     }
-    if (J->nd == 2 && same_columns && times < SAFE_BOUND) cancel_terms(J, rows, n, times, nthreads_req, need);
+    if (J->nd == 2 && same_columns && times < SAFE_BOUND && !J->outer.count)
+        cancel_terms(J, rows, n, times, nthreads_req, need);
     for (int t = 0; t < K->nterm; t++) kept += need[t];
     return kept;
 }
 
 /* J with these terms only, on the same columns. */
 static const xtx_jrows *needed_terms(const xtx_jrows *J, const int *rows, xtx_len n, const colsel *C1,
-				     const colsel *C2, double times, int nthreads_req)
+				     double times, int nthreads_req)
 {
     if (J->nd == 1 && !C1) return J;
     char *need = (char *) xtx_alloc(J->d[0]->nterm > 0 ? J->d[0]->nterm : 1, 1);
-    int kept = mark_needed(J, rows, n, C1, C2, times, nthreads_req, need);
+    int kept = mark_needed(J, rows, n, C1, times, nthreads_req, need);
     if (kept == J->d[0]->nterm) return J;
     xtx_jrows *R = (xtx_jrows *) xtx_alloc(1, sizeof(xtx_jrows));
     *R = *J;
@@ -1051,72 +1136,61 @@ static const xtx_jrows *needed_terms(const xtx_jrows *J, const int *rows, xtx_le
 
 int xtx_rows_needed(const xtx_jrows *J, double times, char *need)
 {
-    return mark_needed(J, NULL, J->n, NULL, NULL, times, 1, need);
+    return mark_needed(J, NULL, J->n, NULL, times, 1, need);
 }
 
-void xtx_rows_mult(const xtx_jrows *J, const int *rows, xtx_len n, const double *b, int K,
+/* Restore request order, including interleaved repeats. A different
+   order can overflow before a cancellation. */
+static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
+                         scratch *s, double *x)
+{
+    int m = jac_entries(J, i, 1, s);
+    for (int u = 0; u < m; u++) {
+        int h = s->cols[u];
+        double z = s->vals[u];
+        for (int j = C->start[h]; j < C->start[h + 1]; j++) x[C->pos[j]] = z;
+    }
+}
+
+static void project_rows(const xtx_jrows *J, const int *rows, xtx_len n, const double *b, int K,
 		   int nthreads_req, double *o)
 {
-    check_rows(rows, n, J->n);
-    int p = J->p;
-    int block = dense_block_rows(n, K);
-    xtx_len nblocks = xtx_block_count(n, block);
-    int nthreads = xtx_worker_count(nthreads_req, K == 1 ? n : nblocks);
-    /* a non-finite coefficient meets the zeros of the dense row (0 * Inf) */
-    int force = !xtx_core_all_finite(b, (xtx_len) p * K);
-    if (K == 1 && !rows && !force && J->nd == 1 && !J->s[0] &&
-        xtx_tiles_product(&J->d[0]->design,b,NULL,nthreads_req,o,NULL)) return;
-    if (!force) J = needed_terms(J, rows, n, NULL, NULL, ALONE, nthreads_req);
-    scratch *S = alloc_scratch(nthreads, p, J->nd);
-
-    if (K == 1) {
-	xtx_len i;
+    int p = xtx_jrows_width(J);
+    /* An infinite coefficient also multiplies the implicit zeros.
+       Keep all other rows and right-hand sides on checked arithmetic. */
+    int force = !xtx_core_all_finite(b,(xtx_len)p*K);
+    if (!J->selection && !force) J = needed_terms(J,rows,n,NULL,ALONE,nthreads_req);
+    /* Direct numeric selections need only the requested positions.
+       Other readers may stage a full parent row per source, plus the
+       second design's position map and pending columns. */
+    const colsel *sel = J->selection;
+    double entry = sizeof(int)+sizeof(double);
+    double bytes = sel ? p*entry : 0;
+    if (!sel || !sel->sources)
+        bytes += J->p*(J->nd*entry + (J->nd == 2 ? entry+sizeof(int) : 0));
+    int T = xtx_reduce_threads(nthreads_req,n,(double)n*p*K,bytes/sizeof(double));
+    scratch **workers = xtx_alloc(T,sizeof(*workers));
+    for (int t = 0; t < T; t++) workers[t] = xtx_jwork_new(J);
+    int *index = J->selection ? xtx_alloc((size_t)T*p,sizeof(*index)) : NULL;
+    double *value = J->selection ? xtx_alloc((size_t)T*p,sizeof(*value)) : NULL;
+    xtx_len i;
 #ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
-	for (i = 0; i < n; i++) {
-	    scratch *St = &S[xtx_thread_id()];
-	    int m = jac_entries(J, row_at(rows, i), force, St);
-	    double s = 0.0;
-	    for (int u = 0; u < m; u++) s += St->vals[u] * b[St->cols[u]];
-	    o[i] = s;
-	}
-	return;
-    }
-
-    /* Several columns: B transposed (K values per row of B, contiguous),
-       so that the loop over the columns of B runs over contiguous memory.
-       Each output value still sums its terms in the same order.  Rows are
-       computed in blocks and copied out column by column. */
-    double *bt = (double *) xtx_alloc((size_t) (p > 0 ? p : 1) * K, sizeof(double));
-    for (int k = 0; k < K; k++)
-	for (int c = 0; c < p; c++) bt[(size_t) c * K + k] = b[c + (xtx_len) k * p];
-    double *buf = (double *) xtx_alloc((size_t) nthreads * block * K, sizeof(double));
-
-    xtx_len blk;
-#ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
-#endif
-    for (blk = 0; blk < nblocks; blk++) {
-	int t = xtx_thread_id();
-	scratch *St = &S[t];
-	double *A = buf + (size_t) t * block * K;
-	xtx_len i0 = blk * block;
-	int nb = (int) (n - i0 < block ? n - i0 : block);
-	for (int r = 0; r < nb; r++) {
-	    double *acc = A + (size_t) r * K;
-	    for (int k = 0; k < K; k++) acc[k] = 0.0;
-	    int m = jac_entries(J, row_at(rows, i0 + r), force, St);
-	    for (int u = 0; u < m; u++) {
-		double v = St->vals[u];
-		const double *br = bt + (size_t) St->cols[u] * K;
-		for (int k = 0; k < K; k++) acc[k] += v * br[k];
-	    }
-	}
-	for (int k = 0; k < K; k++) {
-	    double *ok = o + i0 + (xtx_len) k * n;
-	    for (int r = 0; r < nb; r++) ok[r] = A[(size_t) r * K + k];
-	}
+    for (i = 0; i < n; i++) {
+        int t = xtx_thread_id();
+        scratch *s = workers[t];
+        int *c = index ? index + (xtx_len)t*p : s->cols;
+        double *x = value ? value + (xtx_len)t*p : s->vals;
+        xtx_len r = row_at(rows,i);
+        int m = J->selection ? xtx_jwork_entries(s,r,force,c,x) : jac_entries(J,r,force,s);
+        if (sel && !sel->sources && (force || any_nonfinite(x,m))) {
+            selected_row(J,sel,r,s,x);
+            for (int j = 0; j < p; j++) c[j] = j;
+            m = p;
+        }
+        for (int k = 0; k < K; k++)
+            o[i+n*k] = xtx_project_entries(m,c,x,b+(xtx_len)k*p,NULL);
     }
 }
 
@@ -1128,140 +1202,49 @@ static double jac_scan_work(const xtx_jrows *J)
     return JAC_ROW_COST + J->d[0]->scan_work + (J->nd == 2 ? J->d[1]->scan_work : 0.0);
 }
 
-/* Worker choice uses the scan cost already recorded in the terms.
-   Charge actual entries and products against the interrupt budget. */
-typedef xtx_len (*jac_batch_fn)(const void *ctx, int t, xtx_len start, xtx_len end,
-                                double budget, double *o);
-
-static void jac_reduce(xtx_len n, int T, xtx_len len, double *o,
-                       jac_batch_fn run, const void *ctx, int blas)
+/* A quadratic form that is not finite: the exact sum of its products. Only an
+   operand that is not finite follows the order of the host, where a projection
+   also meets the implicit zeros. A repeated column has a position for each copy. */
+double xtx_quad_exact(const int *c, const double *x, int d, xtx_len stride, const double *V, int p)
 {
-    double budget = xtx_check_interrupt ? REDUCTION_BUDGET : DBL_MAX;
-    double **acc = xtx_chunk_acc(o, T, len);
-    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
-    xtx_len *next = (xtx_len *) xtx_alloc(T, sizeof(xtx_len));
-    for (int t = 0; t < T; t++) next[t] = xtx_chunk_start(n, T, t, 1);
-    int first = 1;
-    for (;;) {
-        int t, more = 0;
-        int threads = blas && T > 1 ? xtx_blas_begin() : 0;
-#ifdef _OPENMP
-#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:more)
-#endif
-        for (t = 0; t < T; t++) {
-            xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
-            if (first && t > 0) xtx_zero(acc[t], len);
-            if (next[t] < end) {
-                xtx_len from = next[t];
-                next[t] = run(ctx, t, from, from + xtx_sums_room(&sums[t], end - from), budget, acc[t]);
-                xtx_sums_add(&sums[t], next[t] - from);
-            }
-            more |= next[t] < end;
-        }
-        if (blas && T > 1) xtx_blas_end(threads);
-        if (!more) break;
-        if (xtx_check_interrupt) xtx_check_interrupt();
-        first = 0;
+    xtx_exact sum = {0};
+    for (int t = 0; t < d; t++) {
+        const double *col = V+(xtx_len)(c ? c[t] : t)*p;
+        for (int j = 0; j < d; j++) xtx_exact_add(&sum,x[t*stride],x[j*stride],col[c ? c[j] : j]);
     }
-    for (int t = 0; t < T; t++) xtx_sums_end(&sums[t]);
-    xtx_combine(acc, T, len);
-}
-
-typedef struct {
-    const xtx_jrows *A;
-    const int *rows, *grp;
-    const double *w, *beta;
-    xtx_len n;
-    int K;
-    scratch *SA;
-} jac_reduction;
-
-/* Even one dense outer product can be expensive. Keep the offset
-   per worker so that it can resume the row after the next join. Only
-   exceptional rows need to enumerate their entries more than once. */
-static inline int product_end(int start, int m, double n)
-{
-    if (!xtx_check_interrupt || (double) (m - start) * n <= REDUCTION_BUDGET)
-        return m;
-    int step = (int) (REDUCTION_BUDGET / n);
-    return start + (step > 0 ? step : 1);
-}
-
-/* Rows i0 .. i1 - 1 of t(J) %*% W, added to o (p x (K * G)). */
-static xtx_len jac_crossprod_rows(const void *ctx, int t, xtx_len i0, xtx_len i1,
-                                  double budget, double *o)
-{
-    const jac_reduction *job = ctx;
-    const xtx_jrows *J = job->A;
-    const int *rows = job->rows, *grp = job->grp;
-    const double *w = job->w;
-    scratch *S = &job->SA[t];
-    xtx_len n = job->n, i;
-    int K = job->K, p = J->p;
-    double scan = jac_scan_work(J);
-    for (i = i0; i < i1 && budget > 0; i++) {
-        budget -= scan;
-        int g = 0;
-        if (grp) {
-            g = grp[i];
-            if (g == INT_MIN) continue;
-            g -= 1;
-        }
-        int force = 0;
-        for (int k = 0; k < K; k++)
-            if (!isfinite(w[i + (xtx_len) k * n])) force = 1;
-        int m = jac_entries(J, row_at(rows, i), force, S);
-        budget -= (K + 1.0) * m + K;
-        int end = product_end(S->resume, K, m + 1.0);
-        for (int k = S->resume; k < end; k++) {
-            double wik = w[i + (xtx_len) k * n];
-            double *ok = o + (xtx_len) (k + K * g) * p;
-            for (int u = 0; u < m; u++) ok[S->cols[u]] += S->vals[u] * wik;
-        }
-        if (end < K) { S->resume = end; return i; }
-        S->resume = 0;
+    if (!sum.invalid) return xtx_exact_value(&sum);
+    double ordinary = 0;
+    for (int j = 0; j < p; j++) {
+        int k = 0;
+        while (k < d && (c ? c[k] : k) != j) k++;
+        double z = xtx_project_exact(d,c,x,stride,V+(xtx_len)j*p,NULL);
+        ordinary += xtx_rounded_product(z,k < d ? x[k*stride] : 0.);
     }
-    return i;
+    return ordinary;
 }
 
-void xtx_rows_crossprod(const xtx_jrows *J, const int *rows, xtx_len n, const double *w, int K,
-			const int *grp, int G, int nthreads_req, double *o)
+/* The active columns are the only terms of both sums. */
+double xtx_quad_entries(const int *c, const double *x, int d, const double *V, int p)
 {
-    check_rows(rows, n, J->n);
-    int p = J->p;
-    if (grp) {
-	for (xtx_len i = 0; i < n; i++)
-	    if (grp[i] != INT_MIN && (grp[i] < 1 || grp[i] > G))
-		xtx_error("internal error: group code out of range");
+    double q = 0;
+    for (int t = 0; t < d; t++) {
+        const double *col = V+(xtx_len)c[t]*p;
+        double z = 0;
+        for (int j = 0; j < d; j++) z += x[j]*col[c[j]];
+        q += xtx_rounded_product(x[t],z);
     }
-    if (xtx_core_all_finite(w, n * K)) J = needed_terms(J, rows, n, NULL, NULL, ALONE, nthreads_req);
-    xtx_len len = (xtx_len) p * K * G;
-    xtx_clear_output(o, len);
-    int T = xtx_reduce_threads(nthreads_req, n, n * jac_scan_work(J) * K, (double) len);
-    jac_reduction job = { J, rows, grp, w, NULL, n, K, alloc_scratch(T, p, J->nd) };
-    jac_reduce(n, T, len, o, jac_crossprod_rows, &job, 0);
+    return isfinite(q) ? q : xtx_quad_exact(c,x,d,1,V,p);
 }
 
-/* x V x' for the entries (columns c, values x) of a row: each entry of z,
-   the projection of x on its column of V in double, like the matrix product
-   X V; the final sum in long double, like rowSums(). */
-static double quad_row(const int *c, const double *x, int m, const double *v, int p)
+void xtx_quad_panel(const double *X, int m, int p, const double *V, double *work, double *out)
 {
-    long double s = 0.0;
-    for (int t = 0; t < m; t++) {
-	const double *vt = v + (xtx_len) c[t] * p;
-	double acc = 0.0;
-	for (int u = 0; u < m; u++) acc += x[u] * vt[c[u]];
-	s += (long double) (x[t] * acc);
+    xtx_dgemm("N","N",m,p,p,1,X,m,V,p,0,work,m);
+    xtx_zero(out,m);
+    for (int j = 0; j < p; j++) {
+        const double *z = work+(xtx_len)j*m, *col = X+(xtx_len)j*m;
+        for (int i = 0; i < m; i++) out[i] += xtx_rounded_product(col[i],z[i]);
     }
-    return (double) s;
-}
-
-static double abs_sum(const double *v, int m)
-{
-    double s = 0.0;
-    for (int a = 0; a < m; a++) s += fabs(v[a]);
-    return s;
+    for (int i = 0; i < m; i++) if (!isfinite(out[i])) out[i] = xtx_quad_exact(NULL,X+i,p,m,V,p);
 }
 
 /* The tile dispatcher supplies worker-local scratch for one sparse
@@ -1270,42 +1253,8 @@ void xtx_rows_quad_block(const xtx_rows *K, xtx_len first, int m, const double *
                          int *cols, double *vals, double *out)
 {
     for (int i = 0; i < m; i++) {
-        int k = row_entries(K,first+i,0,cols,vals);
-        out[i] = quad_row(cols,vals,k,V,K->p);
-    }
-}
-
-static double entries_predict(const int *cols, const double *vals, int n, const double *b,
-                           const double *V, int p, double *xb)
-{
-    double sum = 0;
-    for (int j = 0; j < n; j++) sum += vals[j]*b[cols[j]];
-    *xb = sum;
-    return quad_row(cols,vals,n,V,p);
-}
-
-void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const double *v,
-                      int nthreads_req, double *o, const double *b, double *xb)
-{
-    check_rows(rows, n, J->n);
-    int p = J->p, nthreads = xtx_worker_count(nthreads_req, n);
-    double vmax = abs_max(v, (xtx_len) p * p);
-    if (xtx_core_all_finite(v, (xtx_len) p * p) && (!b || xtx_core_all_finite(b, p)))
-	J = needed_terms(J, rows, n, NULL, NULL, p * vmax, nthreads_req);
-    scratch *S = alloc_scratch(nthreads, p, J->nd);
-
-    xtx_len i;
-#ifdef _OPENMP
-#pragma omp parallel for if(nthreads > 1) num_threads(nthreads) schedule(static)
-#endif
-    for (i = 0; i < n; i++) {
-	scratch *St = &S[xtx_thread_id()];
-	xtx_len ri = row_at(rows, i);
-	int m = jac_entries(J, ri, 0, St);
-	if (!(abs_sum(St->vals, m) * vmax < SAFE_BOUND))
-	    m = jac_entries(J, ri, 1, St);   /* every column */
-	o[i] = b ? entries_predict(St->cols,St->vals,m,b,v,p,xb+i)
-                 : quad_row(St->cols, St->vals, m, v, p);
+        int k = xtx_row_entries(K,first+i,0,cols,vals);
+        out[i] = xtx_quad_entries(cols,vals,k,V,K->p);
     }
 }
 
@@ -1318,6 +1267,7 @@ void xtx_rows_predict(const xtx_jrows *J, const int *rows, xtx_len n, const doub
 
 struct xtx_sparse {
     const xtx_jrows *J;
+    const double *matrix; /* plain matrix term already in column order */
     int T;
     scratch *work;  /* both passes enumerate the same rows */
     int64_t *cnt;   /* T x p: chunk t's counts at cnt + t p, then its cursors */
@@ -1329,12 +1279,13 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
     int p = J->p;
     int T = xtx_reduce_threads(nthreads_req, n, n * jac_scan_work(J), p);
     if (p && T - 1 > n / p) T = 1 + (int) (n / p);
-    J = needed_terms(J, NULL, n, NULL, NULL, ALONE, nthreads_req);
+    J = needed_terms(J, NULL, n, NULL, ALONE, nthreads_req);
     xtx_sparse *P = (xtx_sparse *) xtx_alloc(1, sizeof(xtx_sparse));
     P->J = J;
+    P->matrix = J->nd == 1 && !J->scale[0].count && !J->outer.count ? xtx_matrix_view(&J->d[0]->design) : NULL;
     P->T = T;
     P->cnt = (int64_t *) xtx_alloc((size_t) T * (p > 0 ? p : 1), sizeof(int64_t));
-    P->work = alloc_scratch(T, p, J->nd);
+    P->work = P->matrix ? NULL : alloc_scratch(T, p, J->nd);
     int64_t *cnt = P->cnt;
 
     int t;
@@ -1343,10 +1294,19 @@ xtx_sparse *xtx_rows_sparse_count(const xtx_jrows *J, int nthreads_req, int64_t 
 #endif
     for (t = 0; t < T; t++) {
 	int64_t *c = cnt + (size_t) t * p;
+	xtx_len i0 = xtx_chunk_start(n, T, t, 1), i1 = xtx_chunk_start(n, T, t + 1, 1);
+	if (P->matrix) {
+	    for (int j = 0; j < p; j++) {
+		const double *x = P->matrix + j*n;
+		int64_t count = 0;
+		for (xtx_len i = i0; i < i1; i++) count += x[i] != 0;
+		c[j] = count;
+	    }
+	    continue;
+	}
 	scratch *St = &P->work[t];
 	for (int j = 0; j < p; j++) c[j] = 0;
-	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
-	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+	for (xtx_len i = i0; i < i1; i++) {
 	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++)
 		if (!(St->vals[u] == 0.0)) c[St->cols[u]]++;
@@ -1385,9 +1345,21 @@ void xtx_rows_sparse_fill(xtx_sparse *P, const int64_t *cp, int wide, void *ii, 
 #endif
     for (t = 0; t < T; t++) {
 	int64_t *next = cnt + (size_t) t * p;
+	xtx_len i0 = xtx_chunk_start(n, T, t, 1), i1 = xtx_chunk_start(n, T, t + 1, 1);
+	if (P->matrix) {
+	    for (int j = 0; j < p; j++) {
+		const double *x = P->matrix + j*n;
+		int64_t k = next[j];
+		for (xtx_len i = i0; i < i1; i++) if (x[i] != 0) {
+		    if (wide) i64[k] = (int64_t) i;
+		    else i32[k] = (int32_t) i;
+		    xx[k++] = x[i];
+		}
+	    }
+	    continue;
+	}
 	scratch *St = &P->work[t];
-	xtx_len i1 = xtx_chunk_start(n, T, t + 1, 1);
-	for (xtx_len i = xtx_chunk_start(n, T, t, 1); i < i1; i++) {
+	for (xtx_len i = i0; i < i1; i++) {
 	    int m = jac_entries(J, i, 0, St);
 	    for (int u = 0; u < m; u++) {
 		double v = St->vals[u];
@@ -1407,7 +1379,7 @@ int xtx_rows_dense(const xtx_jrows *J, int nthreads_req, double *o)
     int block = dense_block_rows(n, J->p);
     xtx_len nblocks = xtx_block_count(n, block);
     int p = J->p, nthreads = xtx_worker_count(nthreads_req, nblocks);
-    J = needed_terms(J, NULL, n, NULL, NULL, ALONE, nthreads_req);
+    J = needed_terms(J, NULL, n, NULL, ALONE, nthreads_req);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
     double *buf = (double *) xtx_alloc((size_t) nthreads * block * (p > 0 ? p : 1),
 				       sizeof(double));
@@ -1447,7 +1419,7 @@ int xtx_rows_dense(const xtx_jrows *J, int nthreads_req, double *o)
 double xtx_rows_entries_mean(const xtx_jrows *J, xtx_len k)
 {
     if (k > J->n) k = J->n;
-    J = needed_terms(J, NULL, J->n, NULL, NULL, ALONE, 1);
+    J = needed_terms(J, NULL, J->n, NULL, ALONE, 1);
     void *mark = xtx_mark();
     scratch *S = alloc_scratch(1, J->p, J->nd);
     double total = 0;
@@ -1460,7 +1432,7 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
 {
     xtx_len n = J->n;
     int p = J->p, nthreads = xtx_worker_count(nthreads_req, n);
-    J = needed_terms(J, NULL, n, NULL, NULL, ALONE, nthreads_req);
+    J = needed_terms(J, NULL, n, NULL, ALONE, nthreads_req);
     scratch *S = alloc_scratch(nthreads, p, J->nd);
 
     xtx_len i;
@@ -1474,154 +1446,86 @@ void xtx_rows_finite(const xtx_jrows *J, int nthreads_req, int *o)
     }
 }
 
-static inline int exceptional_weight(double w)
+static xtx_len jac_gram_reduce_rows(const xtx_jrows *J, const double *w,
+                                    const double *beta, int nrhs, scratch *S,
+                                    xtx_len r0, xtx_len r1, double budget, double *o)
 {
-    return fabs(w) > XTX_PRODUCT_HI || (w != 0 && fabs(w) < XTX_PRODUCT_LO);
-}
-
-static inline int exceptional_entry(double x)
-{
-    return fabs(x) > XTX_ENTRY_HI || (x != 0 && fabs(x) < XTX_ENTRY_LO);
-}
-
-/* Combine exponents before rounding a triple product when the first
-   multiplication would lose range. Keep the usual order otherwise. */
-static double weighted_entry(double w, double x, double y)
-{
-    if (!isfinite(w) || !isfinite(x) || !isfinite(y)) return (w * x) * y;
-    int a, b, c;
-    double u = frexp(w, &a), v = frexp(x, &b), t = frexp(y, &c);
-    return ldexp((u * v) * t, a + b + c);
-}
-
-/* Diagonal or matrix-vector reduction of the weighted Gram. Only a
-   non-finite weight meets the zero entries (0 * Inf); w x x is formed
-   without intermediate overflow or underflow when its magnitudes are
-   exceptional, as in selgram_rows(). */
-static xtx_len jac_gram_reduce_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
-                                    double budget, double *o)
-{
-    const jac_reduction *job = ctx;
-    const xtx_jrows *J = job->A;
-    const double *w = job->w, *beta = job->beta;
-    int nrhs = job->K;
-    scratch *S = &job->SA[t];
     double scan = jac_scan_work(J);
     xtx_len r;
     for (r = r0; r < r1 && budget > 0; r++) {
-        xtx_len i = row_at(job->rows, r);
+        xtx_len i = r;
         double wi = w ? w[r] : 1.0;
         int m = jac_entries(J, i, !isfinite(wi), S);
-        budget -= scan + (beta ? 2.0 * nrhs : 1.0) * m;
-	const int *c = S->cols;
-	const double *v = S->vals;
-	if (beta) {
-            /* List the row only once, then scatter its weighted dot
-               product directly into the coefficient accumulator. */
-            for (int h = 0; h < nrhs; h++) {
-                xtx_len offset = (xtx_len)h * J->p;
-                double dot = 0.0;
-                for (int u = 0; u < m; u++) dot += v[u] * beta[offset+c[u]];
-                dot *= wi;
-                if (!isfinite(dot) && m < J->p) m = jac_entries(J, i, 1, S);
-                for (int u = 0; u < m; u++) o[offset+c[u]] += dot * v[u];
-            }
-            continue;
+        budget -= scan + 2.0 * nrhs * m;
+        const int *c = S->cols;
+        const double *v = S->vals;
+        /* List the row only once, then scatter its weighted dot
+           product directly into the coefficient accumulator. */
+        for (int h = 0; h < nrhs; h++) {
+            xtx_len offset = (xtx_len)h * J->p;
+            double dot = 0.0;
+            for (int u = 0; u < m; u++) dot += v[u] * beta[offset+c[u]];
+            dot *= wi;
+            if (!isfinite(dot) && m < J->p) m = jac_entries(J, i, 1, S);
+            for (int u = 0; u < m; u++) o[offset+c[u]] += dot * v[u];
         }
-        if (!w) {
-	    for (int u = 0; u < m; u++) o[c[u]] += v[u] * v[u];
-	    continue;
-	}
-	int wexc = exceptional_weight(wi);
-	for (int u = 0; u < m; u++) {
-	    double x = v[u];
-	    if (wexc || exceptional_entry(x))
-		o[c[u]] += weighted_entry(wi, x, x);
-	    else
-		o[c[u]] += (wi * x) * x;
-	}
     }
     return r;
 }
 
-static void gram_reduce(const xtx_jrows *J, const int *rows, xtx_len n, const double *w, const double *beta, int nrhs,
-			int nthreads_req, double *o)
+void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
+                        int nrhs, int nthreads_req, double *o)
 {
-    check_rows(rows, n, J->n);
+    xtx_len n = J->n;
     int p = J->p;
-    if (beta && !rows && J->nd == 1 && !J->s[0]) {
+    if (J->nd == 1 && !J->scale[0].count && !J->outer.count) {
         const sctx *s = &J->d[0]->design;
         if (nrhs == 1 ? xtx_tiles_product(s,beta,w,nthreads_req,NULL,o)
                       : xtx_tiles_many(s,NULL,n,p,beta,w,nrhs,o)) return;
     }
     if (J->nd == 2 && (!w || xtx_core_all_finite(w, n)) &&
-	(!beta || xtx_core_all_finite(beta, (xtx_len) p * nrhs))) {
-	double times = beta ? p * abs_max(beta, (xtx_len) p * nrhs) * (w ? fmax(1.0, abs_max(w, n)) : 1.0) : ALONE;
-	J = needed_terms(J, rows, n, NULL, NULL, times, nthreads_req);
+        xtx_core_all_finite(beta, (xtx_len) p * nrhs)) {
+        double times = p * abs_max(beta, (xtx_len) p * nrhs) * (w ? fmax(1.0, abs_max(w, n)) : 1.0);
+        J = needed_terms(J, NULL, n, NULL, times, nthreads_req);
     }
     xtx_len len = (xtx_len)p * nrhs;
     xtx_clear_output(o, len);
     int T = xtx_reduce_threads(nthreads_req, n, n * jac_scan_work(J) * nrhs, (double) len);
-    jac_reduction job = { J, rows, NULL, w, beta, n, nrhs, alloc_scratch(T, p, J->nd) };
-    jac_reduce(n, T, len, o, jac_gram_reduce_rows, &job, 0);
-}
-
-void xtx_rows_gram_diag(const xtx_jrows *J, const int *rows, xtx_len n, const double *w,
-                        int nthreads_req, double *o)
-{
-    gram_reduce(J, rows, n, w, NULL, 1, nthreads_req, o);
-}
-
-
-void xtx_rows_gram_many(const xtx_jrows *J, const double *w, const double *beta,
-                        int nrhs, int nthreads_req, double *o)
-{
-    gram_reduce(J, NULL, J->n, w, beta, nrhs, nthreads_req, o);
-}
-
-static void mirror_gram(double *o, int p, int groups)
-{
-    xtx_len work = 0;
-    for (int g = 0; g < groups; g++) {
-        double *og = o + (xtx_len) p * p * g;
-        for (int j = 0; j < p; j++) {
-            for (int k = j + 1; k < p; k++)
-                og[k + (xtx_len) j * p] = og[j + (xtx_len) k * p];
-            work += p - j;
-            if (work >= XTX_OUTPUT_CHUNK && xtx_check_interrupt) {
-                xtx_check_interrupt();
-                work = 0;
+    scratch *S = alloc_scratch(T,p,J->nd);
+    /* Charge actual entries and products against the interrupt budget. */
+    double budget = xtx_check_interrupt ? REDUCTION_BUDGET : DBL_MAX;
+    double **acc = xtx_chunk_acc(o, T, len);
+    xtx_sums *sums = xtx_sums_new(n, T, JAC_ROW_COST, acc, len);
+    xtx_len *next = (xtx_len *) xtx_alloc(T, sizeof(xtx_len));
+    for (int t = 0; t < T; t++) next[t] = xtx_chunk_start(n, T, t, 1);
+    int first = 1;
+    for (;;) {
+        int t, more = 0;
+#ifdef _OPENMP
+#pragma omp parallel for if(T > 1) num_threads(T) schedule(static) reduction(|:more)
+#endif
+        for (t = 0; t < T; t++) {
+            xtx_len end = xtx_chunk_start(n, T, t + 1, 1);
+            if (first && t > 0) xtx_zero(acc[t], len);
+            if (next[t] < end) {
+                xtx_len from = next[t];
+                xtx_len limit = from + xtx_sums_room(&sums[t], end - from);
+                next[t] = jac_gram_reduce_rows(J,w,beta,nrhs,S+t,from,limit,budget,acc[t]);
+                xtx_sums_add(&sums[t], next[t] - from);
             }
+            more |= next[t] < end;
         }
+        if (!more) break;
+        if (xtx_check_interrupt) xtx_check_interrupt();
+        first = 0;
     }
-}
-
-/* ------------------------------------------------------------------------
-   Gram blocks of selected columns, optionally per group (Kata 3d4a, qxxc)
-   ------------------------------------------------------------------------ */
-
-/* Reduce rows in input order, then columns. In particular, never flatten
-   a repeated-column quadratic form into one sequence of additions. */
-void xtx_collapse(int p, const int *cols, int k, const double *b, int m,
-                  double *tmp, double *out)
-{
-    if (tmp && k != m) xtx_error("non-square quadratic form");
-    for (int i = 0; i < k; i++)
-        if (cols[i] < 0 || cols[i] >= p) xtx_error("column index out of range");
-    xtx_zero(out, (xtx_len) p * (tmp ? p : m));
-    for (int j = 0; j < m; j++) {
-        double *dst = out + (xtx_len) p * (tmp ? cols[j] : j);
-        double *v = tmp ? tmp : dst;
-        if (tmp) xtx_zero(tmp, p);
-        for (int i = 0; i < k; i++) v[cols[i]] += b[(xtx_len) j * k + i];
-        if (tmp)
-            for (int i = 0; i < p; i++) dst[i] += tmp[i];
-    }
+    for (int t = 0; t < T; t++) xtx_sums_end(&sums[t]);
+    xtx_combine(acc, T, len);
 }
 
 static colsel make_colsel(int p, const int *cols, int nc)
 {
-    colsel S;
+    colsel S = {.width=nc};
     S.start = (int *) xtx_alloc((size_t) p + 1, sizeof(int));
     S.pos = (int *) xtx_alloc(nc > 0 ? (size_t) nc : 1, sizeof(int));
     memset(S.start, 0, sizeof(int) * ((size_t) p + 1));
@@ -1652,496 +1556,602 @@ static int select_entries(const colsel *C, const int *cols, const double *vals, 
     return k;
 }
 
-/* Restore request order, including interleaved repeats. A different
-   order can overflow before a cancellation. */
-static void selected_row(const xtx_jrows *J, const colsel *C, xtx_len i,
-                         const double *outer, scratch *s, double *x)
+/* Resolve positions against the original term offsets. Numeric selections
+   need neither a parent-width inverse map nor any discarded factor tables.
+   A NULL source is an intercept. Only consecutive columns from one numeric
+   buffer form a matrix view, irrespective of the addresses of other terms. */
+static const double **numeric_sources(const xtx_jrows *J, const int *cols, int k,
+                                      const double **matrix)
 {
-    int m = jac_entries(J, i, 1, s);
-    for (int u = 0; u < m; u++) {
-        int h = s->cols[u];
-        double z = outer ? s->vals[u] * outer[i] : s->vals[u];
-        for (int j = C->start[h]; j < C->start[h + 1]; j++) x[C->pos[j]] = z;
-    }
-}
-
-/* Resolve selected numeric columns once. A NULL source denotes an intercept. */
-static const double **numeric_sources(const xtx_jrows *J, const colsel *C, int k)
-{
-    if (J->nd != 1 || J->s[0] || !k) return NULL;
-    const xtx_rows *K = J->d[0];
-    for (int t = 0; t < K->nterm; t++) {
-        const rterm *T = K->term + t;
-        if (!T->ncomp && T->count == 1) continue;
-        if (T->ncomp != 1 || T->comp[0].isfac || T->count != T->comp[0].nc) return NULL;
-    }
-    const double **src = xtx_alloc(k, sizeof(*src));
-    for (int t = 0; t < K->nterm; t++) {
-        const rterm *T = K->term + t;
-        for (int h = 0; h < T->count; h++) {
-            int col = T->off + h;
-            const double *v = T->ncomp ? T->comp[0].num + (xtx_len) h * K->n : NULL;
-            if (!C) src[col] = v;
-            else for (int j = C->start[col]; j < C->start[col + 1]; j++) src[C->pos[j]] = v;
+    if (J->nd != 1 || k <= 0) return NULL;
+    const sctx *s = &J->d[0]->design;
+    if (!s->nt) return NULL;
+    void *mark = xtx_mark();
+    const double **src = xtx_alloc(k,sizeof(*src));
+    const sterm *t = NULL;
+    int contiguous = 1;
+    for (int j = 0; j < k; j++) {
+        int c = cols ? cols[j] : j;
+        if ((unsigned)c >= (unsigned)s->p) xtx_error("internal error: column index out of range");
+        if (!t || c < t->off || c-t->off >= t->count) {
+            t = s->t+xtx_term_at(s,c);
+            if (c < t->off || c-t->off >= t->count || t->nf || t->dummy || t->nn > 1 ||
+                (t->nn ? (!t->num[0] || t->nnc[0] != t->count) : t->count != 1)) {
+                xtx_release(mark);
+                return NULL;
+            }
+            if (j) contiguous = 0;
         }
+        if (j && cols && c != cols[j-1]+1) contiguous = 0;
+        src[j] = t->nn ? t->num[0]+(xtx_len)(c-t->off)*s->n : NULL;
     }
+    if (matrix && contiguous && !J->gather && !J->scale[0].count && !J->outer.count)
+        *matrix = src[0];
     return src;
 }
 
-/* For a dense selection, compute V' X' in panels. Keep factors
-   on the sparse path. If any selected value is unsafe, the caller
-   recomputes in row order, including any panels already written. */
-static int quad_sel_dense(const xtx_jrows *J, const colsel *C, int k,
-                          const double *V, const double *outer, double *out,
-                          const double *b, double *xb)
+static int mapped_quad(const xtx_jrows *J, const int *cols, int k, const double *V, int threads, double *out);
+
+/* Plain matrices, numeric terms and selected columns share one packed
+   panel. Factors stay sparse. A row is always evaluated in its requested
+   positions, so repeated columns retain distinct coefficients of V. */
+void xtx_rows_quad(const xtx_jrows *parent, const int *cols, int p,
+                   const int *rows, xtx_len n, const double *V, int threads, double *out)
 {
-    if (J->n < 2) return 0;
-    const double **src = outer ? NULL : numeric_sources(J, C, k);
-    int direct = src != NULL;
-    for (int d = 0; d < J->nd; d++) {
-        const xtx_rows *K = J->d[d];
-        for (int t = 0; t < K->nterm; t++)
-            for (int h = 0; h < K->term[t].ncomp; h++)
-                if (K->term[t].comp[h].isfac) return 0;
-    }
-    if (!xtx_core_safe_product(V, (xtx_len) k * k)) return 0;
-    scratch *s = direct ? NULL : alloc_scratch(1, J->p, J->nd);
-    int block = dense_block_rows(J->n, k);
-    double *X = (double *) xtx_alloc((size_t) k * block, sizeof(double));
-    double *Y = (double *) xtx_alloc((size_t) k * block, sizeof(double));
-    for (xtx_len i = 0; i < J->n; i += block) {
-        int nb = J->n - i < block ? (int) (J->n - i) : block;
-        if (direct) {
-            for (int j = 0; j < k; j++)
-                for (int r = 0; r < nb; r++)
-                    X[(xtx_len) r * k + j] = src[j] ? src[j][i + r] : 1.;
-        } else {
-            for (int r = 0; r < nb; r++)
-                selected_row(J, C, i + r, outer, s, X + (xtx_len) r * k);
-        }
-        if (!xtx_core_safe_product(X, (xtx_len) k * nb)) return 0;
-        if (xb) xtx_dgemv("T", k, nb, 1., X, k, b, 1, 0., xb+i, 1);
-        xtx_dgemm("T", "N", k, nb, k, 1., V, k, X, k, 0., Y, k);
-        for (int r = 0; r < nb; r++) {
-            xtx_len base = (xtx_len) r * k;
-            long double sum = 0.;
-            for (int j = 0; j < k; j++) sum += X[base + j] * Y[base + j];
-            out[i + r] = (double) sum;
+    if (rows && cols) xtx_error("invalid quadratic selection");
+    if (!cols) p = parent->p;
+    if (!rows) n = parent->n;
+    if (!n || !p) { xtx_zero(out,n); return; }
+    check_rows(rows,n,parent->n);
+    if (!rows && mapped_quad(parent,cols,p,V,threads,out)) return;
+    double vmax = abs_max(V,(xtx_len)p*p);
+    colsel selected = {.width=p};
+    xtx_jrows view = *parent;
+    if (!view.selection) {
+        selected.sources = numeric_sources(parent,cols,p,NULL);
+        if (selected.sources) view.selection = &selected;
+        else {
+            if (cols) selected = make_colsel(parent->p,cols,p);
+            view = *needed_terms(parent,rows,n,cols ? &selected : NULL,p*vmax,threads);
+            if (cols) view.selection = &selected;
         }
     }
-    return 1;
-}
-
-/* The selected columns of the terms that cancel are all +0: renumber the
-   selection, V and b without them. Returns the number of columns left. */
-static int needed_columns(const xtx_jrows *J, colsel *C, const int **cols, int k, const double **V, const double **b)
-{
-    char *listed = (char *) xtx_alloc(J->p > 0 ? J->p : 1, 1);
-    memset(listed, 0, J->p);
-    for (int t = 0; t < J->d[0]->nterm; t++) memset(listed + J->d[0]->term[t].off, 1, J->d[0]->term[t].count);
-    int *at = (int *) xtx_alloc(k > 0 ? 2 * (size_t) k : 1, sizeof(int)), *left = at + k, m = 0;
-    for (int j = 0; j < k; j++) {
-        int c = *cols ? (*cols)[j] : j;
-        if (!listed[c]) continue;
-        left[m] = c;
-        at[m++] = j;
+    const double **src = view.selection ? view.selection->sources : NULL;
+    int direct = src && !view.scale[0].count && !view.outer.count && !view.gather;
+    int dense = 1;
+    if (!src) for (int d = 0; d < view.nd; d++) {
+        const xtx_rows *r = view.d[d];
+        for (int j = 0; j < r->nterm; j++)
+            for (int f = 0; f < r->term[j].ncomp; f++)
+                if (r->term[j].comp[f].isfac) dense = 0;
     }
-    if (m == k) return k;
-    double *W = (double *) xtx_alloc(m > 0 ? (size_t) m * (m + 1) : 1, sizeof(double)), *y = W + (size_t) m * m;
-    for (int j = 0; j < m; j++) {
-        for (int i = 0; i < m; i++) W[i + (xtx_len) j * m] = (*V)[at[i] + (xtx_len) at[j] * k];
-        if (b) y[j] = (*b)[at[j]];
+    /* Unscaled factor rows already have the requested layout. Use the
+       same sparse reader and checked quadratic as the tiled executor. */
+    int sparse = !dense && view.nd == 1 && !view.selection && !view.gather &&
+                 !rows && !view.scale[0].count && !view.outer.count;
+    xtx_len width = 2*(xtx_len)p+1;
+    int block = dense ? xtx_block_rows(width,XTX_BLAS_PANEL) : 1;
+    if (sparse) {
+        xtx_len span = xtx_block_count(n,xtx_worker_count(threads,n));
+        block = span < BLOCK ? (int)span : BLOCK;
     }
-    *V = W;
-    if (b) *b = y;
-    *cols = left;
-    *C = make_colsel(J->p, left, m);
-    return m;
-}
-
-void xtx_rows_predict_sel(const xtx_jrows *J, const int *cols, int k,
-                       const double *V, const double *outer, int nthreads, double *out,
-                          const double *b, double *xb)
-{
-    xtx_len kk = (xtx_len) k * k;
-    double vmax = abs_max(V, kk);
-    colsel C = make_colsel(J->p, cols, k);
-    double times = INFINITY;
-    if (J->nd == 2 && xtx_core_all_finite(V, kk) && (!b || xtx_core_all_finite(b, k)) &&
-        (!outer || xtx_core_all_finite(outer, J->n)))
-        times = k * vmax * (outer ? fmax(1.0, abs_max(outer, J->n)) : 1.0);
-    J = needed_terms(J, NULL, J->n, &C, NULL, times, nthreads);
-    if (J->nd == 2) k = needed_columns(J, &C, &cols, k, &V, b ? &b : NULL);
-    if (!k) { xtx_zero(out, J->n); if (xb) xtx_zero(xb,J->n); return; }
-    /* Keep repeated columns on the ordered row path to avoid BLAS
-       regrouping a cancellation. */
-    int repeats = 0;
-    for (int j = 0; j < k && !repeats; j++) {
-        int h = cols ? cols[j] : j;
-        repeats = C.start[h + 1] - C.start[h] > 1;
-    }
-    if (!repeats && quad_sel_dense(J, &C, k, V, outer, out, b, xb)) return;
-    int T = xtx_worker_count(nthreads, J->n);
-    scratch *S = alloc_scratch(T, J->p, J->nd);
-    int *pos = (int *) xtx_alloc((size_t) T * k, sizeof(int));
-    double *val = (double *) xtx_alloc((size_t) T * k, sizeof(double));
-    xtx_len i;
+    if (block > n) block = (int)n;
+    xtx_len blocks = xtx_block_count(n,block);
+    int T = xtx_worker_count(threads,blocks);
+    scratch **workers = direct || sparse ? NULL : xtx_alloc(T,sizeof(*workers));
+    if (workers) for (int t = 0; t < T; t++) workers[t] = xtx_jwork_new(&view);
+    int *index = direct ? NULL : xtx_alloc((size_t)T*p,sizeof(int));
+    double *value = direct ? NULL : xtx_alloc((size_t)T*p,sizeof(double));
+    xtx_len size = dense ? block*width : 0;
+    double *panel = dense ? xtx_alloc((size_t)T*size,sizeof(double)) : NULL;
+    int blas = dense ? xtx_blas_begin() : 0;
+    xtx_len b;
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static)
 #endif
-    for (i = 0; i < J->n; i++) {
+    for (b = 0; b < blocks; b++) {
         int t = xtx_thread_id();
-        scratch *s = S + t;
-        int *c = pos + (xtx_len) t * k;
-        double *x = val + (xtx_len) t * k;
-        int m = jac_entries(J, i, 0, s);
-        int a = select_entries(&C, s->cols, s->vals, m, c, x);
-        if (outer)
-            for (int j = 0; j < a; j++) x[j] *= outer[i];
-        /* Sparse entries arrive in parent order. Restore request order
-           before accumulation without expanding omitted zeros. */
-        for (int j = 1; j < a; j++) {
-            int h = j, col = c[j];
-            double value = x[j];
-            while (h && c[h - 1] > col) {
-                c[h] = c[h - 1];
-                x[h] = x[h - 1];
-                h--;
+        xtx_len first = b*block;
+        int m = n-first < block ? (int)(n-first) : block;
+        if (sparse) {
+            xtx_rows_quad_block(view.d[0],first,m,V,index+(xtx_len)t*p,
+                                value+(xtx_len)t*p,out+first);
+            continue;
+        }
+        double *X = dense ? panel+t*size : NULL;
+        if (direct) {
+            for (int j = 0; j < p; j++) {
+                double *dest = X+(xtx_len)j*m;
+                if (!src[j]) for (int i = 0; i < m; i++) dest[i] = 1;
+                else if (!rows) memcpy(dest,src[j]+first,(size_t)m*sizeof(double));
+                else for (int i = 0; i < m; i++) dest[i] = src[j][row_at(rows,first+i)];
             }
-            c[h] = col;
-            x[h] = value;
-        }
-        /* Bound both the projection and its final product with the row. */
-        double norm = abs_sum(x, a);
-        if (!(norm * vmax * fmax(1., norm) < SAFE_BOUND) ||
-            (outer && !isfinite(outer[i]))) {
-            selected_row(J, &C, i, outer, s, x);
-            for (int j = 0; j < k; j++) c[j] = j;
-            a = k;
-        }
-        out[i] = b ? entries_predict(c,x,a,b,V,k,xb+i) : quad_row(c, x, a, V, k);
-    }
-}
-
-/* The selected entries of the row in S, in pos and val; all of them, where
-   they are, when C is NULL. */
-static int row_selection(const colsel *C, const scratch *S, int m, int *pos, double *val,
-			 const int **p, const double **v)
-{
-    *p = C ? pos : S->cols;
-    *v = C ? val : S->vals;
-    return C ? select_entries(C, S->cols, S->vals, m, pos, val) : m;
-}
-
-typedef struct {
-    const xtx_jrows *A, *B;
-    const colsel *CA, *CB;
-    int na, nb, sym, same;
-    const int *rows, *grp;
-    const double *w;
-    int G;
-    const double **src, **rhs;
-} selgram;
-
-typedef struct {
-    const selgram *P;
-    scratch *SA, *SB;
-    int *pos;
-    double *val;
-    xtx_len width;
-    int block;
-    double *panel;
-} selgram_job;
-
-/* Pack selected columns in request order, including repeats and intercepts.
-   Bound the unweighted inputs before applying the weight on the left.
-   An exceptional panel stays on the ordered path. */
-static int pack_columns(double *x, const double **src, int p, xtx_len from, int n)
-{
-    for (int j = 0; j < p; j++) {
-        double *col = x + (size_t) j * n;
-        if (src[j]) memcpy(col, src[j] + from, n * sizeof(double));
-        else for (int i = 0; i < n; i++) col[i] = 1.;
-    }
-    return xtx_core_safe_product(x, (xtx_len) n * p);
-}
-
-/* Rows r0 .. r1 - 1 of the blocks, added to o (na x nb per group; the
-   upper triangle only when symmetric).  A row lists every column of a
-   factor whose selected entries meet a non-finite selected entry of the
-   other factor or a non-finite weight: the dense block's 0 * Inf. */
-static xtx_len selgram_rows(const void *ctx, int t, xtx_len r0, xtx_len r1,
-                            double budget, double *o)
-{
-    const selgram_job *job = ctx;
-    const selgram *P = job->P;
-    scratch *SA = &job->SA[t], *SB = job->SB ? &job->SB[t] : NULL;
-    xtx_len b = job->width * t;
-    int left = P->CA ? P->na : 0;
-    int *posa = job->pos ? job->pos + b : NULL;
-    double *vala = job->val ? job->val + b : NULL;
-    int *posb = posa ? posa + left : NULL;
-    double *valb = vala ? vala + left : NULL;
-    const int *pa = posa, *pb;
-    const double *va = vala, *vb;
-    int na = P->na, nb = P->nb;
-    double scan = P->src ? JAC_ROW_COST : jac_scan_work(P->A);
-    if (P->B) scan += jac_scan_work(P->B);
-    xtx_len blk = (xtx_len) na * nb, r;
-    if (job->panel && !SA->resume) {
-        int triangle = P->sym && !P->w;
-        double *a = job->panel + (size_t) t * job->block * (na + (triangle ? 0 : nb));
-        while (r0 < r1 && budget > 0) {
-            int n = r1 - r0 < job->block ? (int) (r1 - r0) : job->block;
-            double *b = a + (size_t) n * na;
-            /* For X'WX pack X once on the right. Form WX on the left. */
-            double *x = P->sym && P->w ? b : a;
-            if ((P->w && !xtx_core_safe_product(P->w + r0, n)) ||
-                !pack_columns(x, P->src, na, r0, n) ||
-                (!P->sym && !pack_columns(b, P->rhs, nb, r0, n))) break;
-            if (P->w) for (int j = 0; j < na; j++) {
-                double *col = a + (size_t) j * n;
-                const double *v = x + (size_t) j * n;
-                for (int i = 0; i < n; i++) col[i] = v[i] * P->w[r0 + i];
+        } else {
+            int *c = index+(xtx_len)t*p;
+            double *x = value+(xtx_len)t*p;
+            if (dense) xtx_zero(X,(xtx_len)m*p);
+            for (int i = 0; i < m; i++) {
+                xtx_len r = row_at(rows,first+i);
+                int k = xtx_jwork_entries(workers[t],r,0,c,x);
+                if (dense) {
+                    for (int j = 0; j < k; j++) X[i+(xtx_len)m*c[j]] = x[j];
+                    continue;
+                }
+                out[first+i] = xtx_quad_entries(c,x,k,V,p);
             }
-            if (triangle) xtx_dsyrk("U", "T", na, n, 1., a, n, 1., o, na);
-            else xtx_dgemm("T", "N", na, nb, n, 1., a, n, b, n, 1., o, na);
-            budget -= n * (scan + na + (double) na * nb);
-            r0 += n;
+        }
+        if (dense) xtx_quad_panel(X,m,p,V,X+(xtx_len)m*p,out+first);
+    }
+    if (dense) xtx_blas_end(blas);
+}
+
+int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V, int threads, double *out)
+{
+    if (!n || !p) return 0;
+    colsel columns = {.width=p,.sources=xtx_alloc(p,sizeof(*columns.sources))};
+    for (int j = 0; j < p; j++) columns.sources[j] = X+j*n;
+    xtx_jrows view = {.n=n,.p=p,.selection=&columns};
+    xtx_rows_quad(&view,NULL,p,NULL,n,V,threads,out);
+    return 1;
+}
+
+/* Native grouped row readers historically also accept an unmatched
+   observation (NA for scores, out-of-set for selected groups). Normalize
+   to the reducer's excluded code without copying ordinary memberships. */
+static xtx_partition product_groups(const int *codes, xtx_len n, int G, int score)
+{
+    int *normalized = NULL;
+    int omitted = 0;
+    if (codes) for (xtx_len i = 0; i < n; i++) {
+        int code = codes[i];
+        if (code >= 1 && code <= G) continue;
+        omitted = 1;
+        if (!score && !code) continue;
+        if (score && code != INT_MIN) xtx_error("group code out of range");
+        if (!normalized) {
+            normalized = xtx_alloc(n,sizeof(int));
+            memcpy(normalized,codes,n*sizeof(int));
+        }
+        normalized[i] = 0;
+    }
+    xtx_partition by = xtx_group_membership(normalized ? normalized : codes,n,codes ? G : 1,omitted);
+    by.checked = codes != NULL;
+    return by;
+}
+
+static void row_tables(xtx_jrows *x)
+{
+    for (int j = 0; j < x->nd; j++) {
+        const xtx_rows *r = x->d[j];
+        if (!r->term) x->d[j] = xtx_rows_new(&r->design,r->order,r->na);
+    }
+}
+
+const xtx_jrows *xtx_jrows_ready(const xtx_jrows *x)
+{
+    for (int j = 0; j < x->nd; j++) if (!x->d[j]->term) {
+        xtx_jrows *z = xtx_alloc(1,sizeof(*z));
+        *z = *x;
+        row_tables(z);
+        return z;
+    }
+    return x;
+}
+
+static int component_size(const sterm *t, int c)
+{
+    return t->ckind[c] ? t->nnc[t->cidx[c]] : t->fnc[t->cidx[c]];
+}
+
+/* The columns lo .. hi of a term of numbers alone. */
+static sterm numeric_part(const sterm *t, int lo, int hi, xtx_len n)
+{
+    sterm z = *t;
+    z.num = xtx_alloc(1,sizeof(*z.num));
+    z.nnc = xtx_alloc(1,sizeof(int));
+    z.num[0] = t->num[0]+lo*n;
+    z.nnc[0] = z.ns = z.count = hi-lo+1;
+    return z;
+}
+
+/* A term is a product of components, so its columns are all combinations of
+   theirs. Keep the columns of each component that a request uses. */
+static sterm narrow_term(const sterm *t, int order, const int *start, xtx_len n, int **map)
+{
+    sterm z = *t;
+    int nc = t->nf+t->nn, contrasts = 0;
+    for (int f = 0; f < t->nf; f++) contrasts |= t->cm[f] != NULL;
+    for (int c = 0, step = 1; c < nc; step *= component_size(t,c++)) {
+        int size = component_size(t,c);
+        map[c] = xtx_alloc(size,sizeof(int));
+        memset(map[c],0,(size_t)size*sizeof(int));
+        for (int j = 0; j < t->count; j++)
+            if (start[t->off+j] < start[t->off+j+1]) map[c][j/step%size] = 1;
+        /* Formulaic multiplies variables with several columns first. A
+           value must not depend on which of them are selected. */
+        int whole = t->ckind[c] ? order == XTX_ROWS_FORMULAIC && (t->nn > 1 || contrasts)
+                                : t->cm[t->cidx[c]] && nc > 1;
+        if (whole) for (int j = 0; j < size; j++) map[c][j] = 1;
+        else if (t->ckind[c]) {
+            /* Columns of a matrix stay adjacent. */
+            int lo = 0, hi = size-1;
+            while (!map[c][lo]) lo++;
+            while (!map[c][hi]) hi--;
+            for (int j = lo; j <= hi; j++) map[c][j] = 1;
+        }
+        int width = 0;
+        for (int j = 0; j < size; j++) map[c][j] = map[c][j] ? width++ : -1;
+    }
+    z.fnc = xtx_alloc((size_t)t->nf+1,sizeof(int));
+    z.fstride = xtx_alloc((size_t)t->nf+1,sizeof(int));
+    z.cm = xtx_alloc((size_t)t->nf+1,sizeof(*z.cm));
+    z.cmap = xtx_alloc((size_t)t->nf+1,sizeof(*z.cmap));
+    z.nnc = xtx_alloc((size_t)t->nn+1,sizeof(int));
+    z.nstride = xtx_alloc((size_t)t->nn+1,sizeof(int));
+    z.num = xtx_alloc((size_t)t->nn+1,sizeof(*z.num));
+    z.kc = z.ns = z.count = 1;
+    for (int c = 0; c < nc; c++) {
+        int k = t->cidx[c], size = component_size(t,c), width = 0, lo = -1;
+        const int *to = map[c];
+        for (int j = 0; j < size; j++) if (to[j] >= 0) {
+            if (lo < 0) lo = j;
+            width++;
+        }
+        if (t->ckind[c]) {
+            z.num[k] = t->num[k]+lo*n;
+            z.nnc[k] = width;
+            z.nstride[k] = z.count;
+            z.ns *= width;
+        } else {
+            int levels = t->nrc[k];
+            z.cm[k] = NULL;
+            z.cmap[k] = NULL;
+            if (t->cmap[k]) {
+                int *level = xtx_alloc(levels,sizeof(int));
+                for (int l = 0; l < levels; l++)
+                    level[l] = t->cmap[k][l] < 0 ? -1 : to[t->cmap[k][l]];
+                z.cmap[k] = level;
+            } else if (width == size) z.cm[k] = t->cm[k];
+            else {
+                double *cm = xtx_alloc((size_t)levels*width,sizeof(double));
+                for (int j = 0; j < size; j++) if (to[j] >= 0)
+                    memcpy(cm+(xtx_len)to[j]*levels,t->cm[k]+(xtx_len)j*levels,levels*sizeof(double));
+                z.cm[k] = cm;
+            }
+            z.fnc[k] = width;
+            z.fstride[k] = z.count;
+            z.kc *= width;
+        }
+        z.count *= width;
+    }
+    return z;
+}
+
+/* A selection is a design of its own: the requested terms, with as few
+   other columns as their components allow. at[j] is the position there of
+   requested column j. NULL if it would be much wider than the request. */
+static const sctx *narrow_design(const sctx *s, int order, const int *cols, int k, int *at)
+{
+    colsel want = make_colsel(s->p,cols,k);
+    sctx *z = xtx_alloc(1,sizeof(*z));
+    *z = (sctx){.n=s->n,.t=xtx_alloc((size_t)s->nt+k,sizeof(sterm))};
+    xtx_len width = 0;
+    for (int i = 0; i < s->nt; i++) {
+        const sterm *t = s->t+i;
+        const int *start = want.start+t->off;
+        if (start[0] == start[t->count]) continue;
+        if (t->L < 1 || t->dummy) return NULL;
+        int used = 0, nc = t->nf+t->nn;
+        for (int j = 0; j < t->count; j++) used += start[j] < start[j+1];
+        int **map = NULL, lo = 0;
+        do {
+            sterm part = *t;
+            if (used < t->count && !t->nf && t->nn == 1) {
+                /* Runs of columns of a matrix. */
+                while (start[lo] == start[lo+1]) lo++;
+                int hi = lo;
+                while (hi+1 < t->count && start[hi+1] < start[hi+2]) hi++;
+                part = numeric_part(t,lo,hi,s->n);
+                used -= hi-lo+1;
+            } else if (used < t->count) {
+                map = xtx_alloc(nc,sizeof(*map));
+                part = narrow_term(t,order,want.start,s->n,map);
+                used = 0;
+            } else used = 0;
+            for (int j = lo, last = map ? t->count : lo+part.count; j < last; j++) {
+                int to = map ? 0 : j-lo;
+                if (map) for (int c = 0, from = 1, step = 1; c < nc; c++) {
+                    int size = component_size(t,c), m = map[c][j/from%size];
+                    if (m < 0) { to = -1; break; }
+                    to += m*step;
+                    from *= size;
+                    step *= component_size(&part,c);
+                }
+                for (int e = start[j]; e < start[j+1]; e++) at[want.pos[e]] = (int)width+to;
+            }
+            lo += part.count;
+            part.off = (int)width;
+            width += part.count;
+            if (width > 2*(xtx_len)k+8) return NULL;
+            z->t[z->nt++] = part;
+        } while (used);
+    }
+    z->p = (int)width;
+    return z;
+}
+
+/* What the reducer reads for a side of a product. A selection of one design
+   is a narrower design, and its scales are part of its columns. Requested
+   column j is then column (*at)[j] of the product, or j if *at is NULL.
+   Two designs, and gathered rows, have a reader of their own rows. */
+static xtx_row_design select_view(xtx_jrows *x, colsel *selection, const int *cols, int k, int **at)
+{
+    *at = NULL;
+    if (x->nd == 1 && !x->gather && !x->outer.count) {
+        const xtx_rows *r = x->d[0];
+        const sctx *s = &r->design;
+        int *to = cols ? xtx_alloc(k,sizeof(int)) : NULL;
+        if (!cols || (s = narrow_design(s,r->order,cols,k,to))) {
+            if (cols) {
+                x->d[0] = xtx_rows_for_product(s,r->order,r->na);
+                x->p = s->p;
+                int same = s->p == k;
+                for (int j = 0; j < k && same; j++) same = to[j] == j;
+                if (!same) *at = to;
+            }
+            xtx_row_design d = {.n=x->n,.p=s->p,.order=r->order};
+            if (!x->scale[0].count && (d.matrix = xtx_matrix_view(s))) return d;
+            d.S = s;
+            d.composite = x;
+            d.validated = x->validated;
+            d.scale = x->scale[0].items;
+            d.scales = x->scale[0].count;
+            return d;
         }
     }
-    for (r = r0; r < r1 && budget > 0; r++) {
-        budget -= scan;
-	int g = 0;
-	if (P->grp) {
-	    g = P->grp[r];
-	    if (g < 1 || g > P->G) continue;
-	    g -= 1;
-	}
-	xtx_len i = row_at(P->rows, r);
-	double wi = P->w ? P->w[r] : 1.0;
-	int badw = !isfinite(wi);
-	double *og = o + blk * g;
-	/* Keep the ordinary evaluation order when a nonfinite left
-	   value or weight can meet a different NaN on the right. */
-	double *leftrow = P->CA ? vala : SA->vals;
-	int direct = P->src && !badw && (!P->w || !exceptional_weight(wi));
-	if (direct) {
-	    for (int u = 0; u < na; u++) {
-		leftrow[u] = P->src[u] ? P->src[u][i] : 1.;
-		if (((!P->sym || P->w) && !isfinite(leftrow[u])) ||
-		    (P->w && exceptional_entry(leftrow[u]))) {
-		    direct = 0;
-		    break;
-		}
-	    }
-	}
-	if (direct) {
-	    /* Numeric rows are already in request order. Visit contiguous
-	       columns, stopping at the diagonal for a symmetric block.
-	       Apply weights to the left even when the right is narrower. */
-	    int end = product_end(SA->resume, nb, na);
-	    if (P->w)
-		for (int u = 0; u < na; u++) leftrow[u] = wi * leftrow[u];
-	    for (int j = SA->resume; j < end; j++) {
-		double y = P->sym && !P->w ? leftrow[j] : P->rhs[j] ? P->rhs[j][i] : 1.;
-		double *col = og + (xtx_len) j * na;
-		int count = P->sym ? j + 1 : na;
-#if defined(_OPENMP) && _OPENMP >= 201307
-#pragma omp simd
-#endif
-		for (int u = 0; u < count; u++) col[u] += leftrow[u] * y;
-	    }
-	    budget -= na + (double) nb * na;
-	    if (end < nb) { SA->resume = end; return r; }
-	    SA->resume = 0;
-	    continue;
-	}
-	int m = jac_entries(P->A, i, badw, SA);
-	int ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
-	if (P->sym) {
-	    if (!badw && any_nonfinite(va, ka)) {
-		m = jac_entries(P->A, i, 1, SA);
-		ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
-	    }
-	    budget -= m + ka * (ka + 1.0);
-	    int end = product_end(SA->resume, ka, ka);
-	    for (int u = SA->resume; u < end; u++) {
-		int exceptional = P->w && (exceptional_weight(wi)
-		    || exceptional_entry(va[u]));
-		double wu = P->w && !exceptional ? wi * va[u] : va[u];
-		for (int t = 0; t < ka; t++) {
-		    if (pa[t] < pa[u]) continue;
-		    og[pa[u] + (xtx_len) pa[t] * na] += exceptional ? weighted_entry(wi, va[u], va[t])
-			: wu * va[t];
-		}
-	    }
-	    if (end < ka) { SA->resume = end; return r; }
-	    SA->resume = 0;
-	    continue;
-	}
-	int kb;
-	if (P->same) {
-	    kb = row_selection(P->CB, SA, m, posb, valb, &pb, &vb);
-	    if (!badw && (any_nonfinite(va, ka) || any_nonfinite(vb, kb))) {
-		m = jac_entries(P->A, i, 1, SA);
-		ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
-		kb = row_selection(P->CB, SA, m, posb, valb, &pb, &vb);
-	    }
-	} else {
-	    int mb = jac_entries(P->B, i, badw, SB);
-	    kb = row_selection(P->CB, SB, mb, posb, valb, &pb, &vb);
-	    if (!badw) {
-		int bada = any_nonfinite(va, ka), badb = any_nonfinite(vb, kb);
-		if (bada) {
-		    mb = jac_entries(P->B, i, 1, SB);
-		    kb = row_selection(P->CB, SB, mb, posb, valb, &pb, &vb);
-		}
-		if (badb) {
-		    m = jac_entries(P->A, i, 1, SA);
-		    ka = row_selection(P->CA, SA, m, posa, vala, &pa, &va);
-		}
-	    }
-	    budget -= mb;
-	}
-	budget -= (double) m + ka + kb + (double) ka * kb;
-	int end = product_end(SA->resume, ka, kb);
-	for (int u = SA->resume; u < end; u++) {
-	    int exceptional = P->w && (exceptional_weight(wi)
-		|| exceptional_entry(va[u]));
-	    double wu = P->w && !exceptional ? wi * va[u] : va[u];
-	    double *oc = og + pa[u];
-	    for (int t = 0; t < kb; t++)
-		oc[(xtx_len) pb[t] * na] += exceptional ? weighted_entry(wi, va[u], vb[t]) : wu * vb[t];
-	}
-	if (end < ka) { SA->resume = end; return r; }
-	SA->resume = 0;
+    xtx_row_design d = {.n=x->n,.p=cols ? k : x->p,.composite=x,.raw=1};
+    if (cols) {
+        const double **src = numeric_sources(x,cols,k,&d.matrix);
+        if (src) {
+            *selection = (colsel){.width=k,.sources=src};
+            x->selection = selection;
+            if (d.matrix) { d.composite = NULL; d.raw = 0; }
+            return d;
+        }
+        row_tables(x);
+        *selection = make_colsel(x->p,cols,k);
+        *x = *needed_terms(x,NULL,x->n,selection,INFINITY,1);
+        x->selection = selection;
     }
-    return r;
+    return d;
 }
 
-/* Cap the full temporary relative to the requested block. This also
-   applies to the per-group product, which would form the same temporary. */
-int xtx_gram_select(double pp, int na, int nb)
+/* The requested cells of a product of wider designs. */
+static void copy_cells(const double *from, xtx_len p, const int *row, int na,
+                       const int *col, int nb, xtx_len q, int G, double *out)
 {
-    return 16.0 * na * nb <= pp;
-}
-
-/* Amortize a host call and a row partition over at least one block
-   per group on average. Check again after omitting unselected rows. */
-int xtx_gram_large_groups(xtx_len n, int G)
-{
-    return G > 0 && n / G >= BLOCK;
-}
-
-int xtx_gram_candidate(xtx_len n, int p, int na, int nb, int G)
-{
-    return n <= INT_MAX && xtx_gram_large_groups(n, G) && !xtx_gram_select((double) p * p, na, nb);
-}
-
-int xtx_gram_counts(int n, const int *codes, int G, const double *w, int *cuts)
-{
-    if (w && !xtx_core_safe_product(w, n)) return 0;
-    memset(cuts, 0, ((size_t) G + 1) * sizeof(int));
-    for (int i = 0; i < n; i++) {
-	int g = codes[i];
-	if (g > 0 && g <= G) cuts[g - 1]++;
-    }
-    for (int g = 1; g <= G; g++) cuts[g] += cuts[g - 1];
-    return xtx_gram_large_groups(cuts[G], G);
-}
-
-void xtx_gram_order(int n, const int *codes, int G, int *cuts, int *order, int base)
-{
-    for (int i = n; i-- > 0;) {
-	int g = codes[i];
-	if (g > 0 && g <= G) order[--cuts[g - 1]] = i + base;
+    for (int g = 0; g < G; g++, from += p*q) for (int j = 0; j < nb; j++, out += na) {
+        const double *x = from+p*(col ? col[j] : j);
+        if (!row) memcpy(out,x,na*sizeof(double));
+        else for (int i = 0; i < na; i++) out[i] = x[row[i]];
     }
 }
 
-/* Are the rows of two designs without scales the same? */
-static int same_rows_of(const xtx_jrows *A, const xtx_jrows *B)
+static double *wide_result(double *out, int wide, double p, double q, double G)
 {
-    const xtx_rows *a = A->d[0], *b = B->d[0];
-    if (A->nd != 1 || A->s[0] || A->n != B->n || A->p != B->p || a->nterm != b->nterm) return 0;
-    for (int t = 0; t < a->nterm; t++) {
-	const rterm *u = &a->term[t], *v = &b->term[t];
-	if (u->off != v->off || u->count != v->count || !same_layout(u, v)) return 0;
-	for (xtx_len r0 = 0; r0 < A->n; r0 += BLOCK)
-	    if (!same_values(u, v, A->n, NULL, r0, A->n - r0 < BLOCK ? (int) (A->n - r0) : BLOCK)) return 0;
+    if (!wide) return out;
+    if (p*q*G > (double)PTRDIFF_MAX/sizeof(double)) xtx_error("the product is too large");
+    return xtx_alloc((size_t)(p*q*G),sizeof(double));
+}
+
+/* Positions of distinct columns, or 0. */
+static int distinct_columns(const int *at, int k, int p)
+{
+    char *used = xtx_alloc(p,1);
+    memset(used,0,p);
+    for (int j = 0; j < k; j++) {
+        if (used[at[j]]) return 0;
+        used[at[j]] = 1;
     }
     return 1;
 }
 
-/* The scale of B as weights: multiplied into the rows of B, an extreme one
-   takes them out of range where w x y is not. NULL when B has no such scale. */
-static const double *extreme_scale(const xtx_jrows *B)
+static int mapped_quad(const xtx_jrows *J, const int *cols, int k, const double *V, int threads, double *out)
 {
-    const double *s = B->s[0];
-    if (B->nd != 1 || !s || !B->n || xtx_core_safe_scale(s, B->scalar[0] ? 1 : B->n)) return NULL;
-    if (!B->scalar[0]) return s;
-    double *w = (double *) xtx_alloc((size_t) B->n, sizeof(double));
-    for (xtx_len i = 0; i < B->n; i++) w[i] = s[0];
-    return w;
+    void *mark = xtx_mark();
+    xtx_jrows x = *J;
+    colsel selection;
+    int *at, done = 0;
+    xtx_row_design d = select_view(&x,&selection,cols,k,&at);
+    if (!d.raw && (!at || distinct_columns(at,k,d.p))) {
+        if (at) {
+            /* A column that nobody asked for has no coefficient. */
+            double *wide = xtx_alloc((size_t)d.p*d.p,sizeof(double));
+            xtx_zero(wide,(xtx_len)d.p*d.p);
+            for (int j = 0; j < k; j++) for (int i = 0; i < k; i++)
+                wide[at[i]+(xtx_len)d.p*at[j]] = V[i+(xtx_len)k*j];
+            V = wide;
+        }
+        done = xtx_reduce_quadratic(&d,V,threads,out);
+    }
+    xtx_release(mark);
+    return done;
+}
+
+void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
+                      const int *rows, xtx_len n, const double *B, int K, int threads, double *out)
+{
+    if (rows && cols) xtx_error("invalid projection selection");
+    if (!cols) k = J->p;
+    if (!rows) n = J->n;
+    check_rows(rows,n,J->n);
+    if (!k || !K || !n) {
+        xtx_clear_output(out,n*K);
+        return;
+    }
+    void *mark = xtx_mark();
+    xtx_jrows x = *J;
+    colsel selection;
+    int done = 0, *at = NULL;
+    if (!rows) {
+        xtx_row_design d = select_view(&x,&selection,cols,k,&at);
+        const double *b = B;
+        if (at && !distinct_columns(at,k,d.p)) b = NULL;
+        else if (at) {
+            /* A column that nobody asked for has no coefficient. */
+            double *wide = xtx_alloc((size_t)d.p*K,sizeof(double));
+            xtx_zero(wide,(xtx_len)d.p*K);
+            for (int j = 0; j < K; j++) for (int i = 0; i < k; i++)
+                wide[at[i]+(xtx_len)j*d.p] = B[i+(xtx_len)j*k];
+            b = wide;
+        }
+        if (b && !d.raw) done = xtx_reduce_columns(&d,0,b,K,threads,out);
+        if (at && done < K) {
+            x = *J;
+            row_tables(&x);
+            selection = make_colsel(x.p,cols,k);
+            x = *needed_terms(&x,NULL,x.n,&selection,INFINITY,1);
+            x.selection = &selection;
+        }
+    }
+    if (done < K) {
+        if (!x.selection) row_tables(&x);
+        project_rows(&x,rows,n,B+(xtx_len)done*k,K-done,threads,out+n*done);
+    }
+    xtx_release(mark);
+}
+
+static void cross_response(xtx_row_design d[2], const double *w, xtx_len n, int K,
+                           xtx_partition by, int threads, double *out)
+{
+    d[1] = (xtx_row_design){.matrix=w,.n=n,.p=K};
+    xtx_row_input response = {.real=K == 1 ? w : NULL,.length=n};
+    xtx_reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
+}
+
+/* A column sum is a transpose product with the implicit unit column.
+   An explicit response multiplies the completed design entries. */
+void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
+                       const int *gather, xtx_len n, const double *w, int K,
+                       const int *grp, int G, int threads, double *out)
+{
+    if (!grp) G = 1;
+    if (!cols) k = J->p;
+    if (!gather) n = J->n;
+    else for (xtx_len i = 0; i < n; i++)
+        if (gather[i] < 0 || gather[i] >= J->n) xtx_error("row index out of range");
+    if (!n || !k || !K || !G) {
+        xtx_clear_output(out,(xtx_len)k*K*G);
+        return;
+    }
+    void *mark = xtx_mark();
+    xtx_partition by = product_groups(grp,n,G,1);
+    xtx_jrows x = *J;
+    colsel selection;
+    if (gather) {
+        /* Select columns on the source. Apply row indices at the reader,
+           including during replay. No copy of the gathered matrix. */
+        x.gather = gather;
+    }
+    int *at;
+    xtx_row_design d[2] = {select_view(&x,&selection,cols,k,&at)};
+    x.n = d[0].n = n;
+    double *final = out;
+    int groups = K*G;
+    out = wide_result(out,at != NULL,d[0].p,K,G);
+    if (!w && K != 1) xtx_error("a unit response has one column");
+    cross_response(d,w,n,K,by,threads,out);
+    if (at) copy_cells(out,d[0].p,at,k,NULL,groups,groups,1,final);
+    xtx_release(mark);
+}
+
+void xtx_rows_gram_diag(const xtx_jrows *J, const int *cols, int k, const double *w,
+                        int threads, double *out)
+{
+    if (cols && !k) return;
+    void *mark = xtx_mark();
+    xtx_jrows x = *J;
+    colsel selection;
+    int *at;
+    xtx_row_design d = select_view(&x,&selection,cols,k,&at);
+    double *z = wide_result(out,at != NULL,d.p,1,1);
+    xtx_reduce_diagonal(d,w,threads,z);
+    if (at) copy_cells(z,d.p,at,k,NULL,1,1,1,out);
+    xtx_release(mark);
+}
+
+static int same_scales(xtx_scales a, xtx_scales b)
+{
+    if (a.count != b.count) return 0;
+    for (int i = 0; i < a.count; i++)
+        if (a.items[i].v != b.items[i].v || a.items[i].n != b.items[i].n) return 0;
+    return 1;
+}
+
+static int same_parent(const xtx_jrows *x, const xtx_jrows *y)
+{
+    if (x->nd != y->nd || x->p != y->p || !same_scales(x->outer,y->outer)) return 0;
+    for (int i = 0; i < x->nd; i++)
+        if (!same_scales(x->scale[i],y->scale[i]) ||
+            x->d[i]->order != y->d[i]->order || x->d[i]->design.t != y->d[i]->design.t) return 0;
+    return 1;
+}
+
+static int same_selection(const int *cx, const int *cy, int k)
+{
+    if (cx != cy) for (int i = 0; i < k; i++)
+        if ((cx ? cx[i] : i) != (cy ? cy[i] : i)) return 0;
+    return 1;
+}
+
+static xtx_scales *whole_scales(xtx_jrows *x)
+{
+    return x->nd == 1 && !x->outer.count ? &x->scale[0] : &x->outer;
+}
+
+/* An explicit weight multiplies two completed entries. Otherwise,
+   paired whole-row scales belong to their operands. If one side has
+   an unmatched outer multiplier, use that last factor as the weight.
+   Storage identity only enables symmetry, never a different rounding. */
+static xtx_row_input product_weight(xtx_jrows *x, xtx_jrows *y, const double *w, int *order)
+{
+    if (w) return (xtx_row_input){w,NULL,x->n};
+    xtx_scales *a = whole_scales(x), *b = whole_scales(y);
+    if (a->count == b->count) return (xtx_row_input){NULL,NULL,x->n};
+    xtx_scales *s = a->count > b->count ? a : b;
+    if (s == a) *order = XTX_ROW_SCALE_LEFT;
+    xtx_operand last = s->items[--s->count];
+    return (xtx_row_input){last.v,NULL,last.n};
 }
 
 void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
-		       const xtx_jrows *B, const int *cb, int nb,
-		       const int *rows, xtx_len n, const double *w,
-		       const int *grp, int G, int nthreads_req, double *o)
+                       const xtx_jrows *B, const int *cb, int nb,
+                       const double *w, const int *grp, int G, int threads, double *out)
 {
-    xtx_jrows plain;
-    const double *scale = B && !w && !rows ? extreme_scale(B) : NULL;
-    if (scale) {
-	w = scale;
-	plain = *B;
-	plain.s[0] = NULL;
-	plain.scalar[0] = 0;
-	B = !ca && !cb && same_rows_of(A, &plain) ? NULL : &plain;
-    }
-    int same = B == NULL;
-    int sym = same && cb == NULL;
-    if (same) B = A;
-    if (B->n != A->n) xtx_error("non-conformable arguments");
-    check_rows(rows, n, A->n);
-    if (!grp) G = 1;
     if (!ca) na = A->p;
-    if (!cb) nb = sym ? na : B->p;
-    colsel CA, CB;   /* unset when every column is taken */
-    if (ca) CA = make_colsel(A->p, ca, na);
-    if (cb) CB = make_colsel(B->p, cb, nb);
-    /* The zeros of one design would meet the entries of another. */
-    double times = same && (!w || xtx_core_all_finite(w, n)) ? 1.0 : INFINITY;
-    A = needed_terms(A, rows, n, ca ? &CA : NULL, same && cb ? &CB : NULL, times, nthreads_req);
-    B = same ? A : needed_terms(B, rows, n, cb ? &CB : NULL, NULL, INFINITY, nthreads_req);
-    xtx_len len = (xtx_len) na * nb * G;
-    xtx_clear_output(o, len);
-    selgram P = {A, same ? NULL : B, ca ? &CA : NULL, cb ? &CB : NULL, na, nb, sym, same && !sym, rows, grp, w, G,
-                 NULL, NULL};
-    if (ca || cb) {
-	P.src = numeric_sources(A, P.CA, na);
-	if (P.src) P.rhs = sym ? P.src : numeric_sources(B, P.CB, nb);
-	if (!P.rhs) P.src = NULL;
+    if (!B && !cb) { cb = ca; nb = na; }
+    if (!B) B = A;
+    if (!cb) nb = B->p;
+    if (!grp) G = 1;
+    xtx_len n = A->n;
+    if (n != B->n) xtx_error("non-conformable arguments");
+    if (!n || !na || !nb || !G) {
+        xtx_clear_output(out,(xtx_len)na*nb*G);
+        return;
     }
-    double work = P.src && sym ? JAC_ROW_COST + na * (na + 1.0) :
-        jac_scan_work(A) + (same ? 0 : jac_scan_work(B));
-    int T = xtx_reduce_threads(nthreads_req, n, n * work, (double) len);
-    scratch *SA = alloc_scratch(T, A->p, A->nd);
-    scratch *SB = same ? NULL : alloc_scratch(T, B->p, B->nd);
-    xtx_len width = (ca ? (xtx_len) na : 0) + (cb ? nb : 0);
-    int *pos = width ? xtx_alloc((size_t) T * width, sizeof(int)) : NULL;
-    double *val = width ? xtx_alloc((size_t) T * width, sizeof(double)) : NULL;
-    selgram_job job = { &P, SA, SB, pos, val, width, 0, NULL };
-    /* One panel per worker, also respecting the interrupt work budget.
-       Grouped and indexed rows need their per-row destinations or offsets. */
-    xtx_len cols = (xtx_len) na + (sym && !w ? 0 : nb);
-    if (P.src && !grp && !rows && n && cols <= XTX_BLAS_PANEL &&
-        (!xtx_check_interrupt || len <= REDUCTION_BUDGET)) {
-        job.block = dense_block_rows(n, (int) cols);
-        if (xtx_check_interrupt && job.block * (double) len > REDUCTION_BUDGET)
-            job.block = (int) (REDUCTION_BUDGET / len);
-        job.panel = xtx_alloc((size_t) T * cols * job.block, sizeof(double));
-    }
-    jac_reduce(n, T, len, o, selgram_rows, &job, job.panel != NULL);
-    if (sym) mirror_gram(o, na, G);
+    void *mark = xtx_mark();
+    xtx_jrows x = *A, y = *B;
+    int order = XTX_ROW_ORDINARY;
+    xtx_row_input weight = product_weight(&x,&y,w,&order);
+    int same = na == nb && same_parent(&x,&y) && same_selection(ca,cb,na);
+    colsel left, right;
+    int *row, *col;
+    xtx_row_design d[2] = {select_view(&x,&left,ca,na,&row)};
+    if (!same) d[1] = select_view(&y,&right,cb,nb,&col);
+    else col = row;
+    xtx_len q = d[!same].p;
+    double *z = wide_result(out,row || col,d[0].p,(double)q,G);
+    xtx_reduce_product(d,!same,weight,order,product_groups(grp,n,G,0),threads,z);
+    if (row || col) copy_cells(z,d[0].p,row,na,col,nb,q,G,out);
+    xtx_release(mark);
 }

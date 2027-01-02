@@ -255,7 +255,9 @@ def _batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
         yield from _remote_batches(x, inputs)
     else:
         x = from_array(x)
-        values = [v if v is None else np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v) for v in inputs]
+        # Preserve masks for the callback and for _vector's finite check during compression.
+        arrays = (v.to_numpy() if hasattr(v, "to_numpy") else v for v in inputs)
+        values = [v if v is None or np.ma.isMaskedArray(v) else np.asarray(v) for v in arrays]
         if any(v is not None and (v.ndim not in (1, 2) or len(v) != x.n) for v in values):
             raise ValueError(f"The inputs must have one value or row per row of the design ({x.n}).")
         if x.n:
@@ -298,7 +300,7 @@ def _remote_batches(x: Any, inputs: list) -> Iterator[tuple[Any, list]]:
                 arrays[var] = np.ascontiguousarray(pd.Categorical(a, categories=v.texts).codes.astype(np.int32) + 1)
             else:
                 arrays[var] = np.asfortranarray(a.to_numpy(dtype=np.float64).reshape(-1, 1))
-        design = _with_arrays(D._structure, {k: arrays[k[0]] for k in _array_keys(D._structure)}, n)
+        design = _with_arrays(D._structure, arrays, n)
         if x._s is not None:
             design = design * column[-1].to_numpy(dtype=np.float64)
         values, at = [], nv
@@ -335,17 +337,7 @@ def _frames(result: Any, con: Any, names: list[str]) -> Iterator[pd.DataFrame]:
 # ----------------------------------------------------------------------
 
 
-def _array_key(c: Any) -> tuple:
-    """What identifies an array of a design among its components: the variable, and the columns of a numeric one."""
-    return (c.var, None if c.kind == "f" else tuple(c.names))
-
-
-def _array_keys(S: Any) -> dict[tuple, Any]:
-    """The arrays of a structure: the codes of its factors and the values of its numeric variables, once each."""
-    return {_array_key(c): c.codes if c.kind == "f" else c.values for t in S.terms for c in t.components}
-
-
-def _with_arrays(S: Any, arrays: dict[tuple, np.ndarray], n: int, same: list = ()) -> Design:
+def _with_arrays(S: Any, arrays: dict[int, np.ndarray], n: int, same: list = ()) -> Design:
     """The design of a structure with other rows (``same``: structures whose tables of contrasts can have one more
     row, for values that are not a level)."""
     terms = []
@@ -354,8 +346,8 @@ def _with_arrays(S: Any, arrays: dict[tuple, np.ndarray], n: int, same: list = (
         for j, c in enumerate(t.components):
             for other in same:
                 c = max(c, other.terms[i].components[j], key=lambda c: c.nrc if c.kind == "f" else 0)
-            a = arrays[_array_key(c)]
-            comps.append(replace(c, codes=a) if c.kind == "f" else replace(c, values=a))
+            a = arrays[c.var]
+            comps.append(replace(c, codes=a, borrowed=False) if c.kind == "f" else replace(c, values=a, borrowed=False))
         terms.append(replace(t, components=comps))
     return Design(structure=replace(S, terms=terms, n=n, index=None, data=None, kept=None))
 
@@ -368,8 +360,8 @@ def _stack(pieces: list[Design]) -> Design:
         X = np.asfortranarray(np.concatenate([D._dense for D in pieces]))
         return Design(dense=X, names=pieces[0].columns, spec=pieces[0].model_spec)
     parts = [D._structure for D in pieces]
-    arrays = [_array_keys(S) for S in parts]
-    joined = {k: np.asfortranarray(np.concatenate([a[k] for a in arrays])) for k in arrays[0]}
+    # Structure packs each new buffer into immutable column-major storage once.
+    joined = {k: np.concatenate([part.buffers[k].array for part in parts]) for k in parts[0].buffers}
     return _with_arrays(parts[0], joined, sum(D.n for D in pieces), parts[1:])
 
 
@@ -420,14 +412,21 @@ class _Groups:
             if not set(self.moments) <= set(sums) or np.any(sums[self.moments[1]] < 0):
                 raise ValueError("`moments` must name a variable and non-negative weights among the sums.")
             at = np.array([list(sums).index(k) for k in self.moments], dtype=np.int32)
-        arrays = {(0, ""): np.asfortranarray(D._dense)} if D._structure is None else _array_keys(D._structure)
-        ints = [a for a in arrays.values() if a.dtype.kind == "i"]
-        doubles = [np.ascontiguousarray(a[:, j]) for a in arrays.values() if a.dtype.kind == "f" for j in range(a.shape[1])]
+        if D._structure is None:
+            layout, arrays = D.p, [np.asfortranarray(D._dense)]
+        else:
+            # Check each term's slots, but read each buffer once in first-use order.
+            layout = tuple(tuple((c.var, None if c.kind == "f" else tuple(c.names)) for c in t.components)
+                           for t in D._structure.terms)
+            arrays = [b.array for b in D._structure.buffers.values()]
+        ints = [a for a in arrays if a.dtype.kind == "i"]
+        doubles = [np.ascontiguousarray(a[:, j]) for a in arrays if a.dtype.kind == "f" for j in range(a.shape[1])]
         doubles += keys.values()
         if self.table is None:
-            self.names, self.layout = list(sums), (len(ints), len(doubles))
-            self.table = _core.patterns_new(*self.layout, len(sums) + 2 * (at is not None), self.limit, self.max_bytes)
-        elif self.names != list(sums) or self.layout != (len(ints), len(doubles)):
+            self.names, self.layout = list(sums), layout
+            self.table = _core.patterns_new(len(ints), len(doubles), len(sums) + 2 * (at is not None),
+                                            self.limit, self.max_bytes)
+        elif self.names != list(sums) or self.layout != layout:
             raise ValueError("The columns to group or to sum changed between batches.")
         first = _core.patterns_add(self.table, D.n, ints, doubles, list(sums.values()), at)
         if first is None:

@@ -1,61 +1,67 @@
-"""Both languages give the planner of the C core the same blocks (r/inst/golden/plans.txt), and get the same plans."""
-from pathlib import Path
-
+"""Golden instructions and operands for symbolic reductions."""
 import numpy as np
-import pandas as pd
 import pytest
-from _frames import design_matrix
-from scipy.special import expit
 
 import XtX
-from XtX import _core, _plan
-
-PATH = Path(__file__).resolve().parents[2] / "r" / "inst" / "golden" / "plans.txt"
-if not PATH.is_file():
-    pytest.skip("not in the repository", allow_module_level=True)
+from XtX import _core
+from XtX._plan import KIND, TYPE
 
 
-def _blocks():
-    for block in PATH.read_text().split("\n## ")[1:]:
-        name, _, code, *steps = block.strip().split("\n")
-        yield pytest.param(code.removeprefix("Python: "), steps, id=name)
+def test_normal_equations():
+    def products(X, y):
+        return dict(G=X.T @ X, r=X.T @ y)
+
+    p = XtX.design_compile(products, coefficients=None, rows="y").program
+    assert p.designs == (-1,) and p.inputs == (-2,)
+    np.testing.assert_array_equal(p.ops, [[KIND["unit"], -1, -1], [KIND["input"], 0, -1]])
+    np.testing.assert_array_equal(p.results, [[0, 0, 0, 0], [1, 0, -1, 1]])
 
 
-def _text(code):
-    """A step on each line, with the kinds of its operations, and the program of a pass over the rows."""
-    i = np.arange(1, 41)
-    x, z, w = i / 10, np.cos(i), 1 + i / 40
-    D = design_matrix("~ x + f", pd.DataFrame({"x": x, "f": np.tile(["a", "b"], 20)}))
-    names = dict(np=np, inv=np.linalg.inv, expit=expit, gram_diagonal=XtX.gram_diagonal,
-                 quadratic_diagonal=XtX.quadratic_diagonal, design_sweep=XtX.design_sweep, D=D, S=w * D,
-                 E=XtX.from_array(np.column_stack([np.ones(40), x, z])), w=w, z=z, y=np.sin(i), i=i,
-                 b=np.array([.1, .2, .3]), a=np.array([1., 2., 3.]), V=np.eye(3) + .1)
-    names["Y"] = np.column_stack([names["y"], z])
-    with XtX.design_fuse() as block:
-        names["block"], out = block, []
-        for line in code.split("; "):
-            name, equal, expression = line.partition(" = ")
-            if equal and name.isalpha():
-                names[name] = eval(expression, names)
-            else:
-                out.append(eval(line, names))
-        steps = block._plan(block._state(out))[1]
-        records = block.records
-    kinds = {v: k for k, v in _plan.KIND.items()}
+def test_three_roots_share_projection():
+    def objective(X, b, y):
+        v = np.exp(X @ b)
+        return dict(total=np.sum(v), score=X.T @ (v - y), gram=X.T @ (v[:, None] * X))
 
-    def kind(ids):
-        return ["none" if j < 0 else kinds[records[j][0]] for j in ids]
-
-    def line(step, s):
-        if step == "rows":
-            return [*kind(s[:3]), "alone" if s[4] == _core.PLAN_NONE else "predicts", *s[5:11], *s[11 + s[10]:]]
-        if step == "gram":
-            return [*kind(s[:1]), *(v for j in range(3, len(s), 3) for v in (*kind(s[j:j + 1]), s[j + 2]))]
-        return [] if step == "again" else kind(s)
-
-    return [" ".join(map(str, [step, *line(step, s)])) for step, s in steps]
+    p = XtX.design_compile(objective, fixed="y").program
+    assert p.designs == (-1,) and p.inputs == (-2, -3)
+    np.testing.assert_array_equal(p.ops, [[KIND["projection"], 0, 0], [KIND["exp"], 0, -1],
+                                          [KIND["input"], 1, -1], [KIND["subtract"], 1, 2]])
+    np.testing.assert_array_equal(p.results[:, 1:], [[-1, -1, 1], [0, -1, 3], [0, 0, 1]])
 
 
-@pytest.mark.parametrize("code, steps", _blocks())
-def test_same_plan_as_r(code, steps):
-    assert _text(code) == steps
+def test_rectangular_columns_keep_orientation():
+    def mixed(X, Z, w):
+        return dict(left=X.T @ (w[:, None] * Z), right=Z.T @ (w[:, None] * X))
+
+    p = XtX.design_compile(mixed, designs=("X", "Z"), coefficients=None, rows="w").program
+    assert p.designs == (-1, -2) and p.inputs == (-3,)
+    np.testing.assert_array_equal(p.ops, [[KIND["input"], 0, -1]])
+    np.testing.assert_array_equal(p.results[:, 1:], [[0, 1, 0], [1, 0, 0]])
+
+
+def test_repeated_projection_with_another_coefficient():
+    def difference(X, b, a):
+        residual = X @ b - X @ a
+        return dict(score=X.T @ residual, same=X.T @ (X @ b - X @ a))
+
+    plan = XtX.design_compile(difference, coefficients=("b", "a"))
+    assert plan.slots == {"score": 0, "same": 0}
+    p = plan.program
+    assert p.designs == (-1,) and p.inputs == (-2, -3)
+    np.testing.assert_array_equal(p.ops, [[KIND["projection"], 0, 0], [KIND["projection"], 0, 1],
+                                          [KIND["subtract"], 0, 1]])
+    np.testing.assert_array_equal(p.results[:, 1:], [[0, -1, 2]])
+
+
+def test_malformed_programs():
+    d, v, s = TYPE["design"], TYPE["vector"], TYPE["scalar"]
+    cross, total, product = KIND["cross"], KIND["sum"], KIND["product"]
+    for graph, inputs in [
+        ([], [d]), ([total], [d]), ([cross, -1], [d]), ([total, 0], [d]),
+        ([total, 2**40], [d]), ([total, -2], [d]), ([total, -2], [d, s]),
+        ([total, -2], [v, v]), ([total, -2], [d, 99]), ([cross, -1, -2], [d, s]),
+        ([product, -1, -2], [d, v]), ([product, -1, -2, total, 0], [d, d]),
+        ([cross, -1, -1, total, 0], [d]), ([cross, -1, -1, total], [d]),
+    ]:
+        with pytest.raises((ValueError, OverflowError)):
+            _core.plan(graph, inputs)

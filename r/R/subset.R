@@ -60,7 +60,7 @@ xtx_col_index <- function(j, cn, p = length(cn)) {
 ## one group still have the same bits in every input. Renumbered in order of
 ## first appearance, as xtx_dedup_groups() numbers them.
 xtx_carry_groups <- function(x, out, rows) {
-    g <- x$cache$groups
+    g <- xtx_data_cache(x)$groups
     if (is.null(g)) {
         return(invisible(NULL))
     }
@@ -114,48 +114,72 @@ xtx_row_index <- function(i, n) {
 ## whether `rows` repeats an index.
 xtx_rows <- function(x, rows, dup) {
     if (xtx_is_comb(x)) {
-        pick <- function(s) if (length(s) > 1L) s[rows] else s
+        pick <- function(s) {
+            if (is.list(s)) lapply(s, pick) else if (length(s) > 1L) s[rows] else s
+        }
         ## each design carries its own cached groups
         d1 <- xtx_rows(x$design, rows, dup)
         xtx_carry_groups(x$design, d1, rows)
         d2 <- NULL
-        if (!is.null(x$design2)) {
+        if (!is.null(x$design2) && .Call(C_xtx_same_storage, list(x$design), list(x$design2))) {
+            d2 <- d1
+        } else if (!is.null(x$design2)) {
             d2 <- xtx_rows(x$design2, rows, dup)
+            ## Operands can overlap in only some of their source views.
+            ## One gather gives each shared view the same order on both sides.
+            shared <- match(xtx_row_alignment(x$design2)$view,
+                            xtx_row_alignment(x$design)$view, nomatch = 0L)
+            if (any(shared > 0L)) d2$alignment$view[shared > 0L] <- d1$alignment$view[shared]
             xtx_carry_groups(x$design2, d2, rows)
         }
-        return(xtx_combine(d1, pick(x$scale), d2, pick(x$scale2)))
+        return(xtx_combine(d1, pick(x$scale), d2, pick(x$scale2), pick(x$outer)))
     }
     out <- x
-    out$cache <- new.env(parent = emptyenv())
+    out$alignment <- xtx_row_selection(x)
     out$n <- length(rows)
     if (identical(x$path, "dense")) {
         X <- x$dense
         att <- attributes(X)
+        att[["contrasts"]] <- x$contrasts
         Y <- X[rows, , drop = FALSE]
         for (nm in setdiff(names(att), c("dim", "dimnames"))) {
             attr(Y, nm) <- att[[nm]]
         }
         out["dense"] <- list(Y)
+        out$cache <- new.env(parent = emptyenv())
         return(out)
     }
-    vars <- x$vars
+    vars <- xtx_vars(x)
     att <- attributes(vars)
-    new <- lapply(vars, xtx_var_rows, rows = rows)
+    ## Different encodings can name the same private membership vector.
+    ## Gather by buffer identity, retaining each slot and its own encoding.
+    columns <- unclass(vars)
+    restore <- NULL
+    if (length(columns) > 1L && !is.null(xtx_frame_owner(x))) {
+        ids <- .Call(C_xtx_slot_ids, columns)
+        if (anyDuplicated(ids)) {
+            keep <- unique(ids)
+            restore <- match(ids, keep)
+            columns <- columns[keep]
+        }
+    }
+    new <- lapply(columns, xtx_var_rows, rows = rows)
+    if (!is.null(restore)) new <- new[restore]
     rn <- xtx_row_names(vars)
     att[["row.names"]] <- if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) unname(rows) else rn[rows]
     att[["xtx_repeated"]] <- if (dup) TRUE
     attributes(new) <- att
-    out$vars <- new
-    out
+    xtx_store_vars(out, new)
 }
 
 ## Rows of one prepared variable, keeping its attributes (factor levels,
 ## class and contrasts; the parameters of poly() and the like).
 xtx_var_rows <- function(v, rows) {
     att <- attributes(v)
-    if (is.matrix(v)) {
-        y <- unclass(v)[rows, , drop = FALSE]
-        dn <- dimnames(v)
+    if (length(att[["dim"]]) == 2L) {
+        ## .subset() bypasses class methods and requires both indices.
+        y <- .subset(v, rows, seq_len(att[["dim"]][[2L]]), drop = FALSE)
+        dn <- att[["dimnames"]]
         if (!is.null(dn[[1L]])) {
             dn[[1L]] <- dn[[1L]][rows]
         }

@@ -1,13 +1,17 @@
-"""quadratic_diagonal picks the path of R's xtx_quad: the row kernel for a
-wide sparse design with a symmetric V, the tables otherwise."""
+"""Quadratic forms against independent row references across widths and scales."""
+
+from fractions import Fraction
+from math import fsum
 
 import numpy as np
-from _frames import design_matrix
 import pandas as pd
+import pytest
+from _frames import design_matrix
+from _roundoff import assert_within_roundoff
+from formulaic import model_matrix
 
 import XtX
 from XtX import quadratic_diagonal
-from XtX import _ops, _rows
 
 
 def _data(n=4000):
@@ -27,86 +31,128 @@ def _V(p, sym=True, seed=3):
     return A.T @ A if sym else A
 
 
-def test_the_predicate_follows_the_width():
+def _reference(X, V, *, exact=False):
+    # Work only on the support of each row. The wide fixture has at most
+    # five active columns, so neither X V nor an n by n product is needed.
+    value, magnitude, count = [], [], []
+    number = Fraction.from_float if exact else float
+    for row in X:
+        active = [(i, number(float(row[i]))) for i in np.flatnonzero(row)]
+        terms, bounds = [], []
+        for j, y in active:
+            column = [x * number(float(V[i, j])) for i, x in active]
+            # Round both X V and its entrywise product with X to binary64.
+            projected = float(sum(column)) if exact else fsum(column)
+            terms.append(projected * float(y))
+            bounds.append(fsum(abs(v * y) for v in column))
+        count.append(len(active)**2)
+        value.append(fsum(terms))
+        magnitude.append(fsum(bounds))
+    return np.array(value), np.array(magnitude), np.array(count)
+
+
+@pytest.mark.parametrize("formula", ["y ~ f * g + x", "y ~ f * x"])
+@pytest.mark.parametrize("sym", [True, False])
+def test_quadratic_forms_on_factor_interactions(formula, sym):
     d = _data()
-    assert _ops.quad_sparse_rows(design_matrix("y ~ f * g + x", d))
-    assert not _ops.quad_sparse_rows(design_matrix("y ~ f * x", d))  # p < 128
+    D = design_matrix(formula, d)
+    X = model_matrix(formula, d).rhs.to_numpy(dtype=float)
+    V = _V(D.p, sym=sym)
+    ref = _reference(X, V)
+    assert_within_roundoff(quadratic_diagonal(D, V), *ref)
 
 
-def test_wide_symmetric_takes_the_row_kernel_bitwise():
-    D = design_matrix("y ~ f * g + x", _data())
-    V = _V(D.p)
-    assert np.array_equal(quadratic_diagonal(D, V), _rows.quad(D, V))
-    assert not np.array_equal(_ops.quad(D, V), _rows.quad(D, V))
+def test_exact_signed_residual_after_diagonal_cancellation():
+    x = np.array([1., -1., -1., 1.])
+    D = design_matrix("~ x", pd.DataFrame({"x": x}))
+    V = np.array([[2.**51, .5], [.5, -2.**51]])
+    # The two diagonal contributions cancel and the cross terms sum to x.
+    np.testing.assert_array_equal(quadratic_diagonal(D, V), x)
 
 
-def test_wide_nonsymmetric_takes_the_tables_bitwise():
-    D = design_matrix("y ~ f * g + x", _data())
-    V = _V(D.p, sym=False)
-    assert np.array_equal(quadratic_diagonal(D, V), _ops.quad(D, V))
-
-
-def test_narrow_takes_the_tables_bitwise():
-    D = design_matrix("y ~ f * x", _data())
-    V = _V(D.p)
-    assert np.array_equal(quadratic_diagonal(D, V), _ops.quad(D, V))
-
-
-def test_extreme_V_takes_the_row_kernel_bitwise():
-    # R's range guard: entries outside [1e-100, 1e100] skip the tables.
-    D = design_matrix("y ~ f * x", _data())
-    for sym in (True, False):
-        for k in (1e-120, 1e120):
-            V = _V(D.p, sym=sym)
-            V[0, 0] = k
-            assert quadratic_diagonal(D, V).tobytes() == _rows.quad(D, V).tobytes()
-
-
-def test_in_range_matches_the_core_scan():
-    from XtX import _core
-
-    assert _core.in_range(np.array([0., 1e-200, -1e200]))
-    assert not _core.in_range(np.array([1e-201, 1e201]))
-    assert _core.in_range(np.array([0.0, 1e-100, -1e100]), 1e-100, 1e100)
-    assert not _core.in_range(np.array([1e-101]), 1e-100, 1e100)
-    assert not _core.in_range(np.array([1e101]), 1e-100, 1e100)
-    assert not _core.in_range(np.array([1.0, np.nan]), 1e-100, 1e100)
-
-
-def test_overflowing_tables_fall_back_to_the_row_kernel(monkeypatch):
-    d = _data()
-    d["x"] = d["x"] * 1e160  # x^2 V overflows in the tables
+@pytest.mark.parametrize("sym", [True, False])
+def test_extreme_covariance_entries(sym):
+    d = _data(160)
+    d.loc[0, "x"] = 0.
+    d.loc[0, "f"] = "a"  # only the intercept survives, even for tiny V[0, 0]
     D = design_matrix("y ~ f * x", d)
-    V = _V(D.p)
-    assert not np.all(np.isfinite(_ops.quad(D, V)))
-    assert np.array_equal(quadratic_diagonal(D, V), _rows.quad(D, V), equal_nan=True)
-    # and the fallback is what returns, whatever the tables gave
-    D2 = design_matrix("y ~ f * x", _data())
-    V2 = _V(D2.p)
-    monkeypatch.setattr(_ops, "quad", lambda x, V: np.full(x.n, np.inf))
-    assert quadratic_diagonal(D2, V2).tobytes() == _rows.quad(D2, V2).tobytes()
+    X = model_matrix("y ~ f * x", d).rhs.to_numpy(dtype=float)
+    V = _V(D.p, sym=sym)
+    for k in (1e-120, -1e-120, 1e120, -1e120):
+        V[0, 0] = k
+        ref = _reference(X, V, exact=True)
+        got = quadratic_diagonal(D, V)
+        assert got[0] == k
+        assert_within_roundoff(got, *ref)
+
+
+@pytest.mark.parametrize("k", [0., 1e-101, 1e-100, -1e100, -1e101])
+def test_single_coefficient_at_product_range_boundaries(k):
+    d = pd.DataFrame({"x": [0., 1., -2., .5]})
+    D = design_matrix("0 + x", d)
+    for X in (D, d.to_numpy(), XtX.from_array(d.to_numpy())):
+        np.testing.assert_array_equal(quadratic_diagonal(X, [[k]]), [0., k, 4 * k, k / 4])
+
+
+@pytest.mark.parametrize("k", [np.nan, np.inf, -np.inf])
+def test_nonfinite_covariance_is_rejected(k):
+    D = design_matrix("~ x * f", _data(50))
+    V = np.eye(D.p)
+    V[0, -1] = k
+    for X in (D, np.asarray(D), D[:, ::-1]):
+        with pytest.raises(ValueError, match="finite"):
+            quadratic_diagonal(X, V)
+
+
+def test_weighted_diagonal_at_and_beyond_the_entry_bounds():
+    # Squaring first would lose every nonzero entry to underflow or overflow.
+    X = XtX.from_array(np.diag([0., 1e-200, -1e200, 1e-201, 1e201]))
+    w = np.array([1., 1e100, 1e-100, 1e100, 1e-100])
+    expected = [0., 1e-300, 1e300, 1e-302, 1e302]
+    np.testing.assert_allclose(XtX.gram_diagonal(X, weights=w), expected, rtol=1e-15, atol=0.)
+
+
+@pytest.mark.parametrize("sign", [1., -1.])
+def test_quadratic_overflow_is_local_and_signed(sign):
+    d = _data()
+    d["x"] = np.resize([0., 2., -2.**520, 2.**520], len(d))
+    D = design_matrix("y ~ f * x", d)
+    V = np.zeros((D.p, D.p))
+    i = list(D.columns).index("x")
+    # x squared overflows on half the rows, even when x V x' is finite.
+    for weight, large in ((2.**-200, 2.**840), (1., np.inf)):
+        V[i, i] = sign * weight
+        expected = sign * np.resize([0., 4 * weight, large, large], D.n)
+        np.testing.assert_array_equal(quadratic_diagonal(D, V), expected)
 
 
 def test_quadratic_forms_leave_out_terms_without_changing_them():
     d = _data(300)
     d.loc[3, "x"] = 0.0
-    D = design_matrix("y ~ f * x + g", d)
-    E = D.model_spec.get_model_matrix(d.assign(x=d.x + 1)).__wrapped__
-    F = D.model_spec.get_model_matrix(d.assign(f="b")).__wrapped__
+    formula = "y ~ f * x + g"
+    shifted, changed = d.assign(x=d.x + 1), d.assign(f="b")
+    D = design_matrix(formula, d)
+    E = D.model_spec.get_model_matrix(shifted).__wrapped__
+    F = D.model_spec.get_model_matrix(changed).__wrapped__
+    mm = model_matrix(formula, d).rhs
+    base = mm.to_numpy(dtype=float)
+    plus = mm.model_spec.get_model_matrix(shifted).to_numpy(dtype=float)
+    other = mm.model_spec.get_model_matrix(changed).to_numpy(dtype=float)
     s = np.random.default_rng(1).uniform(1, 2, D.n)
+    scale = s[:, None]
     at = {nm: j for j, nm in enumerate(D.columns)}
     keeps = [[at["x"]], [at["x"], at["f[T.c]"]], [at["f[T.b]"], at["x"], 0], [5, 5, at["x"]], list(range(D.p))[::-1], [0]]
-    for J in (D, s * D, E - D, F - D, s * (E - D), s * E - D, D - D):
-        X = np.asarray(J)
+    for J, X in ((D, base), (s * D, scale * base), (E - D, plus - base), (F - D, other - base),
+                 (s * (E - D), scale * (plus - base)), (s * E - D, scale * plus - base),
+                 (D - D, np.zeros_like(base))):
+        np.testing.assert_array_equal(np.asarray(J), X)
         for keep in keeps:
             V = _V(len(keep))
-            want = np.einsum("ij,jk,ik->i", X[:, keep], V, X[:, keep])
-            np.testing.assert_allclose(quadratic_diagonal(J[:, keep], V), want, rtol=1e-9, atol=1e-9)
+            assert_within_roundoff(quadratic_diagonal(J[:, keep], V), *_reference(X[:, keep], V))
         V, b = _V(D.p), np.arange(1.0, D.p + 1)
-        with XtX.design_fuse() as out:
-            out.output(fit=J @ b, var=quadratic_diagonal(J, V))
-        np.testing.assert_allclose(out["fit"], X @ b, rtol=1e-9, atol=1e-9)
-        np.testing.assert_allclose(out["var"], np.einsum("ij,jk,ik->i", X, V, X), rtol=1e-9, atol=1e-9)
+        out = dict(fit=J @ b, var=quadratic_diagonal(J, V))
+        assert_within_roundoff(out["fit"], X @ b, abs(X) @ abs(b), D.p)
+        assert_within_roundoff(out["var"], *_reference(X, V))
 
 
 def test_quadratic_forms_of_designs_with_other_terms():
@@ -115,11 +161,10 @@ def test_quadratic_forms_of_designs_with_other_terms():
     D0 = XtX.from_blocks([dict(names=["a"], values=[z]), dict(names=["b"], values=[x])], n=50)
     J, V = D1 - D0, _V(2)
     X = np.column_stack([x - z, z - x])
-    np.testing.assert_allclose(quadratic_diagonal(J[:, [1]], V[1:, 1:]), V[1, 1] * X[:, 1] ** 2)
-    with XtX.design_fuse() as out:
-        out.output(fit=J @ np.ones(2), var=quadratic_diagonal(J, V))
-    np.testing.assert_allclose(out["fit"], X.sum(1), atol=1e-12)
-    np.testing.assert_allclose(out["var"], np.einsum("ij,jk,ik->i", X, V, X))
+    assert_within_roundoff(quadratic_diagonal(J[:, [1]], V[1:, 1:]), *_reference(X[:, [1]], V[1:, 1:]))
+    out = dict(fit=J @ np.ones(2), var=quadratic_diagonal(J, V))
+    np.testing.assert_array_equal(out["fit"], np.zeros(len(x)))
+    assert_within_roundoff(out["var"], *_reference(X, V))
 
 
 def test_repeated_factor_prediction_reads_current_codes_and_scales():
@@ -134,11 +179,13 @@ def test_repeated_factor_prediction_reads_current_codes_and_scales():
     for code in (2, 3, 0, 1):
         codes[0] = code
         y = np.where(codes == 0, np.nan, codes)
-        xb, q = _core.rows_predict(D, b, V, 2)
+        xb = _core.rows(0, D, b, None, 1, 2)[:, 0]
+        q = _core.rows(3, D, V, None, 1, 2)
         np.testing.assert_array_equal(xb, y)
         np.testing.assert_array_equal(q, y**2)
-        np.testing.assert_array_equal(_core.rows(3, D, V, None, 1, 2), q)
     scale = np.arange(len(codes), dtype=float)
-    xb, q = _core.rows_predict((D, scale, None, None, None), b, V, 2)
+    scaled = (D, scale, None, None, None)
+    xb = _core.rows(0, scaled, b, None, 1, 2)[:, 0]
+    q = _core.rows(3, scaled, V, None, 1, 2)
     np.testing.assert_array_equal(xb, scale * codes)
     np.testing.assert_array_equal(q, (scale * codes)**2)

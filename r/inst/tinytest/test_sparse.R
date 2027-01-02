@@ -187,3 +187,30 @@ local({
     )
     expect_equal(crossprod(Wr, D), as.matrix(Matrix::crossprod(Wr, Dm)), tolerance = 1e-12, check.attributes = FALSE)
 })
+
+## Each column of W defines a complete dot product. The unrelated first
+## column must not split (1 - e)(1 + e) - 1 across rounded partial sums.
+local({
+    e <- 2^-27
+    D <- design_matrix(~ 0 + x, data.frame(x = c(1 + e, -1)))
+    W <- Matrix::sparseMatrix(i = c(2, 1, 2), j = c(1, 2, 2), x = c(1, 1 - e, 1))
+    want <- matrix(c(-1, -2^-54), ncol = 1L)
+    expect_identical(unname(crossprod(W[, 2, drop = FALSE], D)), want[2, , drop = FALSE])
+    expect_identical(unname(crossprod(W, D)), want)
+    J <- design_matrix(D, data.frame(x = c(2 + e, 0))) - design_matrix(D, data.frame(x = c(1, 1)))
+    expect_identical(unname(crossprod(W, J)), want)
+
+    ## The signed column cancels both 2^60 and an overflowing 2^1024.
+    ## Repeat a selected column and leave the last column of W empty.
+    D <- design_matrix(~ 0 + x + z, data.frame(x = c(2^1023, 3, 2^1023), z = c(2^59, 1, 2^59)))
+    W <- Matrix::sparseMatrix(i = c(3, 1:3), j = c(1, 2, 2, 2), x = c(1, 2, 1, -2), dims = c(3, 3))
+    want <- rbind(c(2^59, 2^1023, 2^59), c(1, 3, 1), c(0, 0, 0))
+    expect_identical(unname(crossprod(W, D[, c(2, 1, 2)])), want)
+
+    ## An absent entry skips the row. A stored zero multiplies it.
+    D <- design_matrix(~ 0 + x + z, data.frame(x = c(NA_real_, 3), z = c(Inf, 5)), na.action = "na.pass")
+    W <- Matrix::sparseMatrix(i = c(2, 1, 2), j = c(1, 2, 2), x = c(1, 0, 1))
+    expect_true(any(W@x == 0))
+    expect_identical(unname(crossprod(W, D)), rbind(c(3, 5), c(NA_real_, NaN)))
+    expect_identical(unname(crossprod(Matrix::drop0(W), D)), rbind(c(3, 5), c(3, 5)))
+})

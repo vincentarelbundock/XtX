@@ -10,17 +10,26 @@ from scipy import sparse
 import XtX
 
 
+def _normalize(n, totals):
+    """Caller-side scaling of sparse results without forming reciprocals."""
+    if np.any(~np.isfinite(totals) | (totals == 0)):
+        raise ValueError("Group weight totals must be finite and nonzero.")
+    cells = n.tocoo(copy=True)
+    cells.data = cells.data / totals[cells.row]
+    return cells.tocsr()
+
+
 def _run(x, g, h, w, outputs="SB"):
-    with XtX.design_fuse() as out:
-        n = g.T @ (w * h)
-        d = g.T @ w
-        b = g.T @ (w * x)
-        if "S" in outputs:
-            out.output(S=n.T @ (n / d[:, None]))
-        if "B" in outputs:
-            out.output(B=n.T @ (b / d[:, None]))
-        if "N" in outputs:
-            out.output(N=n, scaled=n / d[:, None])
+    out = {}
+    n = g.T @ (w * h)
+    d = g.T @ w
+    b = g.T @ (w * x)
+    if "S" in outputs:
+        out.update(S=n.T @ _normalize(n, d))
+    if "B" in outputs:
+        out.update(B=n.T @ (b / d[:, None]))
+    if "N" in outputs:
+        out.update(N=n, scaled=_normalize(n, d))
     return out
 
 
@@ -143,10 +152,8 @@ def test_local_sparse_division_uses_only_stored_cells():
     h = XtX.design_groups(d, np.arange(3))
 
     def scale(w):
-        with XtX.design_fuse() as out:
-            n = g.T @ (w * h)
-            out.output(a=n / (g.T @ w)[:, None])
-        return out["a"]
+        n = g.T @ (w * h)
+        return _normalize(n, g.T @ w)
 
     a = scale(np.array([1e-310, 1., 1.]))
     assert sparse.issparse(a) and a.nnz == 3

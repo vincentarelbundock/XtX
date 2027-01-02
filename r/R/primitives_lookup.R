@@ -54,7 +54,7 @@ xtx_c_lookup <- function(values, key, levels = NULL) {
     }
     if (!xtx_is_column(key)) {
         if (is.null(levels)) {
-            if (!is.integer(key)) {
+            if (typeof(key) != "integer") {
                 key <- as.integer(key)
             }
             ## (a matrix of values gives an n x k matrix, in one call)
@@ -304,17 +304,23 @@ xtx_key_order <- function(keys, text) {
 xtx_key_groups <- function(key) {
     out <- .Call(C_xtx_key_groups, key) %||%
         .Call(C_xtx_key_groups, lapply(key, function(v) if (is.character(v)) enc2utf8(v) else v))
-    if (is.list(out)) out$levels <- as.data.frame(out$levels, stringsAsFactors = FALSE, optional = TRUE)
+    if (is.list(out)) {
+        for (j in seq_along(key)) {
+            if (is.factor(key[[j]])) out$levels[[j]] <- levels(key[[j]])[out$levels[[j]]]
+        }
+        out$levels <- as.data.frame(out$levels, stringsAsFactors = FALSE, optional = TRUE)
+    }
     out
 }
 
 xtx_p_nested <- function(a, b) {
-    if (identical(a, b)) {
-        return(TRUE)
-    }
     if (!xtx_is_column(a$codes) && !xtx_is_column(b$codes)) {
+        ## The caller checked row alignment before extracting the codes.
+        if (!is.null(a$codes) && !is.null(b$codes) && identical(a$G, b$G) &&
+            .Call(C_xtx_same_storage, list(a$codes), list(b$codes))) return(TRUE)
         return(.Call(C_xtx_fe_nested, a$codes, b$codes, b$G))
     }
+    if (identical(a, b)) return(TRUE)
     ct <- xtx_p_crosstab(a, b) # Ga x Gb
     all(diff(ct@p) == 1L)
 }
@@ -333,33 +339,32 @@ xtx_p_center <- function(x) {
         x2$id <- xtx_tmp_name("xtx")
         return(list(x = x2, T = ctr$T))
     }
-    mt <- x$training_terms
-    mf <- x$vars
-    if (is.null(mt) || is.null(mf)) {
+    ## Check the switch before lookup, including on a warm QR refit.
+    if (!isTRUE(getOption("xtx.fe_center", TRUE))) return(NULL)
+    mf <- xtx_vars(x)
+    if (is.null(mf)) {
         return(NULL)
+    }
+    ## QR and weighted refits share the shifted rows of an owned design.
+    ## Rebuild T from the layout proof so a second square matrix need not
+    ## live in the cache. Replacements inherit only the proof.
+    cache <- xtx_data_cache(x)
+    if (!is.null(cache)) {
+        key <- list(cache$owner, cache$layout, x$contrasts, x$alignment)
+        hit <- cache$centered
+        if (!is.null(hit) && identical(hit$key, key, extptr.as.ref = TRUE)) {
+            if (is.null(hit$shift)) return(NULL)
+            ctr <- xtx_center_cached(cache, hit$shift)
+            if (!is.null(ctr)) return(list(x = hit$x, T = ctr$T))
+        }
     }
     ctr <- xtx_center_memory(x)
-    if (is.null(ctr)) {
-        return(NULL)
+    xc <- NULL
+    if (!is.null(ctr)) {
+        vals <- lapply(names(ctr$shift), function(nm) xtx_method_input(.subset2(mf, nm)) - ctr$shift[[nm]])
+        names(vals) <- names(ctr$shift)
+        xc <- design_replace(x, vals)
     }
-    ## The centered design: x with its shifted variables replaced (the columns
-    ## as stored, as T was found: design.matrix#r6g7), which shares the
-    ## set-up of x. It is kept in the cache of x for the same shift: a fit of
-    ## a generalized linear model decides the shift from the rows, not the
-    ## weights, so every step of its iterations (and every refit of x with
-    ## other weights, as in a bootstrap) finds it there. Kept with the
-    ## variables it was made from, and used only for those (a design's
-    ## variables never change; this guards against a copy of x whose
-    ## variables were changed by hand, which would share its cache).
-    hit <- if (is.environment(x$cache)) x$cache$centered
-    if (!is.null(hit) && identical(hit$shift, ctr$shift) && identical(hit$vars, mf)) {
-        return(list(x = hit$x, T = ctr$T))
-    }
-    vals <- lapply(names(ctr$shift), function(nm) mf[[nm]] - ctr$shift[[nm]])
-    names(vals) <- names(ctr$shift)
-    xc <- design_replace(x, vals)
-    if (is.environment(x$cache)) {
-        x$cache$centered <- list(shift = ctr$shift, vars = mf, x = xc)
-    }
-    list(x = xc, T = ctr$T)
+    if (!is.null(cache)) cache$centered <- list(key = key, shift = ctr$shift, x = xc)
+    if (!is.null(ctr)) list(x = xc, T = ctr$T)
 }

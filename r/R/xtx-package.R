@@ -34,15 +34,26 @@
 
 #' XtX: Fast and Memory-Efficient Algebra on Model Matrices
 #'
-#' Builds model matrices that are identical, bit for bit, to those of
-#' [stats::model.matrix()], faster, and offers algebra on the design
-#' without forming the dense matrix.
+#' XtX computes products and summaries without forming the dense model
+#' matrix. For supported formulas in memory, the entries of the dense
+#' matrix match [stats::model.matrix()] exactly. See [design_matrix()].
 #'
-#' [design_matrix()] builds the design. [design_matrices()] aligns it
-#' with the response, weights and offset. [design_fuse()] shares work
-#' across products, predictions and reductions. Reusing a design with
-#' [gram_operator()] reuses its layout when weights change.
-#' For streamed data see [design_reduce()].
+#' [design_matrix()] builds a design from a formula. [design_matrices()]
+#' aligns it with the response, weights and offset. [design_blocks()]
+#' builds columns from numeric vectors, factor codes or [design_groups()].
+#' Both kinds of design support [ordinary matrix operations][design_methods].
+#'
+#' [design_prepare()] shares work across products, predictions and
+#' reductions. Reusing a design with [gram_operator()] reuses its layout
+#' when weights change. For streamed data see [design_reduce()].
+#'
+#' @section Numerical results:
+#' With the same inputs and settings, checked local products and sums
+#' give repeatable results. A local prepared function gives the same
+#' value for an output requested alone or alongside other outputs.
+#' Different thread counts or kernels can change rounding while keeping
+#' the same accuracy target. See [design_methods] for grouped sums and
+#' database arithmetic.
 #'
 #' @section Options:
 #' The options of the package, set with [options()] as in
@@ -53,14 +64,16 @@
 #'   `OMP_NUM_THREADS` is set; one thread during `R CMD check`): the number of threads of
 #'   the dense fill and of the kernels: an integer, `0` for all available
 #'   threads, or a number strictly between 0 and 1 for that fraction of
-#'   them (rounded up). The available threads are the processors, or
-#'   `OMP_NUM_THREADS` when it is set,
-#'   capped by the environment variable `OMP_THREAD_LIMIT`. Some packages
+#'   them (rounded up). Availability follows the processor count reported by
+#'   OpenMP. When `OMP_NUM_THREADS` is set, XtX uses the larger of
+#'   that setting and the configured team size. `OMP_THREAD_LIMIT`
+#'   caps both. Some packages
 #'   (`mgcv::gam()`) put OpenMP on one thread for the rest of the session: the
 #'   default follows, and a number given here does not. Without OpenMP,
 #'   or in a forked process (a worker of `parallel::mclapply()`), one. A
 #'   larger number is capped, and an invalid value is an error at the next
-#'   operation. This is not the number of threads of the BLAS. While
+#'   operation. Sibling hardware threads can share a core. In a restricted
+#'   job, set the BLAS thread limit separately before starting R. While
 #'   several threads of XtX split the rows, OpenBLAS and Apple's
 #'   Accelerate (since macOS 15) are kept to one thread, then given back
 #'   their threads. With one thread of XtX, they still use their own
@@ -68,10 +81,11 @@
 #'   in `qr()`, which helps wide designs, but not in the variances of
 #'   predictions ([quadratic_diagonal()]). To run everything on one thread, also set the
 #'   environment variable `OMP_NUM_THREADS=1` or `OPENBLAS_NUM_THREADS=1`.
-#' * `xtx.dedup` (default `"auto"`): whether the kernels compute once per
-#'   group of rows whose inputs are identical: `"auto"` when the work saved
-#'   certainly pays for hashing every row, `TRUE` always, `FALSE` never. See
-#'   the section Repeated rows of [design_methods].
+#' * `xtx.dedup` controls reuse of identical rows. The default `"auto"`
+#'   estimates the benefit for combinations of designs. Use `TRUE` to
+#'   request grouping for full predictions and quadratic diagonals on
+#'   structured designs, or `FALSE` to bypass it. See the section Repeated
+#'   rows of [design_methods].
 #' * `xtx.structured` (default `TRUE`): `FALSE` turns off the
 #'   column-structured kernels of the products with finite designs; the
 #'   kernels that compute row by row are used instead.
@@ -82,18 +96,7 @@
 #'   that `as.matrix()` and the conversion to a sparse matrix collect in
 #'   memory without `force = TRUE`.
 #' * `xtx.remote_compress_max` (default `1e6`): the most distinct rows that
-#'   `design_fuse(compress = TRUE)` and `design_reduce(compress = TRUE)` may have.
-#'
-#' The dense fill and the row-wise kernels (`%*%`, [quadratic_diagonal()]) compute each row independently, so their results do
-#' not depend on the number of threads. One exception: the dense columns of
-#' [quadratic_diagonal()] go through the BLAS, and a BLAS that runs on
-#' several threads of its own (OpenBLAS built with OpenMP, for example) can
-#' change the last digits between one thread and several. Sums over rows
-#' (`crossprod()`, `colSums()` and `colMeans()`, with or without groups)
-#' split the rows into fixed blocks, one per thread, whose sums are added
-#' in a fixed order: results are identical for a given number of threads,
-#' and can differ in the last digits between numbers of threads. Small
-#' problems run on one thread.
+#'   `design_reduce(compress = TRUE)` may have.
 #'
 #' @useDynLib XtX, .registration = TRUE, .fixes = "C_"
 #' @import stats

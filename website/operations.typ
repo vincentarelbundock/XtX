@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [R and Python side by side])
-#metadata((title: "R and Python side by side")) <website-metadata>
+#set document(title: [R vs. Python])
+#metadata((title: "R vs. Python")) <website-metadata>
 
 #title()
 
@@ -25,7 +25,7 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
   [Weights on the same rows], [`design_matrices(y ~ x * f, d, weights = w)$weights`], [`D.column("w")`],
   [Some rows of the data], [`design_matrices(y ~ x * f, d, subset = x > 0)$x`], [`model_matrix("~ x * f", d[d.x > 0], materializer=M)`],
   [Numeric matrix], [`design_matrix(X)`], [`XtX.from_array(X)`],
-  [Factor codes, no formula], [none], [`XtX.from_blocks(blocks, n=n)`],
+  [Factor codes, no formula], [`design_blocks(blocks, n = n)`], [`XtX.from_blocks(blocks, n=n)`],
   [New data], [`design_matrix(D, new)`], [`D.model_spec.get_model_matrix(new)`],
   [New data, fitted model], [`design_matrix(fit, newdata = new)`], [none],
   [Coding, kept for later], [`design_matrix(D, output = "plan")`], [`D.model_spec`],
@@ -106,10 +106,15 @@ In the tables, `D` is the design of `~ x * f` for a data frame `d`, `X` its matr
 
 = Several results at once
 
+Here `fun(X, b, y)` returns a named loss and score as in #link("fused-operations.html")[Fused operations].
+
 #equivalents(
-  [Block of code], [`design_fuse({ e <- y - D %*% b; list(a = sum(e^2), b = crossprod(D, e)) })`], [`with XtX.design_fuse() as out: e = y - D @ b; out.output(a=(e ** 2).sum(), b=D.T @ e)`],
-  [Named results], [`design_fuse(a = crossprod(D), b = solve(a, crossprod(D, y)))`], [`XtX.design_fuse(a=lambda: D.crossprod(), b=lambda a: np.linalg.solve(a, D.T @ y))`],
-  [Value or plan of `x`, inside a block], [`design_compute(x)`, `design_explain(x)`], [`out.compute(x)`, `out.explain(x)`],
+  [Prepare a function], [`step <- design_prepare(fun, D, fixed = list(y = y))`], [`step = XtX.design_prepare(fun, D, fixed={"y": y})`],
+  [Reuse local data], [`owned <- design_own(D, fixed = list(y = y))`], [`owned = XtX.design_own(D, fixed={"y": y})`],
+  [Compile before binding], [`bind <- design_compile(fun, fixed = "y")` \ `step <- bind(D, fixed = list(y = y))`], [`plan = XtX.design_compile(fun, fixed="y")` \ `step = plan.bind(D, fixed={"y": y})`],
+  [Select an output], [`step(b = b, outputs = "loss")$loss`], [`step(b=b, outputs="loss")["loss"]`],
+  [Inspect without execution], [`design_explain(step, outputs = "loss")`], [`XtX.design_explain(step, outputs="loss")`],
+  [Group by firm], [`bind(D, fixed = list(y = y), by = d$firm)`], [`plan.bind(D, fixed={"y": y}, by=d["firm"])`],
   [Sum over batches], [`design_reduce(s, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(s, lambda X, y: X.T @ y, "y")`],
 )
 
@@ -131,6 +136,7 @@ Here `s` is the design of data in pieces.
   [Column means], [`colMeans(R)`], [`R.mean()`],
   [Sums by group], [`design_statistic(R, "sum", by = "firm")`], [`XtX.design_statistic(R, "sum", by="firm")`],
   [Grouping], [`design_groups(R, "firm")`], [`XtX.design_groups(R, "firm")`],
+  [Keep group results in SQL], [`design_groups(R, "firm", lazy = TRUE)`], [`XtX.design_groups(R, "firm", lazy=True)`],
   [Grouping by two variables], [`design_groups(R, c("firm", "year"))`], [none],
   [Column of the table], [`with(R, y)`], [`R.column("y")`],
   [Residuals, as a column], [`with(R, y) - R %*% b`], [`R.column("y") - R @ b`],
@@ -148,7 +154,6 @@ Here `s` is the design of data in pieces.
   [Rows of the matrix], [`as.matrix(R)`], [none],
   [Coefficients], [`qr.coef(qr(R), "y")`], [`XtX.qr(R).coef("y")`],
   [Coefficients, with one query less], [`qr.coef(qr(R, y = "y"), "y")`], [`XtX.qr(R, y="y").coef("y")`],
-  [Compressed block], [`design_fuse({ crossprod(R) }, compress = TRUE)`], [`with XtX.design_fuse(compress=True) as out: out.output(a=R.crossprod())`],
   [Sum over batches], [`design_reduce(R, function(X, y) crossprod(X, y), "y")`], [`XtX.design_reduce(R, lambda X, y: X.T @ y, "y")`],
   [Design of a fitted model], [`design_matrix(fit, con, table = "t")`], [none],
   [Terms that SQL cannot compute, such as `poly()`], [evaluated in R (DuckDB only)], [none],
@@ -160,7 +165,7 @@ Neither language has these for a remote design: rows by number, new values of va
 
 #equivalents(
   [Threads], [`options(xtx.threads = 4)`], [`XtX.options(threads=4)`],
-  [Most distinct rows of a compressed block], [`options(xtx.remote_compress_max = 1e6)`], [`XtX.options(remote_compress_max=1e6)`],
+  [Most distinct rows for compressed batches], [`options(xtx.remote_compress_max = 1e6)`], [`XtX.options(remote_compress_max=1e6)`],
   [Compute once for equal rows], [`options(xtx.dedup = "auto")`], [none],
   [Use the structure of the columns], [`options(xtx.structured = TRUE)`], [none],
   [Rows per batch, for variables evaluated in R in batches], [`options(xtx.chunk_size = 250000)`], [none],
@@ -170,10 +175,10 @@ Neither language has these for a remote design: rows by number, new values of va
 = What differs behind the same call
 
 - *Formulas.* R follows `model.matrix()`, and Python formulaic's `model_matrix()`. The names of the columns differ (`fb` and `f[T.b]`), and so do the transformations: `splines::ns()` in R, `bs()` and `cr()` in Python.
-- *Counting.* Batches, columns and the argument `groups` count from 1 in R and from 0 in Python. The `codes` of a grouping start at 1 in both.
+- *Counting.* Batches, columns, the argument `groups` and raw block codes count from 1 in R and from 0 in Python. Grouping objects use one-based codes in both languages. Pass the grouping itself to `codes` as in the #link("r.html#columns-from-groups")[R] and #link("python.html#columns-from-groups")[Python] examples.
 - *Missing results.* `NA` in R is `nan` in Python.
 - *Arrays by group.* `crossprod()` with `by` gives a $p times p times G$ array in R and a $(G, p, p)$ array in Python.
-- *Names of groups.* For a design in memory, Python finds the names in `by` and in the key of `design_groups()` among all the variables of the data. R finds those of the key among the variables of the formula, and `by` holds values or a grouping.
+- *Names of groups.* For a local formula design, `design_groups()` finds names in the model frame in R and in the source data in Python. Python also accepts a name in `by` for ordinary statistics and cross-products. When binding a prepared function in either language, pass key values or a grouping for local data and a column name for DuckDB.
 - *Results by group.* `design_statistic()` gives a matrix with named rows in R. In Python it gives an object with `values`, `index` and `columns`.
 
-The products use the same C code in both languages: see #link("architecture.html#shared-c-core")[Architecture].
+The products use the same C code in both languages: see #link("architecture.html#source")[Architecture].

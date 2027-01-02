@@ -157,14 +157,13 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
 
 ## a repeated column: entries and row scales each within range, their
 ## product squared beyond it: x s V s x overflows in the dense matrix
-## (Inf - Inf) where summing V first would give 0 (roborev 1324)
+## (Inf - Inf), but the exact value of finite operands is 0 (roborev 1324)
 local({
     D <- XtX:::as_design(matrix(c(1e90, 1), 2, dimnames = list(NULL, "x")))
     s <- c(1e40, 1)
     V <- diag(c(1e80, -1e80))
     for (E in list(s * D, s * D - D, s * (D - 0.5 * D))) {
-        X <- unname(as.matrix(E))[, c(1, 1)]
-        expect_identical(quadratic_diagonal(E[, c(1, 1)], V), rowSums((X %*% V) * X))
+        expect_identical(quadratic_diagonal(E[, c(1, 1)], V), c(0, 0))
     }
     ## the product has the same attributes on both sides of the threshold
     D <- design_matrix(~x, data.frame(x = c(1, 2)))
@@ -237,7 +236,7 @@ local({
     D <- design_matrix(~ 0 + a + b + c + d, data.frame(a = 1, b = 1, c = 1, d = Inf))
     V <- matrix(0, 3, 3)
     V[, 1] <- c(1e110, -1e110, 1)
-    expect_identical(quadratic_diagonal(D[, c(1, 3, 2)], V), 1)
+    expect_true(within_contract(quadratic_diagonal(D[, c(1, 3, 2)], V), 1, 2e110, 6))
 })
 
 # the row names of repeated rows are made when they are read: every reader

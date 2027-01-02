@@ -29,30 +29,6 @@ rows <- function(d) {
     sort(do.call(paste, c(lapply(unname(as.list(d)), cell), sep = "|")), method = "radix")
 }
 
-## xtx_sql_fuse(), xtx_sql_fusible(): a statement and its part of a shared one hold the same rows. A shared statement that
-## fails is a failure here: xtx_fuse_send() would hide it, and run the parts one by one.
-fuse <- function(sql, levels = integer()) .Call(XtX:::C_xtx_c_sql_fuse, sql, rep(list(levels), length(sql)), NULL)
-x <- lines("fuse.txt")
-for (g in split(x, cumsum(startsWith(x, "= ")))) {
-    n <- as.integer(sub("^= ([0-9]+) .*", "\\1", g[1L]))
-    lev <- if (startsWith(g[2L], "levels")) as.integer(strsplit(g[2L], " ")[[1L]][-1L]) else integer()
-    sql <- g[startsWith(g, "SELECT") | startsWith(g, "WITH")]
-    plan <- fuse(sql, lev)
-    expect_identical(sum(!is.na(plan[[1L]])), n, info = g[1L])
-    for (i in seq_along(sql)) {
-        part <- plan[[2L]][[i]]
-        if (!is.null(part)) {
-            got <- attempt(XtX:::xtx_fuse_part(query(plan[[1L]][part[[1L]]]), part))
-            expect_identical(rows(got), rows(query(sql[i])), info = g[1L])
-        }
-    }
-}
-for (x in cases("refuse.txt")) {
-    expect_identical(.Call(XtX:::C_xtx_c_sql_fusible, x[2L], FALSE), x[1L] == "ok", info = x[1L])
-    ## the check of a scan at the time it is queued reads only its base: the fusion must refuse the rest
-    expect_identical(!all(is.na(fuse(rep(x[2L], 2L))[[1L]])), x[1L] == "ok", info = x[1L])
-}
-
 ## The hosts: a request gives what it gives in memory. A call runs on a remote design, or (without `con`) on the same rows in memory.
 run <- function(call, formula, frame, con = NULL, table = NULL) {
     remote <- !is.null(con)

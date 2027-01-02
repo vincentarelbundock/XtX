@@ -43,7 +43,7 @@ xtx_sql_units <- function(D) {
         off <- as.integer(cols[1L] - 1L)
         cm <- D$sql_comps[[rs[1L]]]
         ns <- if (is.null(cm)) NA_real_ else prod(as.numeric(cm$size[cm$kind == 1L]))
-        if (!is.null(cm) && length(cm$kind) < 32L && length(rs) == ns) {
+        if (!is.null(cm) && length(rs) == ns) {
             desc[[length(desc) + 1L]] <- list(off, length(cols), cm$kind, cm$var - 1L, cm$size, cm$fnc, cm$cm, NULL)
             unit[rs] <- length(desc)
             u[rs] <- seq_along(rs) - 1L

@@ -6,6 +6,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix
+from _sums import assert_sums
 from XtX import _core
 
 
@@ -78,13 +79,12 @@ def test_quadratic_form_of_many_selected_products():
     same(got[ok], want[ok])
 
 
-def logit(D, y, b):
-    """Value, gradient and Hessian in one pass over tiles of rows."""
-    with XtX.design_fuse() as out:
-        eta = D @ out.input(b)
-        p = 1 / (1 + np.exp(-eta))
-        out.output(value=(np.log1p(np.exp(eta)) - y * eta).sum(), gradient=D.T @ (p - y), hessian=D.crossprod(weights=p * (1 - p)))
-    return out
+def logit(X, y, b):
+    eta = X @ b
+    p = 1 / (1 + np.exp(-eta))
+    w = p * (1 - p)
+    return dict(value=np.sum(np.log1p(np.exp(eta)) - y * eta), gradient=X.T @ (p - y),
+                hessian=X.T @ (w[:, None] * X))
 
 
 # contrasts of one entry per level that is not 1; x:g next to f and x:f with another coding
@@ -103,7 +103,7 @@ def test_objective_of_related_factors(formula):
     D = design_matrix(formula, d)
     X, b, y = np.asarray(D), rng.normal(size=D.p) / 5, rng.integers(0, 2, n).astype(float)
     p = 1 / (1 + np.exp(-(X @ b)))
-    out = logit(D, y, b)
+    out = XtX.design_prepare(logit, D, fixed={"y": y})(b=b)
     same(D @ b, X @ b)
     same(D.T @ (D @ b), X.T @ (X @ b))
     same(out["gradient"], X.T @ (p - y), 1e-9)
@@ -128,7 +128,7 @@ def test_extreme_values_anywhere_in_a_long_variable(row):
         same(XtX.gram_diagonal(D, weights=w), np.diag(want))
 
 
-# exceptional_entry(): w x alone is too small for a double, w x z is not
+# w z alone is too small for a double, w x z is not: the loss is bounded, and the two halves agree
 @pytest.mark.parametrize("formula", ["~ 0 + x + z", "~ 0 + z + x"])
 def test_weighted_product_of_tiny_and_large_columns(formula):
     d = pd.DataFrame({"x": [1e250, 1.0], "z": [1e-250, 1.0]})
@@ -136,7 +136,8 @@ def test_weighted_product_of_tiny_and_large_columns(formula):
     w = np.array([1e-90, 0.0])
     i, j = list(D.columns).index("x"), list(D.columns).index("z")
     for G in (D.crossprod(weights=w), D[:, [0, 1]].crossprod(weights=w)):
-        np.testing.assert_allclose([G[i, j], G[j, i]], 1e-90)
+        assert G[i, j] == G[j, i]
+        assert_sums(G[i, j], d["x"], d["z"], w)
 
 
 # a cell where a variable is all but constant: gram_operator() has no accurate factor, and uses the diagonal
@@ -214,8 +215,13 @@ def test_repeated_group_sums_on_several_threads():
     codes = rng.integers(1, 50, size=n, dtype=np.int32)
     x = np.asfortranarray(rng.normal(size=(n, 2)))
     ref = np.column_stack([np.bincount(codes - 1, x[:, j], 49) for j in range(2)])
-    for _ in range(4):
-        np.testing.assert_allclose(_core.group_sum(codes, 49, x, 4), ref, atol=1e-8)
+    g = XtX.design_groups(x, codes)
+    old = XtX.options(threads=4)
+    try:
+        for _ in range(4):
+            np.testing.assert_allclose(g.T @ x, ref, atol=1e-8)
+    finally:
+        XtX.options(**old)
 
 
 # the shift of a variable is its mean only when the mean is larger than the standard deviation

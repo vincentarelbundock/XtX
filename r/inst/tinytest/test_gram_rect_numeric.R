@@ -37,7 +37,7 @@ local({
     x <- design_matrix(~ 0 + a + b + c, data.frame(a = c(1e200, 1e-200),
                                                    b = c(1e-200, 1e200), c = 1))
     got <- .Call(XtX:::C_xtx_jac_gram_sel, XtX:::as_jac(x), NULL,
-                 c(1L, 3L), c(2L, 3L, 2L), c(1e200, 1e-200), NULL, 1:2, 2L, 1L)
+                 c(1L, 3L), c(2L, 3L, 2L), c(1e200, 1e-200), 1:2, 2L, 1L)
     expect_equal(got[1L, 1L, 1L] / 1e200, 1)
     expect_equal(got[1L, 1L, 2L] / 1e-200, 1)
     expect_identical(got[, 1L, ], got[, 3L, ])
@@ -61,7 +61,7 @@ local({
         J <- XtX:::as_jac(design_matrix(~ 0 + ., as.data.frame(X)))
         for (threads in c(1L, 4L)) {
             gram <- function(cy, weights) .Call(XtX:::C_xtx_jac_gram_sel,
-                J, NULL, a, cy, weights, NULL, NULL, 1L, threads)
+                J, NULL, a, cy, weights, NULL, 1L, threads)
             L <- X[, a]
             expect_equal(gram(b, w), crossprod(w * L, X[, b]), tolerance = 1e-10)
             if (!unsafe) {

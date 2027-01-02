@@ -183,6 +183,7 @@ d6 <- data.frame(
 )
 fo6 <- y ~ x * f + x:z + u + g
 full_ok <- function(D) .Call(XtX:::C_xtx_struct_ok, D, 2^23, NULL)[[1L]]
+cached_scans <- function(D) .Call(XtX:::C_xtx_struct_scans, D)
 with_val <- function(v, pos, val) {
     v[pos] <- val
     v
@@ -218,12 +219,15 @@ p6 <- design_matrix(fo6, d6)
 for (bn in names(bases)) {
     D <- design_matrix(p6, bases[[bn]])
     expect_identical(XtX:::xtx_struct_ok(D), full_ok(D), info = bn)
-    expect_false(is.null(D$cache$struct_scan), info = bn)
+    slots <- names(XtX:::xtx_vars(D))
     for (cn in names(cases)) {
         info <- paste("base", bn, "case", cn)
+        retained <- cached_scans(D)
+        retained[match(names(cases[[cn]]), slots)] <- list(NULL)
         Dr <- design_replace(D, cases[[cn]])
-        expect_false(is.null(Dr$cache$struct_scan), info = info)
+        expect_identical(cached_scans(Dr), retained, info = info)
         ref <- full_ok(Dr)
+        expect_identical(cached_scans(Dr), retained, info = info)
         expect_identical(XtX:::xtx_struct_ok(Dr), ref, info = info)
         # the same verdict as the design of the data with these values
         nd <- bases[[bn]]
@@ -250,19 +254,26 @@ for (bn in c("xz_large", "x_inf", "f_na")) {
     expect_true(XtX:::xtx_struct_ok(design_replace(Db, setNames(list(d6[[v]]), v))), info = bn)
     expect_false(XtX:::xtx_struct_ok(design_replace(Db, list(u = d6$u))), info = bn)
 }
-# a checked design hands its scans on to its replacements (a design is
-# checked at its first structured operation: here, explicitly); a design not yet
-# checked (its cache emptied here) hands on nothing; and the products of
-# replaced designs agree with the dense ones; a design replaced twice
-# design too
-D <- design_matrix(p6, d6)
-expect_true(is.null(D$cache$struct_scan))
+# Checking a replacement also fills shared slots of the original design.
+# The changed column gets its own scan and the response stays unread.
+D <- design_matrix(fo6, d6)
+slots <- names(XtX:::xtx_vars(D))
+empty <- vector("list", length(slots))
+Dr <- design_replace(D, list(x = 2))
+expect_identical(cached_scans(D), empty)
+expect_identical(cached_scans(Dr), empty)
+expect_true(XtX:::xtx_struct_ok(Dr))
+from_replacement <- cached_scans(Dr)
+expect_identical(from_replacement[[match("x", slots)]], c(2, 2, 2, 2))
+expect_true(is.null(from_replacement[[match("y", slots)]]))
+expect_false(is.null(from_replacement[[match("f", slots)]]))
+from_replacement[match("x", slots)] <- list(NULL)
+expect_identical(cached_scans(D), from_replacement)
 invisible(XtX:::xtx_struct_ok(D))
-expect_false(is.null(D$cache$struct_scan))
-expect_false(is.null(design_replace(D, list(x = d6$x))$cache$struct_scan))
-D0 <- design_matrix(p6, d6)
-rm(list = ls(D0$cache), envir = D0$cache)
-expect_true(is.null(design_replace(D0, list(x = d6$x))$cache$struct_scan))
+expect_identical(cached_scans(D)[[match("x", slots)]], c(range(abs(d6$x[d6$x != 0])), range(d6$x)))
+expect_identical(cached_scans(Dr)[[match("x", slots)]], c(2, 2, 2, 2))
+
+# Products of replaced designs agree with dense references.
 b6 <- rnorm(ncol(D))
 for (cn in c("finite", "finite_factor", "product")) {
     Dr <- design_replace(D, cases[[cn]])

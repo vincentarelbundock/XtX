@@ -50,7 +50,7 @@ static int in(const trans *x, unsigned set) { return (BIT(x->d) & set) != 0; }
    ------------------------------------------------------------------------ */
 /* ASCII only: the keywords of SQL do not depend on the locale of the session. */
 int xtx_sql_lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-int xtx_sql_alpha(int c) { c = xtx_sql_lower(c); return c >= 'a' && c <= 'z'; }
+static int xtx_sql_alpha(int c) { c = xtx_sql_lower(c); return c >= 'a' && c <= 'z'; }
 static int digit(int c) { return c >= '0' && c <= '9'; }
 static int blank(int c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 static int name_start(int c) { return xtx_sql_alpha(c) || c == '_' || c >= 128; }
@@ -131,7 +131,7 @@ int xtx_sql_is(const char *z, const xtx_sql_token *t, int n, int i, const char *
     return 1;
 }
 
-int xtx_sql_after(const xtx_sql_token *t, int i) { return (t[i].k == '(' || t[i].k == '[' ? t[i].m : i) + 1; }
+static int xtx_sql_after(const xtx_sql_token *t, int i) { return (t[i].k == '(' || t[i].k == '[' ? t[i].m : i) + 1; }
 
 int xtx_sql_find(const char *z, const xtx_sql_token *t, int n, int lo, int hi, const char *w)
 {

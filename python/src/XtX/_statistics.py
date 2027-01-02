@@ -5,12 +5,13 @@ import numpy as np
 
 from . import _core
 from ._numpy import unwrap
-from ._groups import Groups, GroupStatistics, _by_codes, _na_msg
+from ._options import n_threads
+from ._groups import GroupStatistics, _check_orders, _local_partition, _na_msg, _row_orders
 
 _FREQUENCY_ERROR = "Frequency weights must be finite, nonnegative integers."
 
 
-def statistic(x, stat, by=None, weights=None, *, constant=False):
+def statistic(x, stat, by=None, weights=None):
     from ._remote import RemoteDesign
     from ._remote_scaled import RemoteScaled
     from ._remote_columns import RemoteColumn
@@ -19,7 +20,7 @@ def statistic(x, stat, by=None, weights=None, *, constant=False):
     if weights is not None and stat not in ("var", "sd"):
         raise ValueError(f"'{stat}' does not accept weights.")
     if isinstance(x, (RemoteDesign, RemoteScaled, RemoteColumn)):
-        return _remote(x, stat, by, weights, constant)
+        return _remote(x, stat, by, weights)
     return _local(x, stat, by, weights)
 
 
@@ -30,7 +31,8 @@ def _chunks(x):
     if hasattr(x, "_fill_rows"):
         yield from _ops.dense_chunks(x)
     else:
-        step = _core.block_rows(x.p)
+        # Gathering selected columns also gathers their parent buffers.
+        step = _core.block_rows(max(x.p, getattr(x, "_parent", x).p))
         for i in range(0, x.n, step):
             j = min(i + step, x.n)
             yield i, j, x[i:j].to_numpy()
@@ -41,30 +43,66 @@ def _logical(a):
     return a if np.isnan(a).any() else a.astype(bool)
 
 
+def _stream(x, stat, codes, G, w, threads):
+    # The reduction state is proportional to groups times columns. Row
+    # chunks bound conversion separately. One column is the minimum state.
+    width = max(1, _core.stat_width(stat, G, x.n, x.p, threads))
+    cache = stat in ("var", "sd") and x.n <= _core.block_rows(x.p)
+    blocks = tuple(_chunks(x)) if cache else None
+
+    def panel(start, stop):
+        state = _core.stat_new(stat, G, stop - start, threads)
+        out = None
+        while out is None:
+            for i, j, a in blocks if blocks is not None else _chunks(x):
+                _core.stat_add(state, j - i, None if codes is None else codes[i:j],
+                               a[:, start:stop], None if w is None else w[i:j])
+            out = _core.stat_next(state)
+        return out
+
+    if width >= x.p:
+        return panel(0, x.p)
+    out = np.empty((G, x.p), order="F")
+    for start in range(0, x.p, width):
+        stop = min(start + width, x.p)
+        out[:, start:stop] = panel(start, stop)
+    return out
+
+
 def _local(x, stat, by, weights):
-    from ._design import _as_weights, from_array
+    from ._design import Design, _as_weights, _statistic_matrix
     from ._remote_groups import RemoteGroups
 
-    x = from_array(np.asarray(x)[:, None] if np.ndim(x) == 1 else x)
+    # Both observations and weights can lose labels during conversion.
+    orders = _row_orders(x) + _row_orders(weights) if by is not None or weights is not None else ()
+    x = _statistic_matrix(x)
+    if isinstance(by, RemoteGroups):
+        raise TypeError("A remote grouping cannot be used with in-memory columns.")
+    if by is not None:
+        codes, G, levels, _ = _local_partition(by, x, orders)
+    else:
+        _check_orders(orders, x.n)
+        codes, G, levels = None, 1, None
+
     w = _as_weights(weights, x.n)
     if w is not None and (not np.isfinite(w).all() or (w < 0).any() or (w != np.floor(w)).any()):
         raise ValueError(_FREQUENCY_ERROR)
-    if isinstance(by, RemoteGroups):
-        raise TypeError("A remote grouping cannot be used with in-memory columns.")
-    if isinstance(by, Groups):
-        by._check_design(x)
-        codes, G, levels = by._sum_codes(), by.G, by.levels
-    elif by is not None:
-        codes, G, labels = _by_codes(by, x)
-        levels = {"by": labels}
-    else:
-        codes, G, levels = None, 1, None
-
-    state, out = _core.stat_new(stat, G, x.p), None
-    while out is None:
-        for i, j, a in _chunks(x):
-            _core.stat_add(state, j - i, None if codes is None else codes[i:j], a, None if w is None else w[i:j])
-        out = _core.stat_next(state)
+    out = None
+    threads = n_threads()
+    moments = stat in ("var", "sd")
+    if isinstance(x, Design):
+        matrix = x._matrix_view()
+        if (type(matrix) is np.ndarray and matrix.dtype == np.float64 and matrix.size
+                and matrix.flags.f_contiguous and matrix.flags.aligned and (w is None or w.flags.aligned)):
+            if matrix.shape != x.shape:
+                raise ValueError("The stored matrix no longer matches the design dimensions.")
+            # Private descriptors share the numerical buffers across all passes.
+            out = _core.stat_dense(matrix.view(), stat, codes, G, None if w is None else w.view(), threads)
+        elif (moments and w is None and x._scale is None and x._structure is not None
+              and not x._structure.numeric_only and x._verdict()):
+            out = _core.stat_design(x._core_design(), stat, codes, G, threads)
+    if out is None:
+        out = _stream(x, stat, codes, G, w, threads)
     if stat == "varying":
         return _logical(np.where((out == 1).any(axis=0), 1, out.sum(axis=0) if x.n else np.nan))
     if stat == "nobs":
@@ -72,8 +110,7 @@ def _local(x, stat, by, weights):
     return out[0] if by is None else GroupStatistics(out, x.columns, levels)
 
 
-def _remote(x, stat, by, weights, constant):
-    from ._graph import executing
+def _remote(x, stat, by, weights):
     from ._remote_columns import RemoteColumn, design_columns, _nodes_used, _render_nodes
     from ._remote_dialects import DialectConnection
     from ._remote_groups import RemoteGroups, _Grouped, _metadata_from_rows, _reduce
@@ -91,7 +128,7 @@ def _remote(x, stat, by, weights, constant):
     group = by if isinstance(by, RemoteGroups) else None
     if group is not None:
         group._check_design(D)
-        if stat in ("sum", "mean") and (group.lazy or executing.get() is not None):
+        if stat in ("sum", "mean") and group.lazy:
             # Use the same SQL grouping and shared lookup nodes as g.T @ z.
             from ._remote_groups import _grouped
 
@@ -105,15 +142,14 @@ def _remote(x, stat, by, weights, constant):
     nodes = D._nodes(z, by, weights)
     w = None if weights is None else D._expr(weights, "weights")
     nodes = _nodes_used(nodes, " ".join([*z._sql, key[0] if key else "", w or ""]))
-    lazy = (group is not None and stat != "varying" and weights is None and
-            (group.lazy or executing.get() is not None))
+    lazy = group is not None and stat != "varying" and weights is None and group.lazy
     if lazy:
         if not duckdb:
             group._metadata  # validate the keys before a lookup discards them
         return GroupStatistics(_Grouped(group, z._sql, False, stat, nodes), columns, None)
 
     def query(source):
-        return _reduce(D, stat, source, [key] if key else [], z._sql, w, constant=constant)
+        return _reduce(D, stat, source, [key] if key else [], z._sql, w)
 
     source = _render_nodes(D._source, nodes, query("") if duckdb else None)
     df = D._query(query(f"({source})"))

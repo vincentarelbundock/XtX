@@ -7,13 +7,17 @@
 #' information builds the full state once. Later products reuse that state.
 #' Supplying `rhs` builds the state immediately. Reusing the design
 #' across calls reuses its layout, even when weights change.
+#' The operator captures its design, weights and penalty at construction.
+#' It shares owned design columns and copies borrowed inputs.
 #'
 #' For treatment-coded factors with an intercept and main
 #' effects, the plan groups observations by their factor levels. Each
 #' numeric term needs a main effect. Numeric predictors, products and
 #' matrix-valued terms such as polynomial or spline bases can vary by
 #' group or be shared. Rebuild the operator when weights change. The
-#' prepared plan reuses the row map and basis across weight updates.
+#' plan reuses the basis and level map across weight updates. If
+#' the full grid fits the cell budget, the map stores one integer per
+#' possible combination of levels. Otherwise it stores one per row.
 #' For a pairwise Gram the plan also caches the sparse pattern and the
 #' group map for each pair, using the smaller of one integer per possible
 #' pair of levels and one per row. Only weighted sums are recomputed.
@@ -88,11 +92,18 @@ gram_operator <- function(x, weights = NULL, ridge = 0, blocks = TRUE, rhs = NUL
         if (any(ridge < 0)) stop("Supply nonnegative ridge.")
     }
     if (!is.null(rhs)) rhs <- xtx_rhs_arg(rhs, nrow(x))
+    x <- xtx_freeze(x)
+    if (!is.null(weights)) weights <- .Call(C_xtx_snapshot, weights)
+    if (!missing(ridge)) ridge <- .Call(C_xtx_snapshot, ridge)
     ## A raw design needs only the row kernel until a summary is requested.
     ## Store the completed state once, also for previously extracted methods.
     state <- NULL
     build <- function() {
-        if (is.null(state)) state <<- xtx_gram_build(x, weights, ridge, blocks, rhs, if (cells) 2L else 1L)
+        if (is.null(state)) {
+            state <<- xtx_gram_build(x, weights, ridge, blocks, rhs, if (cells) 2L else 1L)
+            rhs <<- NULL
+            if (state$compact) x <<- weights <<- ridge <<- NULL
+        }
         state
     }
     if (!is.null(rhs)) build()
@@ -152,27 +163,20 @@ xtx_rhs_result <- function(z, v, cn) {
 ## alone and is cached with it. moments: 0 to read the rows, 1 to use sums by
 ## level of a single factor, 2 also by combination or pair of levels.
 xtx_gram_plan <- function(x, moments) {
-    terms <- inherits(x, "xtx_matrix") && !xtx_is_comb(x) && !is.null(x$setup) && kernel_ok(x)
+    terms <- inherits(x, "xtx_matrix") && !xtx_is_comb(x) && !is.null(xtx_layout(x)) && kernel_ok(x)
     if (!terms) return(.Call(C_xtx_gop_plan, NULL, ncol(x), 0L))
     if (moments && !xtx_struct_ok(x, sums = TRUE)) moments <- 0L
     key <- paste0("gram_plan", moments)
-    if (!is.null(x$cache[[key]])) return(x$cache[[key]])
-    plan <- .Call(C_xtx_gop_plan, x, ncol(x), moments)
-    if (is.environment(x$cache)) x$cache[[key]] <- plan
-    plan
+    xtx_memo(xtx_data_cache(x), key, .Call(C_xtx_gop_plan, x, ncol(x), moments))
 }
 
 xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
     if (!design_finite(x)) stop("Supply a nonempty finite design.")
     plan <- xtx_gram_plan(x, moments)
     rows <- plan[1L] == 0L
-    d <- z <- NULL
+    d <- NULL
     if (rows) {
-        if (is.matrix(x) && !is.double(x)) storage.mode(x) <- "double"
-        if (is.matrix(x) || !is.null(rhs))
-            z <- .Call(C_xtx_products, x, rhs, if (is.null(weights)) rep(1, nrow(x)) else weights, FALSE, TRUE)
-        if (!is.null(z) && !is.finite(z$value)) stop("Invalid design rows.")
-        d <- as.double(if (is.null(z)) gram_diagonal(x, weights) else z$diagonal)
+        d <- as.double(gram_diagonal(x, weights))
         if (!all(is.finite(d))) stop("Non-finite Gram diagonal.")
     }
     ridge <- rep_len(as.double(ridge), ncol(x))
@@ -180,7 +184,7 @@ xtx_gram_build <- function(x, weights, ridge, blocks, rhs, moments) {
     s <- .Call(C_xtx_gop_build, plan, if (!rows) x, solver, weights, ridge, rhs, d)
     if (is.null(s)) return(xtx_gram_build(x, weights, ridge, blocks, rhs, 0L))
     if (!is.null(rhs)) {
-        product <- z$transpose %||% s[[3L]] %||% crossprod(x, rhs)
+        product <- s[[3L]] %||% crossprod(x, rhs)
         product <- xtx_rhs_result(product, rhs, colnames(x))
     }
     list(plan = plan, numbers = s[[1L]], diagonal = stats::setNames(s[[2L]] + ridge, colnames(x)),

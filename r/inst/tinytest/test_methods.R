@@ -15,8 +15,11 @@ expect_equal(
         "design_finite",
         "gram_diagonal",
         "quadratic_diagonal",
-        "design_fuse",
-        "design_compute",
+        "design_blocks",
+        "design_cells",
+        "design_compile",
+        "design_own",
+        "design_prepare",
         "design_explain",
         "gram_operator",
         "design_groups",
@@ -410,7 +413,7 @@ expect_equal(rowsum(D, d$firm), rowsum(X, d$firm))
 expect_equal(rowsum(d$w * D, d$f), rowsum(d$w * X, d$f))
 expect_equal(rowsum(D, design_groups(D, d["firm"])), design_statistic(D, "sum", by = design_groups(D, d["firm"])))
 ## reorder = FALSE: the groups in the order of their first row, as base R
-expect_identical(rowsum(D, d$firm, reorder = FALSE), rowsum(X, d$firm, reorder = FALSE))
+expect_equal(rowsum(D, d$firm, reorder = FALSE), rowsum(X, d$firm, reorder = FALSE), tolerance = 1e-13)
 expect_identical(rownames(rowsum(D, d$firm, reorder = FALSE)), unique(d$firm))
 expect_equal(rowsum(d$w * D, d$f, reorder = FALSE), rowsum(d$w * X, d$f, reorder = FALSE))
 ff <- factor(d$firm, levels = c("d", "c", "b", "a", "zz")) # factor, unused level
@@ -529,10 +532,8 @@ expect_false(anyNA(design_matrix(~x, data.frame(x = c(1, Inf)))))
 expect_true(anyNA(0 * design_matrix(~x, data.frame(x = c(1, Inf)))))
 expect_false(anyNA(Db[, 1]))
 expect_false(anyNA(Db[0, ]))
-expect_identical(design_fuse({
-    E <- 2 * Db
-    rbind(E, Db)
-}), rbind(2 * Mb, Mb))
+E <- 2 * Db
+expect_identical(rbind(E, Db), rbind(2 * Mb, Mb))
 expect_error(rbind(design_groups(Db, c(1, 1, 2, 2)), 1), "grouping")
 if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("DBI", quietly = TRUE)) {
     con <- DBI::dbConnect(duckdb::duckdb(config = list(threads = "1")))

@@ -4,24 +4,10 @@
 ## that reads the fields of a design fails loudly on a subset instead of
 ## reading NULL. Every operation goes to the parent:
 ##
-## * results that are column by column (crossprod(), colSums(), the
-##   statistics within groups) are those of the parent at
-##   the selected columns: each entry depends on its own columns only, so
-##   they are exact;
-## * quadratic_diagonal() lists the selected row entries only, and can
-##   aggregate repeated rows and columns of V before the product;
-## * %*%, rowSums() and rowMeans() take coefficients that are zero for the other
-##   columns. In memory, a row where another column is not finite would get
-##   0 * Inf = NaN where the dense X[, j] has none: those rows (rows that are
-##   not finite in the parent, then checked on its dense rows) are computed
-##   from their dense rows, found once and kept, a block at a time.
-##   With a repeated column, the
-##   coefficients summed over it could overflow or lose a NaN unless they
-##   and the parent are within range: otherwise every row is computed from
-##   its dense row (xtx_sub_dense_only()). Remotely, the product skips
-##   the terms whose coefficients are all zero (xtx_sql_predict() with
-##   `select`, as xtx_p_columns() does); remote designs keep only the
-##   promise of the algebra for non-finite values.
+## * local projections, row and column sums and cross-products select
+##   columns at the row reader, keeping the requested order and repeats;
+## * quadratic diagonals give every position its own coefficient
+## * SQL predictions use the parent's coefficients, omitting unused terms.
 ##
 ## The fields are named so that `$`, which matches names partially on a
 ## list, never takes one of them for a field of a design (`x$p`, `x$s...`).
@@ -48,160 +34,61 @@ xtx_sub <- function(x, cols) {
     if (identical(cols, seq_len(ncol(x)))) {
         return(x)
     }
-    structure(list(sub_of = x, sub_cols = cols, sub_env = new.env(parent = emptyenv())), class = "xtx_sub")
+    structure(list(sub_of = x, sub_cols = cols), class = "xtx_sub")
 }
 
-## Coefficients B (one per selected column: a vector, or a matrix with one
-## row per selected column) as coefficients of the parent: zero for the
-## other columns; a repeated column takes the sum of its coefficients.
-xtx_sub_pad <- function(x, B) {
-    cols <- xtx_sub_cols(x)
-    Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
-    if (nrow(Bm) != length(cols)) {
-        stop("non-conformable arguments", call. = FALSE)
-    }
-    if (!is.numeric(Bm)) {
-        stop("non-numeric coefficients", call. = FALSE)
-    }
-    storage.mode(Bm) <- "double"
-    out <- .Call(C_xtx_sub_collapse, ncol(xtx_sub_of(x)), cols, Bm, FALSE)
-    colnames(out) <- colnames(Bm)
-    if (is.matrix(B)) out else out[, 1L]
-}
-
-## In memory: the rows where a column of the parent that is not selected is
-## not finite (see the top of the file). Found once, kept with the subset.
-xtx_sub_bad <- function(x) {
-    env <- .subset2(x, "sub_env")
-    if (!is.null(env$bad)) {
-        return(env$bad)
-    }
-    P <- xtx_sub_of(x)
-    cols <- xtx_sub_cols(x)
-    other <- setdiff(seq_len(ncol(P)), cols)
-    cand <- if (length(other) && !xtx_design_bounded(P)) which(!finite_rows(P)) else integer()
-    hit <- logical(length(cand))
-    xtx_sub_blocks(x, cand, function(r, Xc, pos) {
-        hit[pos] <<- rowSums(!is.finite(Xc[, other, drop = FALSE])) > 0
-    })
-    env$bad <- cand[hit]
-    env$bad
-}
-
-## f(r, Xc, pos) for the rows `rows` of the parent of x, about 2 MiB at a
-## time: r = rows[pos], Xc their dense rows (all the parent's columns).
+## Give the host only the requested entries, with repeated columns in
+## order. Plain matrices take both indices at once. For structured inputs
+## as.matrix.xtx_sub() binds just the terms containing those columns.
 xtx_sub_blocks <- function(x, rows, f, output_width = 0L) {
-    P <- xtx_sub_of(x)
-    step <- .Call(C_xtx_repair_rows, max(ncol(P), ncol(x), output_width))
+    P <- xtx_unsub(x)
+    raw <- is.matrix(x)
+    cols <- if (!raw) xtx_sub_cols(x)
+    ## Raw and selected readers can bypass as.matrix.xtx_matrix() before BLAS.
+    if (raw || !is.null(cols)) design_threads()
+    direct <- !is.null(cols) && !is.null(P$dense) && !is.object(P$dense)
+    width <- if (direct) ncol(x) else max(ncol(P), ncol(x))
+    step <- .Call(C_xtx_repair_rows, max(width, output_width))
     for (k in seq(1L, length.out = ceiling(length(rows) / step), by = step)) {
         pos <- k:min(length(rows), k + step - 1L)
         r <- rows[pos]
-        f(r, unname(as.matrix(P[r, ])), pos)
+        X <- if (raw) {
+            x[r, , drop = FALSE]
+        } else if (direct) {
+            P$dense[r, cols, drop = FALSE]
+        } else {
+            as.matrix(x[r, ])
+        }
+        f(r, unname(X), pos)
     }
 }
 
-## Must every row be computed from its dense row? With a repeated column, the
-## product of the parent sums its coefficients first: only when that cannot
-## overflow or change a NaN (coefficients within [1e-100, 1e100], the
-## parent's entries within the bounds of the structured kernels or, dense,
-## within [1e-100, 1e100], with safe scales). The scaled entries are then
-## within 1e+-150 and x b within 1e+-250; the quadratic diagonal (`quad`)
-## squares them, so it also needs s^2 |V| within [1e-100, 1e100], for x s V
-## s x within 1e+-300.
-xtx_sub_dense_only <- function(x, operand, quad = FALSE) {
-    if (!anyDuplicated(xtx_sub_cols(x))) {
-        return(FALSE)
-    }
-    if (!xtx_sub_bounded(x)) {
-        return(TRUE)
-    }
-    scales <- if (quad) xtx_sub_bounded(x, scales = TRUE)
-    !xtx_safe_product(operand, scales)
-}
-
-## Are the parent's entries and scales within range (above)? With `scales`,
-## the range of the non-zero magnitudes of its row scales (1 for none).
-xtx_sub_bounded <- function(x, scales = FALSE) {
-    env <- .subset2(x, "sub_env")
-    if (is.null(env$bounded)) {
-        terms <- xtx_terms(xtx_sub_of(x))
-        env$bounded <- all(vapply(
-            terms,
-            function(t) {
-                d <- t$design
-                xtx_safe_scale(t$scale) &&
-                    (xtx_struct_ok(d) || (identical(d$path, "dense") && xtx_safe_product(d$dense)))
-            },
-            logical(1)
-        ))
-        a <- unlist(lapply(terms, function(t) if (is.null(t$scale)) 1 else abs(t$scale)))
-        a <- a[a != 0]
-        env$scales <- if (length(a)) range(a) else c(1, 1)
-    }
-    if (scales) env$scales else env$bounded
-}
-
-## x %*% B for a subset x: the product of the parent with the coefficients
-## padded with zeros (remotely, without the terms of zero coefficients),
-## with the rows of xtx_sub_bad() from their dense rows (all the rows, when
-## xtx_sub_dense_only()).
+## Each occurrence of a local column multiplies its own coefficient.
+## Even finite coefficients can lose a small residual if summed first.
 xtx_sub_mult <- function(x, B) {
     P <- xtx_sub_of(x)
+    cols <- xtx_sub_cols(x)
     B <- xtx_as_number(B)
-    Bm <- if (is.matrix(B)) B else matrix(B, ncol = 1L)
+    if (!is.matrix(B)) B <- matrix(B, ncol = 1L)
+    if (nrow(B) != length(cols)) stop("non-conformable arguments", call. = FALSE)
+    if (!is.numeric(B)) stop("non-numeric coefficients", call. = FALSE)
+    if (!is.double(B)) storage.mode(B) <- "double"
+    if (!xtx_all_finite(B)) stop("Coefficients must be finite.", call. = FALSE)
     if (xtx_is_remote(P)) {
-        return(xtx_p_mult(P, xtx_sub_pad(x, Bm), select = TRUE))
-    }
-    cols <- xtx_sub_cols(x)
-    if (xtx_sub_dense_only(x, Bm)) {
-        if (nrow(Bm) != length(cols)) {
-            stop("non-conformable arguments", call. = FALSE)
+        ## A remote prediction addresses the parent's columns. Repeated
+        ## coefficients form a grouped sum, with the same cancellation checks.
+        padded <- matrix(0, ncol(P), ncol(B))
+        colnames(padded) <- colnames(B)
+        if (length(cols) && ncol(B)) {
+            if (anyDuplicated(cols)) {
+                B <- rowsum(xtx_dense_design(B), cols, reorder = FALSE)
+                cols <- unique(cols)
+            }
+            padded[cols, ] <- B
         }
-        ## (the checks of xtx_mult())
-        beta <- Bm
-        checkmate::assert_matrix(beta, mode = "numeric", any.missing = FALSE)
-        checkmate::assert_true(all(is.finite(beta)))
-        out <- matrix(0, nrow(P), ncol(Bm), dimnames = if (!is.null(colnames(Bm))) list(NULL, colnames(Bm)))
-        rows <- seq_len(nrow(P))
-    } else {
-        out <- P %*% xtx_sub_pad(x, Bm)
-        rows <- xtx_sub_bad(x)
+        return(xtx_p_mult(P, padded, select = TRUE))
     }
-    xtx_sub_blocks(x, rows, function(r, Xc, pos) out[r, ] <<- Xc[, cols, drop = FALSE] %*% Bm, output_width = ncol(Bm))
-    out
-}
-
-## Use only the selected entries. Sum repeats first when safe, keeping
-## arbitrary scales and non-finite values on the unaggregated path.
-xtx_sub_quad <- function(x, V) {
-    P <- xtx_sub_of(x)
-    cols <- xtx_sub_cols(x)
-    storage.mode(V) <- "double"
-    remote <- xtx_is_remote(P)
-    ## Preserve cancellation order across distinct columns.
-    if (length(cols) > 1L && all(cols == cols[1L])) {
-        safe <- if (remote) xtx_safe_product(V) else !xtx_sub_dense_only(x, V, quad = TRUE)
-        if (safe) {
-            V <- .Call(C_xtx_sub_collapse, 1L, rep.int(1L, length(cols)), V, TRUE)
-            cols <- cols[1L]
-        }
-    }
-    if (remote) {
-        return(xtx_column_label(xtx_remote_quad(xtx_sub(P, cols), V), ".quad"))
-    }
-    if (!length(cols)) {
-        return(numeric(nrow(P)))
-    }
-    J <- as_jac(P)
-    if (jac_kernel_ok(J)) {
-        return(.Call(C_xtx_jac_predict, J, cols, NULL, V, NULL, design_threads())$diag_xvxt)
-    }
-    q <- numeric(nrow(P))
-    xtx_sub_blocks(x, seq_len(nrow(P)), function(r, Xc, pos) {
-        X <- Xc[, cols, drop = FALSE]
-        q[r] <<- rowSums((X %*% V) * X)
-    })
-    q
+    xtx_project(x, B)
 }
 
 ## A statistic of the parent (a vector, a G x p matrix or a list of them) at
@@ -276,9 +163,6 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 
 #' @export
 `%*%.xtx_sub` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!xtx_is_sub(x)) {
         return(xtx_left_mult(x, y))
     }
@@ -299,18 +183,9 @@ terms.xtx_sub <- function(x, ...) stats::terms(xtx_sub_of(x), ...)
 
 #' @method crossprod xtx_sub
 #' @export
-crossprod.xtx_sub <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
-    }
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
-    }
-    is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
-    if (is_mem(x) && (is.null(y) || is_mem(y))) {
-        return(xtx_gram_block(x, y))
-    }
+crossprod.xtx_sub <- xtx_crossprod_method(function(x, y) {
+    if (!xtx_is_remote(x) && !xtx_is_remote(y)) return(xtx_local_crossprod(x, y))
+    ## Remote products select from the parent's result.
     if (xtx_is_sub(x)) {
         cx <- xtx_sub_cols(x)
         X <- xtx_sub_of(x)
@@ -329,7 +204,7 @@ crossprod.xtx_sub <- function(x, y = NULL, ...) {
         return(crossprod(x, Y)[, cy, drop = FALSE])
     }
     t(crossprod(y, x))
-}
+})
 
 #' @export
 chooseOpsMethod.xtx_sub <- function(x, y, mx, my, cl, reverse) TRUE
@@ -337,19 +212,16 @@ chooseOpsMethod.xtx_sub <- function(x, y, mx, my, cl, reverse) TRUE
 ## Arithmetic: scales and combinations of the parents, the same columns.
 #' @export
 Ops.xtx_sub <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
     f <- get(op, envir = baseenv())
+    if (op == "/" && xtx_matrix_divisor(e1, e2)) return(xtx_design_columns(e1) / e2)
     if (nargs() == 1L) {
         return(xtx_sub(f(xtx_sub_of(e1)), xtx_sub_cols(e1)))
     }
     s1 <- xtx_is_sub(e1)
     s2 <- xtx_is_sub(e2)
-    is_design <- function(e) inherits(e, c("xtx_matrix", "xtx_remote", "xtx_sub"))
     if (op %in% c("*", "/")) {
-        if (is_design(e1) && is_design(e2)) {
+        if (xtx_is_any_design(e1) && xtx_is_any_design(e2)) {
             stop(sprintf("`%s` between two design matrices is not supported.", op), call. = FALSE)
         }
         D <- if (s1) e1 else e2
@@ -358,24 +230,32 @@ Ops.xtx_sub <- function(e1, e2) {
     }
     if (op %in% c("+", "-")) {
         out <- xtx_ops_columns(op, e1, e2)
-        if (!is.null(out)) {
-            return(out)
+        if (!is.null(out)) return(out)
+        a <- xtx_unsub(e1)
+        b <- xtx_unsub(e2)
+        ## Form the selected difference before multiplying by a scale.
+        ## Scaling the parents separately can overflow even when the
+        ## scaled difference is representable.
+        if (inherits(a, "xtx_matrix") && inherits(b, "xtx_matrix") &&
+            (identical(a$path, "dense") || identical(b$path, "dense"))) {
+            out <- f(xtx_design_columns(e1), xtx_design_columns(e2))
+            if (!is.matrix(out) || !(is.numeric(out) || is.logical(out))) return(out)
+            if (!is.double(out)) storage.mode(out) <- "double"
+            return(xtx_dense_columns(out, list(a, b)))
         }
-        if (
-            !(s1 && s2) ||
-                !identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) ||
-                !identical(colnames(xtx_sub_of(e1)), colnames(xtx_sub_of(e2)))
-        ) {
-            stop(
-                sprintf(
-                    "`%s` of column subsets needs two designs with the same columns, subset alike: take the columns of the result, `(D1 %s D0)[, j]`.",
-                    op,
-                    op
-                ),
-                call. = FALSE
-            )
+        if (s1 && s2 && identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) &&
+            identical(colnames(a), colnames(b)) && (!is.null(colnames(a)) || ncol(a) == ncol(b)) &&
+            is.null(a$design2) && is.null(b$design2)) {
+            return(xtx_sub(f(a, b), xtx_sub_cols(e1)))
         }
-        return(xtx_sub(f(xtx_sub_of(e1), xtx_sub_of(e2)), xtx_sub_cols(e1)))
+        stop(
+            sprintf(
+                "`%s` of column subsets needs two designs with the same columns, subset alike: take the columns of the result, `(D1 %s D0)[, j]`.",
+                op,
+                op
+            ),
+            call. = FALSE
+        )
     }
     stop(sprintf("`%s` is not supported for design matrices.", op), call. = FALSE)
 }
@@ -409,54 +289,23 @@ qr.xtx_sub <- function(x, tol = 1e-07, ...) {
     xtx_qr_factor(x, tol, function() NULL)
 }
 
-setMethod("colSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    colSums(xtx_sub_of(x))[xtx_sub_cols(x)]
-})
+setMethod("colSums", "xtx_sub", xtx_summary_method("colSums"))
 
-setMethod("colMeans", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    colMeans(xtx_sub_of(x))[xtx_sub_cols(x)]
-})
+setMethod("colMeans", "xtx_sub", xtx_summary_method("colMeans"))
 
-setMethod("rowSums", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    out <- xtx_sub_mult(x, rep(1, ncol(x)))
-    if (xtx_is_remote(x)) xtx_column_label(out, ".rowsum") else xtx_sub_rowvec(out, x)
-})
+setMethod("rowSums", "xtx_sub", xtx_summary_method("rowSums"))
 
-setMethod("rowMeans", "xtx_sub", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    out <- xtx_sub_mult(x, rep(1 / ncol(x), ncol(x)))
-    if (xtx_is_remote(x)) xtx_column_label(out, ".rowmean") else xtx_sub_rowvec(out, x)
-})
+setMethod("rowMeans", "xtx_sub", xtx_summary_method("rowMeans"))
 
-## A row-wise result in memory as rowSums() of a design gives it.
-xtx_sub_rowvec <- function(out, x) {
-    out <- as.vector(out)
-    names(out) <- rownames(x)
-    out
-}
-
-setAs("xtx_sub", "CsparseMatrix", function(from) {
-    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE]
-})
-setAs("xtx_sub", "dgCMatrix", function(from) {
-    methods::as(xtx_sub_of(from), "CsparseMatrix")[, xtx_sub_cols(from), drop = FALSE]
-})
+setAs("xtx_sub", "CsparseMatrix", function(from) xtx_sub_sparse(from))
+setAs("xtx_sub", "dgCMatrix", function(from) xtx_sub_sparse(from))
 
 setMethod("crossprod", signature(x = "sparseMatrix", y = "xtx_sub"), function(x, y = NULL, ...) {
     xtx_crossprod_sparse_only(...)
     if (xtx_is_remote(y)) {
         stop("`crossprod(<sparse matrix>, design)` needs a design in memory.", call. = FALSE)
     }
-    xtx_crossprod_sparse(x, xtx_sub_of(y))[, xtx_sub_cols(y), drop = FALSE]
+    xtx_crossprod_sparse(x, y)
 })
 
 ## The rows where the selected columns are finite (see finite_rows()).
@@ -466,10 +315,13 @@ xtx_sub_finite_rows <- function(x) {
     if (xtx_is_remote(P)) {
         return(xtx_remote_finite_rows(P, cols))
     }
-    fr <- finite_rows(P)
+    if (!length(cols)) return(rep.int(TRUE, nrow(P)))
+    ## A native row scan can rule out repairs. A host-only parent would
+    ## expand all columns for that scan, so inspect the selection directly.
+    fr <- if (jac_kernel_ok(P)) finite_rows(P) else logical(nrow(P))
     cand <- which(!fr)
-    if (length(cand)) {
-        fr[cand] <- rowSums(!is.finite(as.matrix(P[cand, ])[, cols, drop = FALSE])) == 0
-    }
+    if (length(cand)) xtx_sub_blocks(x, cand, function(r, Xc, pos) {
+        fr[r] <<- rowSums(!is.finite(Xc)) == 0
+    })
     fr
 }

@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <stdint.h>
 #include <R.h>
 #include <Rinternals.h>
 #include "xtx.h"
@@ -96,11 +97,6 @@ static SEXP ColumnNames(SEXP x)
 int xtx_is_cmap(SEXP m)
 {
     return TYPEOF(m) == INTSXP && inherits(m, "xtx_cmap");
-}
-
-int xtx_cm_nrow(SEXP m)
-{
-    return xtx_is_cmap(m) ? LENGTH(m) : nrows(m);
 }
 
 int xtx_cm_ncol(SEXP m)
@@ -177,14 +173,32 @@ typedef struct {
 
 /* Names of the elements of the list returned by xtx_setup() (slots in xtx.h). */
 static const char *setup_names[XTX_SETUP_LEN + 1] = {
-    [XTX_SETUP_FACTORS] = "factors", [XTX_SETUP_CONTR1] = "contr1",
+    [XTX_SETUP_SCHEMA] = "schema", [XTX_SETUP_CONTR1] = "contr1",
     [XTX_SETUP_CONTR2] = "contr2", [XTX_SETUP_NLEVS] = "nlevs",
     [XTX_SETUP_COLUMNS] = "columns", [XTX_SETUP_COUNT] = "count",
-    [XTX_SETUP_RHS_RESPONSE] = "rhs_response", [XTX_SETUP_INTERCEPT] = "intercept",
+    [XTX_SETUP_INTERCEPT] = "intercept",
     [XTX_SETUP_XNAMES] = "xnames", [XTX_SETUP_ASSIGN] = "assign",
     [XTX_SETUP_NVAR] = "nVar", [XTX_SETUP_NTERMS] = "nterms",
     [XTX_SETUP_LEN] = ""
 };
+
+/* A caller can keep the result of contrasts(), including a custom
+   index map. Detach its buffer before any other user code can touch it.
+   Maps built by cmap_new() are already private. */
+static SEXP own_contrast(SEXP m)
+{
+    if (isNull(m)) return m;
+    PROTECT(m);
+    int map = xtx_is_cmap(m);
+    SEXP values = PROTECT(map ? m : coerceVector(m, REALSXP));
+    R_xlen_t n = XLENGTH(values);
+    SEXP copy = PROTECT(allocVector(map ? INTSXP : REALSXP, n));
+    if (n && map) memcpy(INTEGER(copy), INTEGER_RO(values), (size_t) n * sizeof(int));
+    if (n && !map) memcpy(REAL(copy), REAL_RO(values), (size_t) n * sizeof(double));
+    DUPLICATE_ATTRIB(copy, values);
+    UNPROTECT(3);
+    return copy;
+}
 
 /* .Call(C_xtx_setup, terms, vars, rho)
  * The body follows R's modelmatrix() up to (but excluding) the allocation
@@ -309,7 +323,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		SEXP m = implicit ? cmap_treatment(VECTOR_ELT(variable, i), LOGICAL(ordered)[i], rho) : R_NilValue;
 		if (isNull(m)) {
 		    LOGICAL(CADDR(expr))[0] = 1;
-		    m = eval(expr, rho);
+		    m = own_contrast(eval(expr, rho));
 		}
 		SET_VECTOR_ELT(contr1, i, m);
 	    }
@@ -319,7 +333,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		    SET_VECTOR_ELT(contr2, i, cmap_new(VECTOR_ELT(variable, i), -1));
 		else {
 		    LOGICAL(CADDR(expr))[0] = 0;
-		    SET_VECTOR_ELT(contr2, i, eval(expr, rho));
+		    SET_VECTOR_ELT(contr2, i, own_contrast(eval(expr, rho)));
 		}
 	    }
 	}
@@ -337,12 +351,19 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 		}
 	    }
 
+    /* Count nonzero references while computing widths, then record them
+       in term order as we build column names. Keep no incidence matrix. */
+    const char *schema_names[] = {"offset", "slot", "selector", ""};
+    SEXP schema = PROTECT(mkNamed(VECSXP, schema_names));
+    int *offset = INTEGER(SET_VECTOR_ELT(schema, 0, allocVector(INTSXP, (R_xlen_t)nterms + 1)));
+    offset[0] = 0;
     PROTECT(count = allocVector(INTSXP, nterms));
     if (intrcept)
 	dnc = 1;
     else
 	dnc = 0;
     for (j = 0; j < nterms; j++) {
+	offset[j+1] = offset[j];
 	if (j == rhs_response) {
 	    warning(_("the response appeared on the right-hand side and was dropped"));
 	    INTEGER(count)[j] = 0;
@@ -351,6 +372,8 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	dk = 1;
 	for (i = 0; i < nVar; i++) {
 	    if (INTEGER(factors)[i + j * nVar]) {
+                if (offset[j+1] == INT_MAX) error("Too many term components.");
+                offset[j+1]++;
 		if (INTEGER(nlevs)[i]) {
 		    switch (INTEGER(factors)[i + j * nVar]) {
 		    case 1:
@@ -365,6 +388,7 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	    }
 	}
 	if (dk > INT_MAX) error(_("term %d would require %.0g columns"), j + 1, dk);
+        if (dk == 0) offset[j+1] = offset[j];
 	INTEGER(count)[j] = (int) dk;
 	dnc = dnc + dk;
     }
@@ -388,6 +412,8 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
     if (intrcept)
 	SET_STRING_ELT(xnames, k++, mkChar("(Intercept)"));
 
+    int *slot = INTEGER(SET_VECTOR_ELT(schema, 1, allocVector(INTSXP, offset[nterms])));
+    int *selector = INTEGER(SET_VECTOR_ELT(schema, 2, allocVector(INTSXP, offset[nterms])));
     namepart *parts = (namepart *) R_alloc(nVar, sizeof(namepart));
     for (j = 0; j < nterms; j++) {
 	int size = INTEGER(count)[j];
@@ -395,7 +421,11 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	const int *term = INTEGER(factors) + (R_xlen_t) j * nVar;
 	int nparts = 0;
 	for (i = 0; i < nVar; i++)
-	    if (term[i]) parts[nparts++].var = i;
+	    if (term[i]) {
+                slot[offset[j] + nparts] = i;
+                selector[offset[j] + nparts] = term[i];
+                parts[nparts++].var = i;
+            }
 
 	for (int kk = 0; kk < size; kk++) {
 	    int indx = kk;
@@ -438,29 +468,19 @@ SEXP xtx_setup(SEXP terms, SEXP vars, SEXP rho)
 	}
     }
 
-    /* R coerces the contrast matrices to double at fill time; doing it once
-       here gives the same values. */
-    for (i = 0; i < nVar; i++) {
-	if (VECTOR_ELT(contr1, i) != R_NilValue && !xtx_is_cmap(VECTOR_ELT(contr1, i)))
-	    SET_VECTOR_ELT(contr1, i, coerceVector(VECTOR_ELT(contr1, i), REALSXP));
-	if (VECTOR_ELT(contr2, i) != R_NilValue && !xtx_is_cmap(VECTOR_ELT(contr2, i)))
-	    SET_VECTOR_ELT(contr2, i, coerceVector(VECTOR_ELT(contr2, i), REALSXP));
-    }
-
     SEXP out = PROTECT(mkNamed(VECSXP, setup_names));
-    SET_VECTOR_ELT(out, XTX_SETUP_FACTORS, factors);
+    SET_VECTOR_ELT(out, XTX_SETUP_SCHEMA, schema);
     SET_VECTOR_ELT(out, XTX_SETUP_CONTR1, contr1);
     SET_VECTOR_ELT(out, XTX_SETUP_CONTR2, contr2);
     SET_VECTOR_ELT(out, XTX_SETUP_NLEVS, nlevs);
     SET_VECTOR_ELT(out, XTX_SETUP_COLUMNS, columns);
     SET_VECTOR_ELT(out, XTX_SETUP_COUNT, count);
-    SET_VECTOR_ELT(out, XTX_SETUP_RHS_RESPONSE, ScalarInteger(rhs_response));
     SET_VECTOR_ELT(out, XTX_SETUP_INTERCEPT, ScalarInteger(intrcept));
     SET_VECTOR_ELT(out, XTX_SETUP_XNAMES, xnames);
     SET_VECTOR_ELT(out, XTX_SETUP_ASSIGN, assign);
     SET_VECTOR_ELT(out, XTX_SETUP_NVAR, ScalarInteger(nVar));
     SET_VECTOR_ELT(out, XTX_SETUP_NTERMS, ScalarInteger(nterms));
-    UNPROTECT(13);
+    UNPROTECT(14);
     return out;
 }
 
@@ -485,125 +505,318 @@ static const int *setup_ints(SEXP setup, int slot, R_xlen_t len)
     return INTEGER_RO(v);
 }
 
-/* The one place where a design of R, a list with its set-up (xtx_setup()) and
-   its variables, is read and checked: the fill and the kernels then read as
-   many cells as the set-up says, without looking.  The codes of the factors
-   are not checked: a code without a level gives NA (xtx_core_fill(), level_of()
-   in core/rows.c).
+/* One template per assignment (zero is the intercept). Its strides,
+   widths, order and slot indices depend only on the sealed schema. No
+   observation, R address or row count survives a call in this storage.
+   Serialization retains the checked input, never native pointers. */
+typedef struct {
+    int levels, maps; /* maps is a bit mask of contrast selectors */
+    int width[3];     /* numeric at 0, contrast widths at 1 and 2 */
+} slot_shape;
 
-   cols: NULL, or the k columns (1-based) that xtx_fill() needs. Then only their
-   terms are read and checked, so that one column of a wide design costs no
-   more than it has terms and variables; at: the columns in a design of the
-   intercept and these terms. */
-static void read_design(xtx_design *D, SEXP x, const int *cols, int k, int *at)
+typedef struct {
+    size_t bytes;
+    int p, nvar, nterms, nrefs, max_components;
+    slot_shape *shape;
+    char *used;
+    sterm block[];
+} xtx_schema;
+
+/* The public tag identifies the serialized format only. An address is
+   trusted only on a live handle marked here and carrying its own child.
+   The child owns the allocation even if compilation raises an error. */
+static char schema_marker;
+
+static const xtx_schema *cached_schema(SEXP owner)
 {
-    SEXP setup = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
-    if (TYPEOF(setup) != VECSXP || XLENGTH(setup) != XTX_SETUP_LEN) bad_design("no set-up");
-    SEXP vars = D->vars = xtx_field(x, "vars");
-    D->setup = setup;
-    D->intercept = *setup_ints(setup, XTX_SETUP_INTERCEPT, 1);
-    int nv = D->nvar = *setup_ints(setup, XTX_SETUP_NVAR, 1), nt = D->nterms = *setup_ints(setup, XTX_SETUP_NTERMS, 1);
-    if (nv < 0 || nt < 0) bad_design("its set-up");
-    D->factors = nt > 0 ? setup_ints(setup, XTX_SETUP_FACTORS, (R_xlen_t) nv * nt) : NULL;
-    D->nlevs = setup_ints(setup, XTX_SETUP_NLEVS, nv);
-    D->columns = setup_ints(setup, XTX_SETUP_COLUMNS, nv);
-    D->count = setup_ints(setup, XTX_SETUP_COUNT, nt);
-    D->p = LENGTH(VECTOR_ELT(setup, XTX_SETUP_XNAMES));
-    const int *assign = setup_ints(setup, XTX_SETUP_ASSIGN, D->p);
-    for (int f = 1; f <= 2; f++) {
-	D->contr[f] = VECTOR_ELT(setup, f == 1 ? XTX_SETUP_CONTR1 : XTX_SETUP_CONTR2);
-	if (TYPEOF(D->contr[f]) != VECSXP || XLENGTH(D->contr[f]) != nv) bad_design("its contrasts");
-    }
-    if (TYPEOF(vars) != VECSXP || XLENGTH(vars) < 1 || XLENGTH(vars) < nv) bad_design("it lacks a variable of its terms");
-    D->n = nrows(VECTOR_ELT(vars, 0));
+    if (TYPEOF(owner) != EXTPTRSXP || !R_ExternalPtrAddr(owner)) return NULL;
+    if (R_ExternalPtrAddr(owner) != &schema_marker) bad_design("invalid schema handle");
+    SEXP child = getAttrib(owner, install("xtx_compiled"));
+    if (TYPEOF(child) != EXTPTRSXP || R_ExternalPtrTag(child) != owner)
+        bad_design("invalid schema handle");
+    return R_ExternalPtrAddr(child);
+}
 
-    /* used[i]: how the terms with columns use variable i (1 and 2: with
-       contrasts and with a column for each level, as in `factors`) */
-    char *used = (char *) R_alloc((size_t) nv + 1, 1);
-    memset(used, 0, (size_t) nv + 1);
-    D->used = used;
-    D->terms = NULL;
-    double p = D->intercept != 0;
-    for (int t = 0; t < nt; t++) if (D->count[t] > 0) p += D->count[t];
-    if (p != D->p) bad_design("its number of columns");
-    if (cols) {
-	char *terms = (char *) R_alloc((size_t) nt + 1, 1);
-	memset(terms, 0, (size_t) nt + 1);
-	D->terms = terms;
-	int *end = (int *) R_alloc((size_t) nt + 1, sizeof(int)), *shift = (int *) R_alloc((size_t) nt + 1, sizeof(int));
-	end[0] = D->intercept != 0;   /* of the intercept, then of each term */
-	for (int t = 0; t < nt; t++) end[t + 1] = end[t] + (D->count[t] > 0 ? D->count[t] : 0);
-	for (int j = 0, t = 0; j < k; j++) {
-	    int c = cols[j];
-	    if (c < 1 || c > D->p) error("column index out of bounds");
-	    if (c > end[t] || (t > 0 && c <= end[t - 1])) {
-		int hi = nt;
-		for (t = 0; t < hi; ) { int mid = t + (hi - t) / 2; if (c > end[mid]) t = mid + 1; else hi = mid; }
-	    }
-	    if (assign[c - 1] != t) bad_design("the terms of its columns");
-	    if (t > 0) terms[t - 1] = 1;
-	    at[j] = t;
-	}
-	shift[0] = 0;
-	for (int t = 0; t < nt; t++) shift[t + 1] = shift[t] + (terms[t] || D->count[t] <= 0 ? 0 : D->count[t]);
-	/* (at[j]: the term, then the column without those of the terms before it that are left out) */
-	for (int j = 0; j < k; j++) at[j] = cols[j] - shift[at[j]];
-    }
-    int off = D->intercept != 0, wrong = off && assign[0] != 0;
+static void release_schema(SEXP child)
+{
+    free(R_ExternalPtrAddr(child));
+    R_ClearExternalPtr(child);
+}
+
+/* Internal accounting: object.size() omits native allocations. */
+SEXP xtx_layout_bytes(SEXP x)
+{
+    SEXP owner = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
+    const xtx_schema *s = cached_schema(owner);
+    return ScalarReal(s ? (double) s->bytes : 0);
+}
+
+static int contrast_width(SEXP m, int levels, int map)
+{
+    if (map ? !xtx_is_cmap(m) || !isNull(getAttrib(m, R_DimSymbol)) || XLENGTH(m) != levels :
+              !isReal(m) || !isMatrix(m) || nrows(m) != levels)
+        bad_design("its contrasts");
+    int width = xtx_cm_ncol(m);
+    if (width <= 0 || (!map && XLENGTH(m) != (R_xlen_t) levels * width))
+        bad_design("its contrast dimensions");
+    return width;
+}
+
+static const xtx_schema *compile_schema(SEXP owner, const xtx_design *D)
+{
+    const xtx_schema *cached = cached_schema(owner);
+    if (cached) return cached;
+    int sealed = TYPEOF(owner) == EXTPTRSXP;
+    xtx_schema *s;
+    SEXP setup = D->setup, schema = VECTOR_ELT(setup, XTX_SETUP_SCHEMA);
+    int nv = D->nvar, nt = *setup_ints(setup, XTX_SETUP_NTERMS, 1);
+    int intercept = *setup_ints(setup, XTX_SETUP_INTERCEPT, 1);
+    if (nt < 0 || nt == INT_MAX || (intercept != 0 && intercept != 1)) bad_design("its set-up");
+    if (TYPEOF(schema) != VECSXP || XLENGTH(schema) != 3) bad_design("its schema");
+    const int *offset = setup_ints(schema, 0, nt + 1);
+    if (offset[0] != 0 || offset[nt] < 0) bad_design("its term offsets");
+    int nr = offset[nt], p = LENGTH(VECTOR_ELT(setup, XTX_SETUP_XNAMES));
+    const int *slot = setup_ints(schema, 1, nr), *selector = setup_ints(schema, 2, nr);
+    const int *count = setup_ints(setup, XTX_SETUP_COUNT, nt);
+    const int *assign = setup_ints(setup, XTX_SETUP_ASSIGN, p);
+    if ((size_t) nv > (SIZE_MAX - sizeof(*s)) / (sizeof(slot_shape) + 1)) bad_design("too many variables");
+    size_t bytes = sizeof(*s) + (size_t) nv * (sizeof(slot_shape) + 1);
+    if ((size_t) (nt + 1) > (SIZE_MAX - bytes) / sizeof(sterm)) bad_design("too many terms");
+    bytes += (size_t) (nt + 1) * sizeof(sterm);
+    if ((size_t) nr > (SIZE_MAX - bytes) / xtx_core_term_store(1)) bad_design("too many term components");
     for (int t = 0; t < nt; t++) {
-	int count = D->count[t];
-	if (count <= 0 || (D->terms && !D->terms[t])) continue;
-	const int *f = D->factors + (R_xlen_t) t * nv;
-	double width = 1;
-	for (int i = 0; i < nv; i++) {
-	    if (!f[i]) continue;
-	    if (f[i] < 0 || f[i] > 2) bad_design("its terms");
-	    used[i] |= (char) f[i];
-	    width *= D->nlevs[i] > 0 ? xtx_cm_ncol(VECTOR_ELT(D->contr[f[i]], i)) : D->columns[i];
-	}
-	if (width != count) bad_design("the number of columns of a term");
-	if (cols) continue;
-	const int *a = assign + off;
-	int c = 0, same = t + 1;
-	for (; c + 4 <= count; c += 4) wrong |= (a[c] ^ same) | (a[c + 1] ^ same) | (a[c + 2] ^ same) | (a[c + 3] ^ same);
-	for (; c < count; c++) wrong |= a[c] ^ same;
-	off += count;
+        int a = offset[t], b = offset[t+1];
+        if (b < a || b > nr || b - a > nv) bad_design("its term offsets");
+        bytes += xtx_core_term_store(b - a);
     }
-    if (wrong) bad_design("the terms of its columns");
-    for (int i = 0; i < nv; i++) {
-	if (!used[i]) continue;
-	SEXP v = VECTOR_ELT(vars, i);
-	int codes = D->nlevs[i] > 0;
-	/* (a matrix without columns has rows, and no values) */
-	if (codes ? (TYPEOF(v) != INTSXP && TYPEOF(v) != LGLSXP) || nrows(v) != D->n || XLENGTH(v) < D->n :
-		    (TYPEOF(v) != REALSXP && TYPEOF(v) != INTSXP) || nrows(v) != D->n || ncols(v) != D->columns[i] ||
-			XLENGTH(v) != (R_xlen_t) D->n * D->columns[i])
-	    bad_design("a variable does not have the size of its design");
-	for (int f = 1; f <= 2 && codes; f++) {
-	    if (!(used[i] & f)) continue;
-	    SEXP m = VECTOR_ELT(D->contr[f], i);
-	    /* (xtx_core_term_factor_map() checks the entries of an index map) */
-	    if (!xtx_is_cmap(m) && (!isReal(m) || !isMatrix(m))) bad_design("its contrasts");
-	}
+
+    SEXP child = R_NilValue;
+    if (sealed) {
+        child = PROTECT(R_MakeExternalPtr(NULL, owner, R_NilValue));
+        R_RegisterCFinalizerEx(child, release_schema, TRUE);
+        s = calloc(1, bytes);
+        if (!s) error("Could not allocate the matrix schema.");
+        R_SetExternalPtrAddr(child, s);
+    } else {
+        s = (xtx_schema *) R_alloc(bytes, 1);
+        memset(s, 0, bytes);
+    }
+    s->p = p; s->nvar = nv; s->nterms = nt + 1; s->nrefs = nr;
+    s->used = (char *) s + bytes - nv;
+    s->shape = (slot_shape *) s->used - nv;
+    char *store = (char *) (s->block + s->nterms);
+    int *seen = (int *) R_alloc((size_t) nv + 1, sizeof(int));
+    memset(seen, 0, (size_t) nv * sizeof(int));
+    int off = 0;
+    for (int t = 0; t <= nt; t++) {
+        int begin = t ? offset[t-1] : 0, end = offset[t], nc = end - begin;
+        int width = t ? count[t-1] : intercept;
+        if (width < 0 || width > p - off) bad_design("its number of columns");
+        if (!width) continue;
+        for (int j = 0; j < width; j++)
+            if (assign[off+j] != t) bad_design("the terms of its columns");
+        if (nc > s->max_components) s->max_components = nc;
+        sterm *T = &s->block[t];
+        xtx_core_term_begin(T, off, width, nc, store);
+        store += xtx_core_term_store(nc);
+        double product = 1;
+        for (int r = begin; r < end; r++) {
+            int i = slot[r], f = selector[r];
+            if ((unsigned)i >= (unsigned)nv || seen[i] == t || (f != 1 && f != 2))
+                bad_design("its term components");
+            seen[i] = t;
+            s->used[i] |= (char)f;
+            slot_shape *shape = &s->shape[i];
+            int n = shape->levels = D->nlevs[i];
+            if (n > 0) {
+                SEXP m = VECTOR_ELT(D->contr[f], i);
+                /* One encoding per (slot, selector). Validate its dimensions
+                   and map once, even when interactions reuse it. The template
+                   keeps only strides. xtx_bind_terms supplies live pointers. */
+                int k = shape->width[f];
+                int check_map = !k && xtx_is_cmap(m);
+                if (!k) k = shape->width[f] = contrast_width(m, n, check_map);
+                if (check_map) {
+                    shape->maps |= f;
+                    xtx_core_term_factor_map(T, i, f, NULL, 0, INTEGER_RO(m), n, k);
+                    T->cmap[T->nf-1] = NULL;
+                } else xtx_core_term_factor(T, i, f, NULL, 0, NULL, n, k);
+                product *= k;
+            } else {
+                if (D->nlevs[i] || D->columns[i] <= 0) bad_design("its numeric columns");
+                shape->width[0] = D->columns[i];
+                xtx_core_term_numeric(T, i, NULL, D->columns[i]);
+                product *= D->columns[i];
+            }
+        }
+        if (product != width) bad_design("the number of columns of a term");
+        xtx_core_term_end(T);
+        off += width;
+    }
+    if (off != p) bad_design("its number of columns");
+    s->bytes = bytes;
+    if (sealed) {
+        /* Publish only the completed template. A failed attempt can retry. */
+        setAttrib(owner, install("xtx_compiled"), child);
+        R_SetExternalPtrAddr(owner, &schema_marker);
+        UNPROTECT(1);
+    }
+    return s;
+}
+
+/* Bind only the terms a view can read. Keep their original offsets so
+   a shared parent can serve two different selectors, in any order. */
+void xtx_select_terms(xtx_design *D, SEXP cols, SEXP extra)
+{
+    const int *assign = setup_ints(D->setup, XTX_SETUP_ASSIGN, D->p);
+    char *terms = R_alloc(D->nterms, 1), *used = R_alloc((size_t) D->nvar + 1, 1);
+    memset(terms, 0, D->nterms);
+    memset(used, 0, D->nvar);
+    D->terms = terms; D->used = used;
+    D->nrefs = 0;
+    int count = isNull(extra) || cols == extra ? 1 : 2;
+    for (int side = 0; side < count; side++) {
+        SEXP view = side ? extra : cols;
+        if (TYPEOF(view) != INTSXP) error("Expected integer column indices.");
+        const int *index = INTEGER_RO(view);
+        int k = LENGTH(view);
+        for (int j = 0; j < k; j++) {
+            int c = index[j];
+            if (c < 1 || c > D->p) error("column index out of bounds");
+            int t = assign[c - 1];
+            if ((unsigned)t >= (unsigned)D->nterms) bad_design("the terms of its columns");
+            const sterm *T = &D->block[t];
+            if (c <= T->off || c > T->off + T->count) bad_design("the terms of its columns");
+            if (terms[t]) continue;
+            terms[t] = 1;
+            D->nrefs += T->nf + T->nn;
+            for (int f = 0; f < T->nf; f++) used[T->fvar[f]] |= (char) T->fsel[f];
+            for (int h = 0; h < T->nn; h++) used[T->nvar[h]] = 1;
+        }
     }
 }
 
-void xtx_read_design(xtx_design *D, SEXP x) { read_design(D, x, NULL, 0, NULL); }
-
-/* The variables as the kernels read them: numeric (non-factor
-   integer or double) variables coerced to double, exactly as R does.  A
-   variable that no term uses (the response) is not read: it is left as it
-   is, without a coerced copy at every call. */
-SEXP xtx_design_vars(const xtx_design *D)
+static const xtx_schema *read_schema(xtx_design *D, SEXP owner)
 {
-    SEXP variable = PROTECT(allocVector(VECSXP, D->nvar));
+    SEXP setup = D->setup = xtx_layout(owner);
+    if (TYPEOF(setup) != VECSXP || XLENGTH(setup) != XTX_SETUP_LEN) bad_design("no set-up");
+    int nv = D->nvar = *setup_ints(setup, XTX_SETUP_NVAR, 1);
+    if (nv < 0) bad_design("its set-up");
+    D->nlevs = setup_ints(setup, XTX_SETUP_NLEVS, nv);
+    D->columns = setup_ints(setup, XTX_SETUP_COLUMNS, nv);
+    D->contr[1] = VECTOR_ELT(setup, XTX_SETUP_CONTR1);
+    D->contr[2] = VECTOR_ELT(setup, XTX_SETUP_CONTR2);
+    for (int f = 1; f <= 2; f++)
+        if (TYPEOF(D->contr[f]) != VECSXP || XLENGTH(D->contr[f]) != nv)
+            bad_design("its contrasts");
+    const xtx_schema *s = compile_schema(owner, D);
+    if (nv != s->nvar) bad_design("its number of variables");
+    if (XLENGTH(VECTOR_ELT(setup, XTX_SETUP_XNAMES)) != s->p) bad_design("its number of columns");
+    D->p = s->p; D->nterms = s->nterms; D->block = s->block;
+    D->max_components = s->max_components; D->nrefs = s->nrefs;
+    D->used = s->used; D->terms = NULL;
+    return s;
+}
+
+/* This is a limit on term arity only. Every reader still checks the
+   active frame, including after replacement or a fresh row selection. */
+SEXP xtx_kernel_ok(SEXP owner)
+{
+    if (isNull(owner)) return ScalarLogical(FALSE);
+    const xtx_schema *s = cached_schema(owner);
+    xtx_design D;
+    if (!s) s = read_schema(&D, owner);
+    return ScalarLogical(s->max_components < SMAXC);
+}
+
+/* Factor codes outside their levels still give NA in xtx_core_fill(). */
+static void read_design(xtx_design *D, SEXP x, SEXP cols)
+{
+    SEXP owner = TYPEOF(x) == VECSXP ? xtx_field(x, "setup") : R_NilValue;
+    const xtx_schema *s = read_schema(D, owner);
+    int nv = D->nvar;
+    if (!isNull(cols)) xtx_select_terms(D, cols, R_NilValue);
+    SEXP frame = xtx_field(x, "vars");
+    SEXP vars = D->vars = xtx_frame_vars(frame);
+    D->slots = xtx_frame_slots(frame);
+    if (TYPEOF(vars) != VECSXP || XLENGTH(vars) < 1 || XLENGTH(vars) < nv) bad_design("it lacks a variable of its terms");
+    D->n = nrows(VECTOR_ELT(vars, 0));
+    D->integers = 0;
+    for (int i = 0; i < nv; i++) {
+        if (!D->used[i]) continue;
+        SEXP v = VECTOR_ELT(vars, i);
+        /* A live frame and edited metadata can agree with each other
+           while both disagree with a stride in the compiled template. */
+        const slot_shape *shape = &s->shape[i];
+        int codes = shape->levels > 0;
+        if (D->nlevs[i] != shape->levels || (!codes && D->columns[i] != shape->width[0]))
+            bad_design("its compiled variable dimensions");
+        if (codes) for (int f = 1; f <= 2; f++) {
+            if (!(D->used[i] & f)) continue;
+            SEXP m = VECTOR_ELT(D->contr[f], i);
+            if (contrast_width(m, shape->levels, shape->maps & f) != shape->width[f])
+                bad_design("its compiled contrast dimensions");
+        }
+        if (codes ? (TYPEOF(v) != INTSXP && TYPEOF(v) != LGLSXP) || nrows(v) != D->n || XLENGTH(v) < D->n :
+                    (TYPEOF(v) != REALSXP && TYPEOF(v) != INTSXP) || nrows(v) != D->n || ncols(v) != D->columns[i] ||
+                    XLENGTH(v) != (R_xlen_t) D->n * D->columns[i])
+            bad_design("a variable does not have the size of its design");
+        if (!codes && TYPEOF(v) == INTSXP) D->integers = 1;
+    }
+}
+
+void xtx_read_design(xtx_design *D, SEXP x) { read_design(D, x, R_NilValue); }
+
+/* Captured frames retain active buffers, never an unused response or the
+   original model frame. A zero-column matrix preserves the row count. */
+static SEXP numeric_vars(const xtx_design *D, int capture)
+{
+    if (!capture && !D->integers) return D->vars;
+    SEXP variable = PROTECT(allocVector(VECSXP, D->nvar ? D->nvar : 1));
+    if (!D->nvar || !D->used[0]) SET_VECTOR_ELT(variable, 0, allocMatrix(REALSXP, D->n, 0));
     for (int i = 0; i < D->nvar; i++) {
-	SEXP v = VECTOR_ELT(D->vars, i);
-	if (D->used[i] && !D->nlevs[i] && TYPEOF(v) != REALSXP) v = coerceVector(v, REALSXP);
-	SET_VECTOR_ELT(variable, i, v);
+        if (!D->used[i]) continue;
+        SEXP v = VECTOR_ELT(D->vars, i);
+        if (!D->nlevs[i] && TYPEOF(v) != REALSXP) {
+            SEXP slot = isNull(D->slots) ? R_NilValue : VECTOR_ELT(D->slots, i);
+            SEXP converted = isNull(slot) ? R_NilValue : VECTOR_ELT(slot, XTX_SLOT_NUMERIC);
+            if (isNull(converted)) {
+                converted = coerceVector(v, REALSXP);
+                if (!isNull(slot)) SET_VECTOR_ELT(slot, XTX_SLOT_NUMERIC, converted);
+            }
+            v = converted;
+        }
+        SET_VECTOR_ELT(variable, i, v);
     }
     UNPROTECT(1);
     return variable;
+}
+
+SEXP xtx_design_vars(const xtx_design *D) { return numeric_vars(D, 0); }
+
+SEXP xtx_numeric_frame(SEXP x)
+{
+    SEXP frame = xtx_field(x, "vars");
+    if (TYPEOF(frame) != EXTPTRSXP) frame = R_NilValue;
+    xtx_design D;
+    xtx_read_design(&D, x);
+    int np = 0;
+    if (!xtx_owned_frame(frame)) {
+        /* Leave an unused matrix response out before copying. Preserve the
+           slot positions of active inputs so unchanged private buffers can
+           retain their ownership and range checks. */
+        SEXP live = PROTECT(allocVector(VECSXP, D.nvar));
+        for (int i = 0; i < D.nvar; i++)
+            if (D.used[i]) SET_VECTOR_ELT(live, i, VECTOR_ELT(D.vars, i));
+        SEXP detach = PROTECT(ScalarLogical(TRUE));
+        SEXP storage = PROTECT(xtx_unwrap_vars(live, frame, detach));
+        np = 3;
+        D.vars = VECTOR_ELT(storage, 0);
+    }
+    SEXP numeric = PROTECT(numeric_vars(&D, 1));
+    SEXP ptr = xtx_seal_vars(numeric, R_NilValue, frame);
+    UNPROTECT(np + 1);
+    return ptr;
 }
 
 /* .Call(C_xtx_fill, x, cols, nthreads)
@@ -614,19 +827,21 @@ SEXP xtx_fill(SEXP x, SEXP cols, SEXP nthreads)
 {
     xtx_design D;
     sctx S;
-    int all = isNull(cols), k = all ? 0 : LENGTH(cols), *at = all ? NULL : (int *) R_alloc((size_t) k + 1, sizeof(int));
+    int all = isNull(cols);
     if (!all && TYPEOF(cols) != INTSXP) error("column index out of bounds");
-    read_design(&D, x, all ? NULL : INTEGER_RO(cols), k, at);
-    design_terms(&S, &D, D.vars);
-    if (all) k = S.p;
+    read_design(&D, x, cols);
+    xtx_bind_terms(&S, &D, D.vars);
+    int k = all ? S.p : LENGTH(cols);
     SEXP out = PROTECT(allocMatrix(REALSXP, S.n, k));
-    xtx_core_fill(&S, XTX_ROWS_SEQUENTIAL, NA_REAL, at, k, asInteger(nthreads), REAL(out));
+    xtx_core_fill(&S, XTX_ROWS_SEQUENTIAL, NA_REAL, all ? NULL : INTEGER_RO(cols),
+                  k, asInteger(nthreads), REAL(out));
     if (all) {
 	SEXP names = PROTECT(allocVector(VECSXP, 2));
 	SET_VECTOR_ELT(names, 0, getAttrib(D.vars, R_RowNamesSymbol));
 	SET_VECTOR_ELT(names, 1, VECTOR_ELT(D.setup, XTX_SETUP_XNAMES));
 	setAttrib(out, R_DimNamesSymbol, names);
-	setAttrib(out, install("assign"), VECTOR_ELT(D.setup, XTX_SETUP_ASSIGN));
+        if (asLogical(getAttrib(D.setup, install("xtx_blocks"))) != TRUE)
+            setAttrib(out, install("assign"), VECTOR_ELT(D.setup, XTX_SETUP_ASSIGN));
 	UNPROTECT(1);
     }
     UNPROTECT(1);

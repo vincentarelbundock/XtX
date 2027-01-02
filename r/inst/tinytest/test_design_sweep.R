@@ -14,11 +14,9 @@ expect_error(design_sweep(D, 1), "one value per column")
 expect_error(design_sweep(D, offset, "^"), "must be one of")
 expect_error(design_sweep(D, "x"), "numeric vector")
 centered <- function(A) {
-    design_fuse({
-        Z <- design_sweep(A, colMeans(A))
-        W <- design_sweep(Z, offset, "/")
-        crossprod(W)
-    })
+    Z <- design_sweep(A, colMeans(A))
+    W <- design_sweep(Z, offset, "/")
+    crossprod(W)
 }
 ref <- crossprod(scale(X, center = TRUE, scale = offset))
 expect_equal(centered(D), ref)

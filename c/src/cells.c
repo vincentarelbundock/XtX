@@ -68,7 +68,8 @@ typedef struct {
     const int *root;     /* q: the coefficients of the basis itself */
     const int *tag;      /* k: the one-based basis column of each entry of a cell */
     const int *index;    /* k x m: its one-based coefficient (0: a reference level) */
-    const int *map;      /* n: the one-based cell of each row */
+    int nmap;            /* full grid if smaller than n, else one ID per row */
+    const int *map;      /* one-based observed cell, zero for an absent combination */
     gpart *part;
     const int *pair;     /* npair blocks: m, how, factors i and j, terms, then
 			    the coordinates and the ids */
@@ -117,7 +118,9 @@ static void plan_read(const int *v, xtx_len len, int check, gplan *P)
     if (P->kind == CELLS) {
 	P->tag = take(&r, P->k, 1, P->q);
 	P->index = take(&r, (double) P->k * P->m, 0, p);
-	P->map = take_any(&r, P->n);
+	P->nmap = *take_any(&r,1);
+        if (P->m < 1 || P->nmap < P->m || P->nmap > P->n) invalid_plan();
+        P->map = take_any(&r,P->nmap);
 	P->part = (gpart *) xtx_alloc(at_least_one(P->npart), sizeof(gpart));
 	for (int j = 0; j < P->npart; j++) {
 	    gpart *g = P->part + j;
@@ -169,8 +172,9 @@ static void append(ints *b, const int *x, xtx_len n)
 
 typedef struct {
     int nf, nt, npure, q, k;
-    const sterm **fterm; /* nf: a term with the factor, and */
-    int *fcomp, *fvar;   /* its index there; its variable */
+    xtx_partition *axes; /* nf: live level memberships, never saved */
+    const int **encoding;
+    int *fvar;
     const sterm **t;     /* nt: the terms but the intercept */
     int **owner;         /* nt: factor ids in each term, in component order */
     int *start;          /* nt: first matching numeric basis column */
@@ -203,8 +207,8 @@ static int read_terms(const sctx *S, terms *D)
     }
     int nt = D->nt;
     if (one < 0 || !nt || !slots || S->n > INT_MAX) return 0;
-    D->fterm = (const sterm **) xtx_alloc(slots, sizeof(sterm *));
-    D->fcomp = (int *) xtx_alloc(slots, sizeof(int));
+    D->axes = xtx_alloc(slots,sizeof(*D->axes));
+    D->encoding = xtx_alloc(slots,sizeof(*D->encoding));
     D->fvar = (int *) xtx_alloc(slots, sizeof(int));
     int *owner = (int *) xtx_alloc(slots, sizeof(int));
     D->owner = (int **) xtx_alloc(nt, sizeof(int *));
@@ -216,19 +220,19 @@ static int read_terms(const sctx *S, terms *D)
 	    int f = 0;
 	    while (f < D->nf && D->fvar[f] != T->fvar[c]) f++;
 	    *owner++ = f;
-	    if (f < D->nf) {
-		const sterm *U = D->fterm[f];
-		int d = D->fcomp[f];
-		if (U->nrc[d] != T->nrc[c] || (U->cmap[d] != T->cmap[c] &&
-		    memcmp(U->cmap[d], T->cmap[c], sizeof(int) * (size_t) T->nrc[c]))) return 0;
-		continue;
-	    }
+            xtx_partition axis = xtx_membership(T,c,S->n);
+            if (f < D->nf) {
+                if (!xtx_same_partition(D->axes[f],axis) ||
+                    (D->encoding[f] != T->cmap[c] &&
+                     memcmp(D->encoding[f],T->cmap[c],sizeof(int)*(size_t)axis.domain))) return 0;
+                continue;
+            }
 	    int without = 0;
 	    for (int a = 0; a < T->nrc[c]; a++) without += T->cmap[c][a] < 0;
 	    if (without != 1) return 0;
 	    D->fvar[D->nf] = T->fvar[c];
-	    D->fterm[D->nf] = T;
-	    D->fcomp[D->nf++] = c;
+            D->axes[f] = axis;
+            D->encoding[D->nf++] = T->cmap[c];
 	}
     }
     int nf = D->nf;
@@ -272,11 +276,6 @@ static int read_terms(const sctx *S, terms *D)
 	for (int u = 0; u < D->pure[i]->ns; u++) D->root[a++] = D->pure[i]->off + num_offset(D->pure[i], u);
     return 1;
 }
-
-static int levels_of(const terms *D, int f) { return D->fterm[f]->nrc[D->fcomp[f]]; }
-
-/* The codes of a factor, from 1. */
-static const int *codes_of(const terms *D, int f) { return D->fterm[f]->code[D->fcomp[f]]; }
 
 /* The basis columns 1 .. q - 1: numeric variables, and their products. */
 static const double **basis_of(const terms *D, int n)
@@ -331,10 +330,10 @@ static int add_part(const terms *D, int one, int m, const int *tag, const int *i
     int nf = D->nf, k = D->k, q = D->q, groups = 0;
     int marginal = one >= 0 && nf > 1, crossed = !marginal && nf > 1;
     double all = 1;
-    for (int f = 0; f < nf; f++) if (one < 0 || f == one) all *= levels_of(D, f);
+    for (int f = 0; f < nf; f++) if (one < 0 || f == one) all *= D->axes[f].domain;
     int *by = NULL, *first = NULL;
     if (marginal) {
-	int nl = levels_of(D, one), *slot = (int *) xtx_alloc(nl, sizeof(int));
+	int nl = D->axes[one].domain, *slot = (int *) xtx_alloc(nl, sizeof(int));
 	memset(slot, 0, sizeof(int) * (size_t) nl);
 	by = (int *) xtx_alloc(m, sizeof(int));
 	first = (int *) xtx_alloc(nl, sizeof(int));
@@ -416,8 +415,17 @@ static int add_part(const terms *D, int one, int m, const int *tag, const int *i
     return 1;
 }
 
-static void add_cells(const terms *D, int p, int m, const int *map, int n, const int *first,
-		      const int *const *codes, ints *b, int *head)
+/* A representative from a hash table is a key until its code has
+   been checked. Only an in-domain level may index an encoding. */
+static int known_level(xtx_partition axis, int row)
+{
+    unsigned k = xtx_group_at(axis,row);
+    if (k >= (unsigned)axis.domain) xtx_error("invalid factor code");
+    return (int)k;
+}
+
+static void add_cells(const terms *D, int p, int m, const int *map, int nmap, const int *first,
+		      ints *b, int *head)
 {
     int nf = D->nf, k = D->k;
     int *tag = (int *) xtx_alloc(k, sizeof(int)), *term = (int *) xtx_alloc(k, sizeof(int)),
@@ -428,13 +436,14 @@ static void add_cells(const terms *D, int p, int m, const int *map, int n, const
 	for (int u = 0; u < D->t[j]->ns; u++, i++) { tag[i] = D->start[j] + u + 1; term[i] = j; }
     for (int a = 0; a < m; a++) {
 	int *ix = index + (xtx_len) k * a, *level = code + (xtx_len) nf * a;
-	for (int f = 0; f < nf; f++) level[f] = codes[f][first[a] - 1] - 1;
+        for (int f = 0; f < nf; f++) level[f] = known_level(D->axes[f],first[a]-1);
 	*ix++ = D->root[0] + 1;
 	for (int j = 0; j < D->nt; ix += D->t[j++]->ns) coefficients(D, j, level, ix);
     }
     append(b, tag, k);
     append(b, index, (xtx_len) k * m);
-    append(b, map, n);
+    append(b, &nmap, 1);
+    append(b, map, nmap);
     /* the factorials, if they and the basis have every coefficient once */
     int crossed = D->crossed, parts = 0;
     char *seen = (char *) xtx_alloc(p, 1);
@@ -496,7 +505,7 @@ static int add_products(pattern *H, int m, const levels_id *x, const int *la, co
     return 1;
 }
 
-static int add_pairs(const terms *D, int p, int n, const int *const *codes,
+static int add_pairs(const terms *D, int p, int n,
 		     double work, double bytes, ints *b, int *head)
 {
     int nf = D->nf, q = D->q, widest = q;
@@ -510,7 +519,7 @@ static int add_pairs(const terms *D, int p, int n, const int *const *codes,
     double edges = 0, ids = 0;
     for (int f = 0; f < nf; f++) {
 	for (int g = 0; g < f; g++) {
-	    double slots = fmin(n, (double) levels_of(D, f) * levels_of(D, g));
+	    double slots = fmin(n, (double) D->axes[f].domain * D->axes[g].domain);
 	    ids += slots;
 	    edges += (double) x[f].rows * x[g].rows * slots;
 	}
@@ -518,7 +527,7 @@ static int add_pairs(const terms *D, int p, int n, const int *const *codes,
     }
     int *level = (int *) xtx_alloc(nf, sizeof(int));
     for (int f = 0; f < nf; f++) {
-	int nl = levels_of(D, f), rows = x[f].rows;
+	int nl = D->axes[f].domain, rows = x[f].rows;
 	if (rows > widest) widest = rows;
 	x[f].id = (int *) xtx_alloc((size_t) rows * nl, sizeof(int));
 	x[f].tag = (int *) xtx_alloc(rows, sizeof(int));
@@ -533,7 +542,7 @@ static int add_pairs(const terms *D, int p, int n, const int *const *codes,
     levels_id base = {q, (int *) xtx_alloc(q, sizeof(int)), (int *) xtx_alloc(q, sizeof(int))};
     for (int h = 0; h < q; h++) { base.id[h] = D->root[h] + 1; base.tag[h] = h + 1; }
     int most = 0;
-    for (int f = 0; f < nf; f++) if (levels_of(D, f) > most) most = levels_of(D, f);
+    for (int f = 0; f < nf; f++) if (D->axes[f].domain > most) most = D->axes[f].domain;
     int *zero = (int *) xtx_alloc(most, sizeof(int));  /* (the basis, at every level) */
     memset(zero, 0, sizeof(int) * (size_t) most);
     /* the observed pairs of levels of each two factors */
@@ -542,22 +551,20 @@ static int add_pairs(const terms *D, int p, int n, const int *const *codes,
     int nb = 0;
     G[nb++] = (group) {1, ONE, 0, 0, NULL, NULL, NULL, 0};
     for (int i = 0; i < nf; i++) {
-	G[nb++] = (group) {levels_of(D, i), FACTOR, i, 0, NULL, NULL, NULL, 0};
+	G[nb++] = (group) {D->axes[i].domain, FACTOR, i, 0, NULL, NULL, NULL, 0};
 	for (int j = 0; j < i; j++) {
-	    const int *two[2] = {codes[i], codes[j]};
-	    int nl[2] = {levels_of(D, i), levels_of(D, j)}, *map, *first = NULL;
-	    double table = (double) nl[0] * nl[1];
-	    map = table < n ? NULL : xtx_alloc(n, sizeof(int));
-	    xtx_len m = xtx_code_groups(2, two, nl, n, n - 1, &map, &first);
+            xtx_partition two[] = {D->axes[i],D->axes[j]};
+            int *map, *first = NULL, span;
+            xtx_len m = xtx_code_groups(2,two,n,n-1,&map,&first,&span);
 	    if (m == -2) xtx_error("invalid factor code");
 	    if (m < 1) { m = n; for (int r = 0; r < n; r++) map[r] = r + 1; }
 	    int *la = (int *) xtx_alloc((size_t) m, sizeof(int)), *lb = (int *) xtx_alloc((size_t) m, sizeof(int));
 	    for (xtx_len g = 0; g < m; g++) {
 		xtx_len r = first ? first[g] - 1 : g;
-		la[g] = two[0][r] - 1;
-		lb[g] = two[1][r] - 1;
+		la[g] = known_level(two[0],(int)r);
+		lb[g] = known_level(two[1],(int)r);
 	    }
-	    G[nb++] = (group) {(int) m, table < n ? TABLE : BYROW, i, j, la, lb, map, table < n ? (xtx_len) table : n};
+	    G[nb++] = (group) {(int) m, span < n ? TABLE : BYROW, i, j, la, lb, map, span};
 	}
     }
     pattern H = {q, 0, work, 0, NULL, NULL, NULL, NULL, 0, NULL};
@@ -617,13 +624,12 @@ static const pair_block *read_pairs(const gplan *P, xtx_len len, const terms *D)
     reader r = {P->pair, 0, len, 1};
     pair_block *B = (pair_block *) xtx_alloc(at_least_one(P->npair), sizeof(pair_block));
     memset(B, 0, sizeof(pair_block) * (size_t) P->npair);
-    const int **codes = (const int **) xtx_alloc(D->nf, sizeof(int *));
     /* Validate once per factor before using its codes both as slots and
        as subscripts into every table involving that factor. */
     for (int f = 0; f < D->nf; f++) {
-	codes[f] = codes_of(D, f);
-	int levels = levels_of(D, f), bad = 0;
-	for (int i = 0; i < P->n; i++) bad |= codes[f][i] < 1 || codes[f][i] > levels;
+        const int *codes = D->axes[f].codes;
+	int levels = D->axes[f].domain, bad = 0;
+	for (int i = 0; i < P->n; i++) bad |= codes[i] < 1 || codes[i] > levels;
 	if (bad) xtx_error("invalid Gram code");
     }
     double total = 0;
@@ -636,15 +642,15 @@ static const pair_block *read_pairs(const gplan *P, xtx_len len, const terms *D)
 	total += (double) b->m * b->terms;
 	b->coordinates = take(&r, b->terms, 1, P->q * P->q);
 	if (h[1] == FACTOR) {
-	    if (b->m != levels_of(D, h[2])) invalid_plan();
-	    b->ids = codes[h[2]];
+	    if (b->m != D->axes[h[2]].domain) invalid_plan();
+	    b->ids = D->axes[h[2]].codes;
 	}
 	if (h[1] == BYROW) b->ids = take(&r, P->n, 1, b->m);
 	if (h[1] == TABLE) {
-	    b->a = codes[h[2]];
-	    b->b = codes[h[3]];
-	    b->na = levels_of(D, h[2]);
-	    b->ids = take_any(&r, (double) b->na * levels_of(D, h[3]));
+	    b->a = D->axes[h[2]].codes;
+	    b->b = D->axes[h[3]].codes;
+	    b->na = D->axes[h[2]].domain;
+	    b->ids = take_any(&r, (double) b->na * D->axes[h[3]].domain);
 	}
     }
     if (r.at != r.len || total != P->nmoment) invalid_plan();
@@ -750,15 +756,12 @@ xtx_len xtx_core_gop_plan(const sctx *S, int p, int moments, int **plan)
     if (S) head[NBLOCK] = add_blocks(S, &b);
     if (S && S->n > 1 && moments && read_terms(S, &D) && (moments > 1 || D.nf == 1)) {
 	int n = (int) S->n, nf = D.nf;
-	const int **codes = (const int **) xtx_alloc(nf, sizeof(int *));
-	int *levels = (int *) xtx_alloc(nf, sizeof(int));
-	for (int f = 0; f < nf; f++) { codes[f] = codes_of(&D, f); levels[f] = levels_of(&D, f); }
 	/* Compare repeated products. The map is prepared once. Each cell
 	   gathers and scatters k entries and visits q squared moments. */
 	double k = D.k, q = D.q, rows = 2. * n * k, cell = 2 * k + q * q;
 	int limit = (int) (rows / cell);
-	int *map = limit >= 1 ? xtx_alloc(n, sizeof(int)) : NULL, *first = NULL;
-	xtx_len m = map ? xtx_code_groups(nf, codes, levels, n, limit, &map, &first) : -1;
+        int *map, *first = NULL, nmap = 0;
+        xtx_len m = limit ? xtx_code_groups(nf,D.axes,n,limit,&map,&first,&nmap) : -1;
 	if (m == -2) xtx_error("invalid factor code");
 	xtx_len before = b.n;
 	append(&b, D.root, D.q);
@@ -768,15 +771,15 @@ xtx_len xtx_core_gop_plan(const sctx *S, int p, int moments, int **plan)
 	/* Pair summaries require additional row scans. Keep cheap cell
 	   products when even one more pass costs as much as the product. */
 	double work = m > 0 ? m * cell - n : rows;
-	double bytes = m > 0 ? (n + k + k * m) * sizeof(int) + m * q * q * sizeof(double) : INFINITY;
+	double bytes = m > 0 ? (nmap + k + k * m) * sizeof(int) + m * q * q * sizeof(double) : INFINITY;
 	xtx_len start = b.n;
-	if (nf > 1 && !D.crossed && work > 0 && add_pairs(&D, p, n, codes, work, bytes, &b, head))
+	if (nf > 1 && !D.crossed && work > 0 && add_pairs(&D, p, n, work, bytes, &b, head))
 	    head[KIND] = PAIRS;
 	else if (m > 0) {
 	    b.n = start;
 	    head[KIND] = CELLS;
 	    head[COUNT] = (int) m;
-	    add_cells(&D, p, (int) m, map, n, first, codes, &b, head);
+	    add_cells(&D, p, (int) m, map, nmap, first, &b, head);
 	}
 	if (head[KIND] == ROWS) {
 	    b.n = before;
@@ -847,11 +850,13 @@ xtx_len xtx_core_gop_size(const int *plan, xtx_len len, int solver)
 
 /* mom: the q x q moments of each cell; diag (p): diag(X'WX); prod (p x
    nrhs): X' rhs, not weighted. */
-static void cell_moments(const gplan *c, const double *const *basis, const double *w,
+static void cell_moments(const gplan *c, const terms *D, const double *const *basis, const double *w,
                          int nrhs, const double *rhs, double *mom, double *diag, double *prod)
 {
     int n = c->n, q = c->q, k = c->k, m = c->m, p = c->p;
-    const int *b = c->tag, *ix = c->index, *map = c->map;
+    const int *b = c->tag, *ix = c->index;
+    const xtx_partition *grid = c->nmap < n ? D->axes : NULL;
+    if (grid && xtx_grid_size(D->nf,grid,c->nmap) != c->nmap) invalid_plan();
     double *score = NULL;
     /* Wide response batches on additive designs may have many more cell
        coordinates than coefficients. Bound scratch by the larger of the
@@ -872,8 +877,11 @@ static void cell_moments(const gplan *c, const double *const *basis, const doubl
         to = from + (int) xtx_sums_room(&sums, n - from);
         for (int i = from; i < to; i++) {
             interrupt(i);
-            if (map[i] < 1 || map[i] > m) xtx_error("invalid cell id");
-            xtx_len a = (xtx_len) (map[i] - 1) * q;
+            int at = grid ? xtx_grid_index(D->nf,grid,i) : i;
+            if (at < 0) xtx_error("invalid factor code");
+            int id = c->map[at];
+            if (id < 1 || id > m) xtx_error("invalid cell id");
+            xtx_len a = (xtx_len)(id-1)*q;
             double wi = w ? w[i] : 1;
             for (int j = 1; j < q; j++) v[j] = basis[j][i];
             for (int j = 0; j < q; j++) {
@@ -886,7 +894,7 @@ static void cell_moments(const gplan *c, const double *const *basis, const doubl
                     double *dest = score + a * nrhs + (xtx_len) h * q;
                     for (int j = 0; j < q; j++) dest[j] += y * v[j];
                 } else {
-                    const int *cols = ix + (xtx_len) (map[i] - 1) * k;
+                    const int *cols = ix + (xtx_len)(id-1)*k;
                     double *dest = prod + (xtx_len) h * p;
                     for (int j = 0; j < k; j++)
                         if (cols[j]) dest[cols[j] - 1] += y * v[b[j] - 1];
@@ -1122,7 +1130,7 @@ int xtx_core_gop_build(const int *plan, xtx_len len, const sctx *S, int solver, 
 	if (!S || S->n != P.n || S->p != p || !read_terms(S, &D) || D.q != P.q ||
 	    memcmp(D.root, P.root, sizeof(int) * (size_t) P.q)) xtx_error("the plan is that of another design");
 	const double **basis = basis_of(&D, P.n);
-	if (P.kind == CELLS) cell_moments(&P, basis, w, nrhs, rhs, N.values, diag, prod);
+	if (P.kind == CELLS) cell_moments(&P, &D, basis, w, nrhs, rhs, N.values, diag, prod);
 	else {
 	    double *m = (double *) xtx_alloc(at_least_one(P.nmoment), sizeof(double));
 	    pair_moments(P.n, P.q, basis, w, P.npair, read_pairs(&P, plan + len - P.pair, &D), m);

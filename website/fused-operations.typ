@@ -1,7 +1,7 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [Several results at once with `design_fuse()` and `design_reduce()`])
+#set document(title: [Preparing functions and sharing work across results])
 #metadata((title: "Fused operations")) <website-metadata>
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
@@ -11,6 +11,7 @@
 import numpy as np
 import pandas as pd
 import XtX
+XtX.options(threads=1)
 
 mtcars = pd.DataFrame({
     "mpg": [21, 21, 22.8, 21.4, 18.7, 18.1, 14.3, 24.4, 22.8, 19.2, 17.8, 16.4, 17.3, 15.2, 10.4, 10.4, 14.7, 32.4, 30.4, 33.9, 21.5, 15.5, 15.2, 13.3, 19.2, 27.3, 26, 30.4, 15.8, 19.7, 15, 21.4],
@@ -24,40 +25,34 @@ mtcars = pd.DataFrame({
 
 #title()
 
-`design_fuse()` computes the results of a block of code together. The code is ordinary R or Python, and the results are those of the operations one by one, up to rounding. In memory, products that share a prediction or weights are computed in small blocks of rows, without storing one vector per step. In a database, sums over the same rows share queries.
-
-`design_reduce()` calls a function on batches of rows and adds the results. It is for data that arrive in pieces, and for functions that `design_fuse()` cannot follow.
+Use `design_prepare()` to evaluate an ordinary function repeatedly with different coefficients. Use `design_compile()` to bind the same function to different datasets. For a single calculation, write ordinary matrix operations. For data that arrive in pieces, `design_reduce()` calls a function on each batch and adds its results.
 
 = A logistic regression step
 
-For a binary response, the gradient of the negative log likelihood is $X^top (p - y)$ and its Hessian is $X^top W X$, where $p$ is the fitted probability and $W$ has diagonal $p (1-p)$. The block returns the two products and the loss. The helper computes $log(1+exp(s))$ without large exponentials.
+For a binary response, the gradient of the negative log likelihood is $X^top (p - y)$ and its Hessian is $X^top W X$, where $p$ is the fitted probability and $W$ has diagonal $p (1-p)$. The function returns the two products and the loss. The expression for the loss computes $log(1+exp(s))$ without large exponentials.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 library(XtX)
+options(xtx.threads = 1L)
 m <- design_matrices(am ~ wt + hp, mtcars)
 b <- numeric(ncol(m$x))
 
-binary_loss <- function(eta, y) {
+logistic <- function(X, b, y) {
+    eta <- as.vector(X %*% b)
+    p <- plogis(eta)
     s <- (1 - 2 * y) * eta
-    a <- abs(s)
-    sum((s / 2 + a / 2) + log1p(exp(-a)))
+    loss <- pmax(s, 0) + log1p(exp(-abs(s)))
+    w <- p * plogis(-eta)
+    list(value = sum(loss), gradient = crossprod(X, p - y),
+         hessian = crossprod(X, X * w))
 }
 
-evaluate <- function(X, y) {
-    design_fuse({
-        eta <- X %*% b
-        p <- plogis(eta)
-        list(value = binary_loss(eta, y),
-             gradient = crossprod(X, p - y),
-             hessian = crossprod(X, weights = p * (1 - p)))
-    })
-}
-
-step <- evaluate(m$x, m$y)
+run <- design_prepare(logistic, m$x, fixed = list(y = as.vector(m$y)))
+step <- run(b = b)
 trial <- b - drop(solve(step$hessian, step$gradient))
-c(before = step$value, after = binary_loss(m$x %*% trial, m$y))
+c(before = step$value, after = run(b = trial, outputs = "value")$value)
 ```
   ]
 
@@ -70,66 +65,112 @@ m = model_matrix("am ~ wt + hp", mtcars, materializer=XtX.FormulaicMaterializer)
 D, y = m.rhs, np.ravel(m.lhs)
 b = np.zeros(D.p)
 
-def binary_loss(eta, y):
+def logistic(X, b, y):
+    eta = X @ b
+    p = expit(eta)
     s = (1 - 2 * y) * eta
-    a = np.abs(s)
-    return np.sum((s / 2 + a / 2) + np.log1p(np.exp(-a)))
+    loss = np.maximum(s, 0) + np.log1p(np.exp(-np.abs(s)))
+    w = p * expit(-eta)
+    return dict(value=np.sum(loss), gradient=X.T @ (p - y),
+                hessian=X.T @ (w[:, None] * X))
 
-def evaluate(X, y):
-    with XtX.design_fuse() as out:
-        eta = X @ b
-        p = expit(eta)
-        out.output(value=binary_loss(eta, y),
-                   gradient=X.T @ (p - y),
-                   hessian=X.crossprod(weights=p * (1 - p)))
-    return dict(out)
-
-step = evaluate(D, y)
+step = logistic(D, b, y)
 trial = b - np.linalg.solve(step["hessian"], step["gradient"])
-{"before": round(step["value"], 5), "after": round(binary_loss(D @ trial, y), 5)}
+{"before": round(step["value"], 5), "after": round(logistic(D, trial, y)["value"], 5)}
 ```
   ]
 ]
 
-This takes one Newton step. The caller decides whether to accept the coefficients and when to stop. In R, write `plogis()` in the block itself. In Python, use a response with one dimension, as `X @ b` has.
+This takes one Newton step. The caller decides whether to accept it. In R the trial requests only the loss, skipping the derivative products. Python calls the function directly here. To request just the loss, save the function in a Python source file and bind it with `run = XtX.design_prepare(logistic, D, fixed={"y": y})`. Then use `run(b=trial, outputs="value")`.
 
-A grouping gives the sums of the gradient by group. Here the groups are the numbers of cylinders, and the sums over groups give the gradient back:
+= Repeated evaluations
+
+Use `design_prepare()` when a solver will call the same function at new coefficients. Write a function that takes a design `X`, coefficients `b` and any row inputs. Use simple assignments and return named sums, scores or cross-products. Keep loops, branching, helper calls and linear solves in the caller. The function below also works on a dense matrix.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-X <- m$x
-g <- design_groups(X, mtcars$cyl)
-scores <- design_fuse({
-    p <- plogis(X %*% b)
-    crossprod(g, (p - m$y) * X)
-})
-all.equal(colSums(scores), drop(step$gradient))
+objective <- function(X, b, y) {
+    e <- as.vector(X %*% b) - y
+    list(loss = sum(0.5 * e * e), score = crossprod(X, e))
+}
+A <- design_matrix(~ wt, mtcars)
+data <- list(y = mtcars$mpg)
+run <- design_prepare(objective, A, fixed = data)
+run(b = c(30, -3))
+run(b = c(35, -5), outputs = "loss")
+
+bind <- design_compile(objective, fixed = "y")
+owned <- design_own(A, fixed = data)
+cyl <- design_groups(A, mtcars$cyl)
+by_cyl <- bind(owned, by = cyl)
+by_cyl(b = c(35, -5), outputs = "score")
+
+finish <- function(score) list(G = crossprod(score))
+clustered <- bind(owned, by = cyl, then = finish)
+design_explain(clustered)
+clustered(b = c(35, -5))$G
 ```
   ]
   #calepin.elements.tab("Python")[
+Save this example in a Python source file so XtX can inspect the function.
+
 ```python
-g = XtX.design_groups(D, mtcars["cyl"])
-with XtX.design_fuse() as out:
-    p = expit(D @ b)
-    out.output(scores=g.T @ ((p - y) * D))
-np.allclose(np.asarray(out["scores"]).sum(axis=0), step["gradient"])
+#| eval: false
+import numpy as np
+import XtX
+XtX.options(threads=1)
+
+def objective(X, b, y):
+    e = X @ b - y
+    return dict(loss=np.sum(0.5 * e * e), score=X.T @ e)
+
+A = XtX.from_array(np.array([[1., 2.6], [1., 2.9], [1., 2.3], [1., 3.2]]))
+data = {"y": np.array([21., 21., 22.8, 21.4])}
+run = XtX.design_prepare(objective, A, fixed=data)
+run(b=[30., -3.])
+run(b=[35., -5.], outputs="loss")
+
+plan = XtX.design_compile(objective, fixed="y")
+owned = XtX.design_own(A, fixed=data)
+cyl = XtX.design_groups(A, np.array([6, 6, 4, 6]))
+by_cyl = plan.bind(owned, by=cyl)
+by_cyl(b=[35., -5.], outputs="score")
+
+def finish(score):
+    return dict(G=score.T @ score)
+
+clustered = plan.bind(owned, by=cyl, then=finish)
+XtX.design_explain(clustered)
+clustered(b=[35., -5.])["G"]
 ```
   ]
 ]
 
+`design_compile()` takes the names of the fixed inputs. Bind the resulting plan to as many datasets as needed, supplying the values each time. For local data, bind a numeric matrix or a plain, unscaled design. The binding takes a snapshot. It can share immutable columns and copies borrowed values it needs.
+
+When several functions use the same local data, call `design_own()` once. Pass the saved snapshot to `design_prepare()` or a compiled function. It keeps its own values even if you change the original matrix. Each function must use the saved input names. You can add other fixed inputs at binding time and choose different groups.
+
+Declare changing row inputs in `rows` and supply them at each call. With DuckDB, use source columns for fixed and changing inputs and keep the source available.
+
+With `by`, the result includes `keys` and one row per group. In memory, pass one key per row or reuse a grouping as above. A grouping preserves its level order, including empty groups. For several keys, Python returns tuples and R returns a data frame. In Python, use `by=XtX.design_groups(D, "firm")` for a local design with a firm variable. Use `by="firm"` for a DuckDB design.
+
+With `then`, the argument names identify the grouped sums or scores needed for the final cross-products. Here `G` is the sum of the outer products of the group scores. The result contains just `G`.
+
+To inspect a calculation without executing a query, use `design_explain(run, outputs = "loss")` or `XtX.design_explain(run, outputs="loss")`. Omit `outputs` to inspect all results. The description reports the backend, grouping, number of stages, result names and final reductions. The clustered calculation has two stages.
+
 = A regression in a database
 
-The function below computes least squares coefficients, their robust covariance matrix and the residual sum of squares. It knows nothing of databases. Called alone, each sum is a query. In a block, this regression takes two: one for $X^top X$ and $X^top y$, and one for the sums that need the coefficients. A design with factors may need one more, to read their levels.
+The next example computes least squares coefficients, their robust covariance matrix and the residual sum of squares. Products that use the residuals must wait for the coefficients. A design with factors may need an additional query to read the levels.
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
 robust <- function(D, y) {
     A <- crossprod(D)
-    b <- solve(A, crossprod(D, y))
+    b <- drop(solve(A, crossprod(D, y)))
     e <- y - D %*% b
-    meat <- crossprod(D, weights = e^2)
+    meat <- crossprod(D, (e^2) * D)
     list(beta = b, vcov = solve(A) %*% meat %*% solve(A), rss = sum(e^2))
 }
 
@@ -138,7 +179,7 @@ DBI::dbWriteTable(con, "cars", mtcars)
 D <- design_matrix(~ wt + factor(cyl), con, table = "cars")
 mpg <- with(D, mpg)
 
-out <- design_fuse({ robust(D, mpg) })
+out <- robust(D, mpg)
 cbind(beta = drop(out$beta), se = sqrt(diag(out$vcov)))
 ```
   ]
@@ -150,7 +191,7 @@ def robust(D, y):
     A = D.crossprod()
     b = np.linalg.solve(A, D.T @ y)
     e = y - D @ b
-    meat = D.crossprod(weights=e ** 2)
+    meat = D.T @ ((e ** 2)[:, None] * D)
     return b, np.linalg.inv(A) @ meat @ np.linalg.inv(A), (e ** 2).sum()
 
 con = duckdb.connect()
@@ -158,113 +199,41 @@ _ = con.execute("CREATE TABLE cars AS SELECT * FROM mtcars")
 R = model_matrix("~ wt + C(cyl)", con.table("cars"), materializer=XtX.FormulaicMaterializer)
 mpg = R.column("mpg")
 
-with XtX.design_fuse() as out:
-    beta, vcov, rss = robust(R, mpg)
-    out.output(beta=beta, vcov=vcov, rss=rss)
-pd.DataFrame({"beta": out["beta"], "se": np.sqrt(np.diag(out["vcov"]))}, index=R.columns)
+beta, vcov, rss = robust(R, mpg)
+pd.DataFrame({"beta": beta, "se": np.sqrt(np.diag(vcov))}, index=R.columns)
 ```
   ]
 ]
 
-In R the block returns its last expression. In Python, `out.output()` names the results, which are ready when the block ends. Only what these results need is computed.
+= What work can be shared?
 
-Operations on ordinary numbers run at once, as usual. Results of the block are not numbers yet. In R, a function that XtX does not know, such as one of another package, gets their values, and so does a condition. In Python, `out.compute(x)` gives the value of `x` (in R, `design_compute(x)`). `design_explain(x)` or `out.explain(x)` shows how `x` will be computed. Leave the data unchanged until the block ends. In Python, blocks cannot be nested.
-
-= Named results
-
-The results can also be given as arguments, each with a name. A later one can use the earlier ones, by their names in R and as arguments of a function in Python:
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-```r
-z <- design_fuse(
-    xtx = crossprod(D),
-    xty = crossprod(D, mpg),
-    b = solve(xtx, xty),
-    rss = sum((mpg - D %*% b)^2),
-    meat = crossprod(D, weights = (mpg - D %*% b)^2)
-)
-all.equal(z$rss, out$rss)
-```
-  ]
-
-  #calepin.elements.tab("Python")[
-```python
-z = XtX.design_fuse(
-    xtx=lambda: R.crossprod(),
-    xty=lambda: R.T @ mpg,
-    b=lambda xtx, xty: np.linalg.solve(xtx, xty),
-    rss=lambda b: ((mpg - R @ b) ** 2).sum(),
-    meat=lambda b: R.crossprod(weights=(mpg - R @ b) ** 2),
-)
-np.allclose(z["rss"], out["rss"])
-```
-  ]
-]
-
-This form is for databases: in memory, the operations run one after the other. A step inside an expression is not shared. `sum((y - mean(y))^2)` takes two queries and shares only the first, so write `m = mean(y), tss = sum((y - m)^2)`.
-
-= What shares a query
-
-Operations share a query only if they read the same rows of the same table. A design leaves out its rows with missing values, so designs with other missing values have other rows. Among them, these share a query:
-
-- Sums by the factors of the designs, when their levels have at most 10,000 combinations.
-- Sums by the same groups, such as weighted and unweighted sums of one design.
-
-Otherwise a shared query would compute sums that nobody reads, so `design_fuse()` sends separate ones. For a design of three factors with 100 levels each, $X^top X$ and $X^top y$ are two queries, because $X^top X$ needs the pairs of factors and $X^top y$ needs each factor. In a block, `design_explain(x, details = TRUE)` or `out.explain(x, details=True)` shows the queries.
-
-= Compressing the rows
-
-When many rows have the same predictors, ask for one query that groups them. XtX reads the number of rows and the sums of each group, then computes everything else from the groups, here the whole regression:
-
-#calepin.elements.tabs(group: "lang")[
-  #calepin.elements.tab("R", active: true)[
-```r
-compressed <- design_fuse({ robust(D, mpg) }, compress = TRUE)
-all.equal(compressed, out)
-```
-  ]
-  #calepin.elements.tab("Python")[
-```python
-with XtX.design_fuse(compress=True) as compressed:
-    beta, vcov, rss = robust(R, mpg)
-    compressed.output(beta=beta, vcov=vcov, rss=rss)
-np.allclose(compressed["vcov"], out["vcov"])
-```
-  ]
-]
-
-Compression needs DuckDB or Parquet data, a block in braces or a `with` statement, and one design. The groups must fit in memory: more than a million is an error, unless you raise the option `remote_compress_max`. Results with one value per row are an error. The sums of squares are computed from the sums of $y$ and $y^2$, which loses digits when the fit is nearly perfect or $y$ is far from zero.
+A prepared function can reuse a repeated expression such as `exp(eta)`. Different results can also share a pass over the rows. For example, the gradient and Hessian both need the same fitted probabilities. On DuckDB, XtX generates SQL for the requested reductions together. DuckDB decides how many scans to use. Separate ordinary products issue separate queries.
 
 = Demeaned variables
 
-A block can subtract the means of a grouping without writing the demeaned rows. For a database, the block below is one query, and only the final $p times p$ matrix comes back. It gives the cross-product of the sums by `h` of the variables demeaned by `g`:
+Set `lazy` to keep the grouped means and sums in the database. The database can compute the grouped sums and return only the final $p times p$ matrix. It gives the cross-product of the sums by `h` of the variables demeaned by `g`:
 
 #calepin.elements.tabs(group: "lang")[
   #calepin.elements.tab("R", active: true)[
 ```r
-g <- design_groups(D, "am")
-h <- design_groups(D, "cyl")
-design_fuse({
-    W <- D - g %*% design_statistic(D, "mean", by = g)
-    crossprod(design_statistic(W, "sum", by = h))
-})
+g <- design_groups(D, "am", lazy = TRUE)
+h <- design_groups(D, "cyl", lazy = TRUE)
+W <- D - g %*% design_statistic(D, "mean", by = g)
+crossprod(design_statistic(W, "sum", by = h))
 ```
   ]
   #calepin.elements.tab("Python")[
 ```python
-g = XtX.design_groups(R, "am")
-h = XtX.design_groups(R, "cyl")
-with XtX.design_fuse() as out:
-    W = R - g @ ((g.T @ R) / g.counts[:, None])
-    S = h.T @ W
-    out.output(gram=S.T @ S)
-out["gram"].round(4)
+g = XtX.design_groups(R, "am", lazy=True)
+h = XtX.design_groups(R, "cyl", lazy=True)
+W = R - g @ ((g.T @ R) / g.counts[:, None])
+S = h.T @ W
+(S.T @ S).round(4)
 ```
   ]
 ]
 
-See #link("recipes/demeaning.html")[Demeaning] for regressions with fixed effects.
+See #link("recipes.html#fixed-effects")[Fixed effects] for regressions.
 
 = Batches of rows
 
@@ -275,7 +244,8 @@ The function of `design_reduce()` receives a design in memory and the matching r
 ```r
 read_batch <- function(i) mtcars[(8 * i - 7):(8 * i), ]    # i = 1, 2, 3, 4
 stream <- design_matrix(~ wt + hp, read_batch, n_chunks = 4, prototype = mtcars)
-all.equal(design_reduce(stream, evaluate, "am"), step)
+evaluate <- function(X, y) logistic(X, b, as.vector(y))
+all.equal(design_reduce(stream, evaluate, "am"), step, check.attributes = FALSE)
 ```
   ]
 
@@ -285,7 +255,7 @@ def read_batch(i):                                         # i = 0, 1, 2, 3
     return mtcars[8 * i:8 * (i + 1)]
 
 stream = XtX.from_batches(D, read_batch, n_chunks=4)
-total = XtX.design_reduce(stream, evaluate, "am")
+total = XtX.design_reduce(stream, lambda X, y: logistic(X, b, np.ravel(y)), "am")
 all(np.allclose(total[k], step[k]) for k in step)
 ```
   ]
@@ -297,4 +267,4 @@ DBI::dbDisconnect(con, shutdown = TRUE)
 ```
 ]
 
-Reference for R: #link("reference/r/design_fuse.html")[`design_fuse()`], #link("reference/r/design_reduce.html")[`design_reduce()`]. For Python: #link("reference/python/XtX.design_fuse.html")[`design_fuse()`], #link("reference/python/XtX.design_reduce.html")[`design_reduce()`], #link("reference/python/XtX.from_batches.html")[`from_batches()`].
+R reference pages include #link("reference/r/design_compile.html")[`design_compile()`, `design_prepare()` and `design_own()`], #link("reference/r/design_reduce.html")[`design_reduce()`]. Python reference pages include #link("reference/python/XtX.design_compile.html")[`design_compile()`], #link("reference/python/XtX.design_prepare.html")[`design_prepare()`], #link("reference/python/XtX.design_own.html")[`design_own()`], #link("reference/python/XtX.design_reduce.html")[`design_reduce()`], #link("reference/python/XtX.from_batches.html")[`from_batches()`].

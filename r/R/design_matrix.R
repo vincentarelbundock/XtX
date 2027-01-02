@@ -7,9 +7,10 @@
 #' dense matrix is built by [as.matrix()], and algebra such as
 #' `design %*% beta` runs directly on the variables.
 #'
-#' See [design_matrices()] to get the design, response, weights and
-#' offset on the same rows, and [design_fuse()] to compute several
-#' products of one design together.
+#' Use [design_matrices()] to get the design, response, weights and
+#' offset on the same rows. With numeric columns and group codes already
+#' in hand, [design_blocks()] builds a local design without a formula.
+#' Use [design_prepare()] to compute several products together.
 #'
 #' @param object A model formula or `terms` object, a reusable design, or a
 #'   fitted model of a class that has a [design_parts()] method: any other
@@ -68,21 +69,30 @@
 #'   is then an error, unless `object` is a fitted model.
 #'
 #' @return With a reader or Arrow input, a replayable stream for [design_reduce()].
-#'   With `output = "design"` for other inputs, a design matrix object; with `"plan"`, a
-#'   reusable specification; with `"matrix"`, a base R matrix. `terms()` of a
-#'   design gives its terms, with the `predvars` attribute that fixes the
-#'   parameters of transformations such as [stats::poly()] to the training
-#'   data. A design holds the columns of the data without a copy, so that code
-#'   which changes values in place, such as `data.table::set()` or `:=` on
-#'   some rows, changes an existing design too.
+#'   For other inputs, `output = "design"` gives a design object,
+#'   `"plan"` gives a reusable specification and `"matrix"` gives a base R
+#'   matrix. For a formula design, `terms()` gives the terms with the
+#'   `predvars` attribute that fixes transformations such as [stats::poly()]
+#'   to the training data.
+#'
+#' @section Storage in memory:
+#' XtX keeps private copies of model-frame vectors. A matrix or row scale
+#' can share storage with its source. This includes matrix-valued terms
+#' and matrices supplied to `cbind()`. An in-place change to a shared source can
+#' affect later products. Keep each source stable during a call.
+#'
+#' A local QR factorization, [gram_operator()] or [design_prepare()] keeps
+#' the values it needs for future calls. It can share private columns and
+#' copies borrowed values. Use [design_own()] to take a single snapshot
+#' for several prepared functions.
 #'
 #' @section Reusing a design or a fitted model on new data:
 #' `design_matrix(fit, newdata = batch)` builds the model matrix of new data
 #' the way [stats::predict.lm()] does, from the pieces the model stores: the terms, with the parameters of transformations such
 #' as [stats::poly()] or [splines::ns()] fixed by the training data, the
 #' factor levels and the contrasts. `design_matrix(D, batch)` does
-#' the same from a design `D` built on training data. Its dense matrix is
-#' identical to
+#' the same from a design `D` built on training data. Its dense matrix
+#' matches the result of
 #' ```
 #' model.matrix(tt, model.frame(tt, batch, xlev = xlevels, na.action = na.action),
 #'              contrasts.arg = contrasts)
@@ -103,7 +113,7 @@
 #'
 #' @section The design of a fitted model:
 #' `design_matrix(fit)` is the design of the rows the model was fit to: its
-#' dense matrix is identical to `model.matrix(fit)`. It is built from the
+#' dense matrix matches `model.matrix(fit)`. It is built from the
 #' model frame the model stores (the `model` element of `lm`, `glm` and most
 #' fits, the `frame` of `glmmTMB` and `merMod` fits), whose variables are
 #' already evaluated, so that transformations such as [splines::ns()] are
@@ -119,14 +129,13 @@
 #' `design_matrix(design_matrix(formula, train), batch)`.
 #'
 #' @details
-#' For a formula, `as.matrix(design_matrix(f, d))` is identical to
-#' `stats::model.matrix(f, d)` in the strict sense of
-#' `identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)`:
-#' same values bit for bit (including signed zeros and the payloads of `NA`
-#' and `NaN`), same names and attributes in the same order. The C routine is
-#' a port of the one in R's stats package; its fill visits rows in chunks,
-#' optionally on several threads (see the option `xtx.threads` in [XtX-package]), and performs exactly
-#' the same floating point operations as R for every cell.
+#' For a supported formula and data in memory, the entries of
+#' `as.matrix(design_matrix(f, d))` match `stats::model.matrix(f, d)`
+#' exactly, including the sign of zero and the distinction between `NA`
+#' and `NaN`. XtX preserves row and column names and order, and the names
+#' and values of attributes such as `assign` and `contrasts`. The order
+#' in which R stores attributes and the internal encoding of missing
+#' values can differ.
 #'
 #' The options of the package (`xtx.threads`, `xtx.dedup`, `xtx.structured`
 #' and those of remote designs) are listed, with their defaults, in the
@@ -231,7 +240,7 @@
 #' `design_matrix(formula, data)` learns it from a data frame:
 #' * Levels: those of an `ENUM` column (a factor in R) are its declared
 #'   levels; those of a character column are its distinct values in the rows
-#'   used, sorted as [factor()] sorts them in R (not by SQL collation).
+#'   used, sorted as [base::factor()] sorts them in R.
 #'   Logical columns are factors with levels `FALSE` and `TRUE`.
 #' * Rows: rows with a missing value (SQL `NULL`, or `NaN`) in any model
 #'   variable, response included, are dropped, as [stats::na.omit()] drops
@@ -293,9 +302,10 @@
 #' refused instead. `summary(D)` shows, for each term, whether SQL computes
 #' it, and `summary(D, sql = TRUE)` the generated SQL.
 #'
-#' A term whose factors have more than about eight million combined
-#' level-column cells is refused; for a factor with many levels, use a
-#' grouping instead (see [design_groups()]).
+#' Remote products use the contrast of each factor separately. The fallback
+#' for a prototype without term metadata needs a full grid and refuses
+#' more than about eight million level-column cells per term. For a factor
+#' with many levels, consider grouping (see [design_groups()]).
 #'
 #' @examples
 #' d <- data.frame(y = rnorm(10), x = rnorm(10), f = gl(2, 5))
@@ -612,22 +622,16 @@ xtx_is_fitted <- function(object) {
     !inherits(object, c("formula", "xtx_matrix", "xtx_formula", "xtx_plan"))
 }
 
-## A formula on remote data with an `na.action`. The design is learned from
-## the complete rows. With na.pass it is then that of every row, where a level
-## that only an incomplete row has is an error; with na.fail, every row must be
-## complete.
+## Learn levels on the rows of the requested model frame. With na.pass,
+## a key is still a level when another variable in that row is missing.
+## na.omit and na.exclude keep the complete rows, as do fitting calls.
 xtx_remote_na_formula <- function(object, data, contrasts.arg, xlev, table, na.action, ...) {
     ## (NULL: no action, as in model.frame())
     kind <- if (is.null(na.action)) "pass" else xtx_frame_na_kind(na.action)
     dots <- list(table = table, ...)
-    D <- xtx_remote(object, data, contrasts.arg, xlev, dots)
-    if (kind %in% c("omit", "exclude")) {
-        return(D)
-    }
-    if (kind == "pass") {
-        return(xtx_remote(D$plan, data, NULL, NULL, dots, stats::na.pass))
-    }
-    if (nrow(xtx_remote(~1, data, NULL, NULL, dots)) > nrow(D)) {
+    action <- if (kind == "pass") stats::na.pass else stats::na.omit
+    D <- xtx_remote(object, data, contrasts.arg, xlev, dots, action)
+    if (kind == "fail" && nrow(xtx_remote(~1, data, NULL, NULL, dots)) > nrow(D)) {
         stop("missing values in object", call. = FALSE)
     }
     D
@@ -776,32 +780,36 @@ deparse2 <- function(x) {
     paste(deparse(x, width.cutoff = 500L, backtick = !is.symbol(x) && is.language(x)), collapse = " ")
 }
 
+## Preserve the original contrast names and matrix attributes for
+## design reuse, independently of the numeric setup used by the kernels.
+xtx_own_contrasts <- function(x) {
+    if (!is.list(x) || !any(vapply(x, is.matrix, NA))) return(x)
+    .Call(C_xtx_unwrap_vars, x, NULL, TRUE)[[1L]]
+}
+
 ## `vars` is the list given to R's C routine. xtx_setup() runs every check,
 ## contrast evaluation and warning of that routine, in the same order.
 ## `rho` is the frame of the prepared model.matrix.default() call, where R's
 ## C routine evaluates contrasts().
-xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment()) {
-    ## (plain copies of ALTREP variables, such as factors that stats made
-    ## wrappers by setting their contrasts: the kernels would copy them at
-    ## every call)
-    vars <- .Call(C_xtx_unwrap_vars, vars)
+xtx_new_design <- function(t, vars, contrasts, setup = NULL, path = "general", rho = environment(),
+                           owned = NULL, n = NROW(.subset2(vars, 1L))) {
     if (is.null(setup)) {
-        setup <- .Call(C_xtx_setup, t, vars, rho)
-        ## What follows from the set-up alone (the term layout of the
-        ## structured kernels: xtx_struct_info()) is cached here, in an
-        ## environment every design made from this set-up shares, such as
-        ## the designs of new data from a fit or a reused design.
-        attr(setup, "xtx_shared") <- new.env(parent = emptyenv())
+        setup <- xtx_layout_owner(.Call(C_xtx_setup, t, vars, rho))
+    } else if (typeof(setup) != "externalptr") {
+        setup <- xtx_layout_owner(.Call(C_xtx_snapshot, setup))
     }
+    ## Run user-defined contrasts before taking ownership. A full
+    ## numeric matrix may remain borrowed and be checked on use.
+    storage <- .Call(C_xtx_unwrap_vars, vars, owned, NULL)
     out <- list(
         setup = setup,
-        vars = vars,
-        contrasts = contrasts,
-        n = NROW(.subset2(vars, 1L)),
+        vars = NULL,
+        contrasts = xtx_own_contrasts(contrasts),
+        n = n,
         dense = NULL,
-        path = path,
-        cache = new.env(parent = emptyenv())
+        path = path
     )
+    out <- xtx_store_vars(out, storage[[1L]], storage, owned)
     class(out) <- "xtx_matrix"
     out
 }
@@ -837,9 +845,11 @@ as_design <- function(x) {
     xtx_dense_design(x)
 }
 
-xtx_dense_design <- function(X) {
-    out <- list(setup = NULL, vars = NULL, contrasts = attr(X, "contrasts"), n = nrow(X), dense = X, path = "dense",
-                cache = new.env(parent = emptyenv()))
+xtx_dense_design <- function(X, alignment = xtx_row_source()) {
+    ## Detach externally backed ALTREP storage, as for structured variables.
+    X <- .Call(C_xtx_unwrap_vars, list(X), NULL, NULL)[[1L]][[1L]]
+    out <- list(setup = NULL, vars = NULL, contrasts = xtx_own_contrasts(attr(X, "contrasts")), n = nrow(X), dense = X, path = "dense",
+                cache = new.env(parent = emptyenv()), alignment = alignment)
     out["dense"] <- list(X) # keep the element even when X is NULL
     class(out) <- "xtx_matrix"
     out
@@ -852,12 +862,15 @@ as.matrix.xtx_matrix <- function(x, ...) {
     }
     if (identical(x$path, "dense")) {
         design_threads() # (in a forked process: one thread, also for the BLAS that reads this next)
-        return(x$dense)
+        ans <- x$dense
+        if (!identical(attr(ans, "contrasts"), x$contrasts)) attr(ans, "contrasts") <- x$contrasts
+        return(ans)
     }
     contrasts <- x$contrasts
-    if (isTRUE(attr(x$vars, "xtx_repeated"))) {
-        x <- list(setup = x$setup, vars = x$vars)
-        attr(x$vars, "row.names") <- xtx_row_names(x$vars)
+    vars <- xtx_vars(x)
+    if (isTRUE(attr(vars, "xtx_repeated"))) {
+        attr(vars, "row.names") <- xtx_row_names(vars)
+        x <- list(setup = .subset2(x, "setup"), vars = vars)
     }
     ans <- .Call(C_xtx_fill, x, NULL, design_threads())
     if (!is.null(contrasts)) {
@@ -869,12 +882,12 @@ as.matrix.xtx_matrix <- function(x, ...) {
 #' @export
 dim.xtx_matrix <- function(x) {
     if (xtx_is_comb(x)) {
-        return(dim(x$design))
+        return(dim(.subset2(x, "design")))
     }
-    if (identical(x$path, "dense")) {
-        return(dim(x$dense))
+    if (identical(.subset2(x, "path"), "dense")) {
+        return(dim(.subset2(x, "dense")))
     }
-    c(x$n, length(x$setup$xnames))
+    c(.subset2(x, "n"), length(xtx_layout(x)$xnames))
 }
 
 #' @export
@@ -885,8 +898,9 @@ dimnames.xtx_matrix <- function(x) {
     if (identical(x$path, "dense")) {
         return(dimnames(x$dense))
     }
-    rn <- if (isTRUE(attr(x$vars, "xtx_repeated"))) xtx_row_names(x$vars) else attr(x$vars, "row.names")
-    list(if (length(rn)) as.character(rn), x$setup$xnames)
+    vars <- xtx_vars(x)
+    rn <- if (isTRUE(attr(vars, "xtx_repeated"))) xtx_row_names(vars) else attr(vars, "row.names")
+    list(if (length(rn)) as.character(rn), xtx_layout(x)$xnames)
 }
 
 ## colnames() in this package. That of base R asks a design for its row names
@@ -899,9 +913,9 @@ colnames <- function(x, ...) {
         return(base::colnames(x, ...))
     }
     if (xtx_is_comb(x)) {
-        x <- x$design
+        x <- .subset2(x, "design")
     }
-    if (identical(x$path, "dense")) base::colnames(x$dense) else x$setup$xnames
+    if (identical(.subset2(x, "path"), "dense")) base::colnames(.subset2(x, "dense")) else xtx_layout(x)$xnames
 }
 
 #' @export

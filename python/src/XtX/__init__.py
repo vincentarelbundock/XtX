@@ -16,7 +16,7 @@ the dense matrix, by the same C kernels as the R package XtX. The settings
 from ._algebra import DesignColumns, DesignCombination
 from ._blocks import from_blocks
 from ._design import Design, design_finite, design_statistic, from_array, quadratic_diagonal
-from ._fuse import design_fuse
+from ._cells import design_cells
 from ._gram_operator import gram_operator
 from ._sweep import design_sweep
 from ._groups import Groups, GroupStatistics, design_groups
@@ -28,6 +28,7 @@ from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn, column_stack, where
 from ._remote_groups import RemoteGroups
 from ._remote_scaled import RemoteScaled
+from ._prepared import design_compile, design_explain, design_own, design_prepare
 
 __all__ = [
     "Design",
@@ -42,12 +43,16 @@ __all__ = [
     "Groups",
     "GroupStatistics",
     "column_stack",
+    "design_cells",
+    "design_compile",
+    "design_explain",
     "design_finite",
-    "design_fuse",
     "design_groups",
     "from_array",
     "from_batches",
     "from_blocks",
+    "design_own",
+    "design_prepare",
     "design_reduce",
     "design_statistic",
     "design_sweep",

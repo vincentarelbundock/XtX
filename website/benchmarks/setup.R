@@ -4,7 +4,7 @@ options(xtx.threads = 1)
 # computation does.
 options(xtx.dedup = FALSE)
 
-# BENCH_SIZE=quick (make bench-quick) checks the scripts on fewer rows and
+# BENCH_SIZE=quick checks the scripts on fewer rows and
 # at most 3 iterations; run.R then saves the results outside results/.
 quick <- identical(Sys.getenv("BENCH_SIZE", "full"), "quick")
 iters <- function(k) if (quick) min(k, 3) else k

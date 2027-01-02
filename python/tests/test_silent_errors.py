@@ -8,7 +8,7 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
-from XtX import design_fuse, design_groups, design_statistic
+from XtX import design_groups, design_statistic
 
 M = XtX.FormulaicMaterializer
 
@@ -53,17 +53,23 @@ def test_products_read_the_array_of_the_caller_again():  # _algebra.py:56, 86
 def test_gram_that_overflows_with_both_signs():  # _design.py:508
     d = pd.DataFrame({"x": [1e200, 1e200], "z": [1e200, -1e200]})
     G = model_matrix("~ 0 + x + z", d, materializer=M).crossprod()
-    np.testing.assert_array_equal(G, [[np.inf, np.nan], [np.nan, np.inf]])  # (inf - inf in the sum of the rows)
+    # The inputs are all finite. Each diagonal overflows, while the
+    # two opposite cross terms cancel exactly before final rounding.
+    np.testing.assert_array_equal(G, [[np.inf, 0.], [0., np.inf]])
+    d.loc[0, "x"] = np.inf
+    d.loc[0, "z"] = 0.
+    H = model_matrix("~ 0 + x + z", d, materializer=M).crossprod()
+    # An actual nonfinite input retains the host's Inf * 0 behavior.
+    assert np.isnan(H[0, 1]) and np.isnan(H[1, 0])
 
 
-def test_solves_with_different_matrices():  # _graph.py:105
+def test_solves_with_different_matrices():
     x = np.random.default_rng(2).normal(size=(30, 3))
     y, w = x @ np.ones(3) + 1, np.linspace(1, 3, 30)
     D = XtX.from_array(x)
-    with design_fuse() as out:
-        b = out.input(x.T @ y)
-        out.output(a=np.linalg.solve(D.crossprod(), b), b=np.linalg.solve(D.crossprod(weights=w), b),
-                   c=np.linalg.inv(D.crossprod()), d=np.linalg.inv(D.crossprod(weights=w)))
+    b = x.T @ y
+    out = dict(a=np.linalg.solve(D.crossprod(), b), b=np.linalg.solve(D.crossprod(weights=w), b),
+               c=np.linalg.inv(D.crossprod()), d=np.linalg.inv(D.crossprod(weights=w)))
     A, W = x.T @ x, x.T @ (w[:, None] * x)
     same(out["a"], np.linalg.solve(A, x.T @ y), rtol=1e-9)
     same(out["b"], np.linalg.solve(W, x.T @ y), rtol=1e-9)
@@ -72,20 +78,19 @@ def test_solves_with_different_matrices():  # _graph.py:105
 
 
 @pytest.mark.parametrize("kind", ["memory", "remote"])
-def test_a_sum_of_lookups_of_two_groupings_varies_within_both(data, remote, kind):  # _graph.py:141
+def test_a_sum_of_lookups_of_two_groupings_varies_within_both(data, remote, kind):
     D = model_matrix("~ x + z", data, materializer=M).__wrapped__ if kind == "memory" else remote
     y = XtX.from_array(data[["y"]].to_numpy()) if kind == "memory" else D.column("y")
 
     def fit():
-        g = design_groups(D, data["g"] if kind == "memory" else "g")
-        h = design_groups(D, data["h"] if kind == "memory" else "h")
+        g = design_groups(D, data["g"] if kind == "memory" else "g", lazy=True)
+        h = design_groups(D, data["h"] if kind == "memory" else "h", lazy=True)
         u = g @ design_statistic(y, "mean", by=g) + h @ design_statistic(y, "mean", by=h)
         return [design_statistic(u, stat, by=k) for stat in ("var", "varying") for k in (g, h)]
 
     u = data["g"].map(data.groupby("g")["y"].mean()) + data["h"].map(data.groupby("h")["y"].mean())
-    with design_fuse() as out:
-        a, b, c, d = fit()
-        out.output(a=a, b=b, c=c, d=d)
+    a, b, c, d = fit()
+    out = dict(a=a, b=b, c=c, d=d)
     ref = [f(u.groupby(data[k])) for f in (lambda x: x.var(), lambda x: x.nunique().max() > 1) for k in "gh"]
     for got, want in zip(out.values(), ref):
         same(np.ravel(got), want, rtol=1e-9)
@@ -100,14 +105,6 @@ def test_sums_divided_by_a_column_of_counts(remote):  # _remote_groups.py:507
     assert out.shape == (4, 4)
     same(out, v / n[:, None])
     same(g.T @ y / g.counts, v / n)
-
-
-def test_a_scope_inside_a_scope_is_an_error():  # _graph.py:291
-    D = XtX.from_array(np.arange(6.0).reshape(3, 2))
-    with design_fuse() as out:
-        out.output(a=D.crossprod())
-        with pytest.raises(RuntimeError, match="nest scopes"), design_fuse():
-            pass
 
 
 @pytest.mark.parametrize("far", [3e3, 1e6])  # (X'X tells the rank only for the first)

@@ -148,13 +148,12 @@ Y <- matrix(runif(50L * 30000L), 50L)
 probe("response maps", crossprod(X, Y))
 rm(X, d, Y)
 
-# Many groupings in a single row block. Time the row pass in isolation.
+# Each grouping shares the checked transpose and may be interrupted.
 a <- matrix(runif(2048L * 1024L), 2048L)
 X <- design_matrix(~ 0 + a)
-codes <- replicate(200L, sample.int(2L, 2048L, TRUE), simplify = FALSE)
-probe("many groupings", .Call(XtX:::C_xtx_fe_struct_gsum, X, NULL,
-    codes, rep(2L, length(codes)), actual))
-rm(X, a, codes)
+groups <- replicate(200L, design_groups(X, sample.int(2L, 2048L, TRUE)), simplify = FALSE)
+probe("many groupings", design_statistic(X, by = groups))
+rm(X, a, groups)
 
 n <- 3000000L
 d <- as.data.frame(replicate(36, factor(sample.int(6, n, TRUE)), simplify = FALSE))

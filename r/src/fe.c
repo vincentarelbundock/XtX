@@ -1,15 +1,11 @@
 /*
- *  xtx: kernels for groupings and grouped sums (R/primitives.R,
+ *  xtx: kernels for groupings and crosstabs (R/primitives.R,
  *  R/primitives_lookup.R, R/groups_public.R), on which fits with fixed
  *  effects are built (package xtx.fit).
  *
- *  xtx_fe_gsum():       group sums of the columns of a matrix (codes 1..G);
  *  xtx_fe_crosstabs():  weighted crosstabs of a code vector with others, as
  *                      the compressed rows of G_a x G_b sparse matrices
  *                      with sorted, unique column indices;
- *  xtx_fe_struct_gsum(): grouped sums of the design's structured moments
- *                      and of the weights, for every grouping at once, in
- *                      one pass;
  *  xtx_c_key_groups(), xtx_c_key_match(): the groups of the rows from the
  *                      values of a key (the core's keys.c).
  *
@@ -23,37 +19,7 @@
 #include <stdint.h>
 #include <R.h>
 #include <Rinternals.h>
-#include <Rversion.h>
 #include "xtx.h"
-#include "structured.h"
-
-/* ATTRIB() is not part of the API from R 4.6 (not declared on macOS and
-   Windows); ANY_ATTRIB(), its replacement, exists from R 4.5.0. */
-#if R_VERSION < R_Version(4, 5, 0)
-#define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
-#endif
-
-/* The kernels that index by code (accumulators, ranks, markers) check
-   the codes first: an integer vector with every value in 1..G (no NA).
-   The loops are in the core (groups.c); the functions here unpack the
-   R objects, check their shapes and allocate the results. */
-void xtx_check_codes(SEXP codes_, int G)
-{
-    if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
-    xtx_codes_check(INTEGER_RO(codes_), XLENGTH(codes_), G);
-}
-
-SEXP xtx_fe_gsum(SEXP codes_, SEXP G_, SEXP W, SEXP nthreads_)
-{
-    R_xlen_t n = XLENGTH(codes_);
-    int G = asInteger(G_), k = ncols(W);
-    if (nrows(W) != n) error("non-conformable arguments");
-    if (TYPEOF(codes_) != INTSXP) error("internal error: codes must be integer");
-    SEXP out = PROTECT(allocMatrix(REALSXP, G, k));
-    xtx_group_sum(INTEGER_RO(codes_), n, G, k, REAL_RO(W), 0, asInteger(nthreads_), REAL(out));
-    UNPROTECT(1);
-    return out;
-}
 
 /* Weighted crosstabs of a with each of b_1, ..., b_K: for each k,
    list(p, j, x), see xtx_crosstab_begin() in the core. */
@@ -121,38 +87,6 @@ SEXP xtx_fe_lookup(SEXP values_, SEXP codes_)
     return out;
 }
 
-/* Structured grouped sums (the kernel is xtx_core_struct_gsum(),
-   core/gsum.c): one Q x G matrix per code vector. */
-SEXP xtx_fe_struct_gsum(SEXP x, SEXP w_, SEXP codes_, SEXP G_, SEXP nthreads_)
-{
-    sctx S;
-    PROTECT(build_sctx(&S, x));
-    R_xlen_t n = S.n;
-    int nk = LENGTH(codes_);
-    if (LENGTH(G_) != nk) error("internal error: one G per code vector");
-    const int *G = INTEGER(G_);
-    const double *w = isNull(w_) ? NULL : REAL_RO(w_);
-    if (w && XLENGTH(w_) != n) error("internal error: one weight per row");
-    int Q = xtx_core_gsum_rows(&S);
-    const int **codes = (const int **) R_alloc(nk > 0 ? nk : 1, sizeof(int *));
-    for (int k = 0; k < nk; k++) {
-	SEXP ck = VECTOR_ELT(codes_, k);
-	if (XLENGTH(ck) != n) error("internal error: one code per row");
-	xtx_check_codes(ck, G[k]);
-	codes[k] = INTEGER(ck);
-    }
-    SEXP out = PROTECT(allocVector(VECSXP, nk));
-    double **mats = (double **) R_alloc(nk > 0 ? nk : 1, sizeof(double *));
-    for (int k = 0; k < nk; k++) {
-	SEXP m = SET_VECTOR_ELT(out, k, allocMatrix(REALSXP, Q, G[k]));
-	mats[k] = REAL(m);
-	xtx_clear_output(mats[k], (xtx_len) Q * G[k]);
-    }
-    xtx_core_struct_gsum(&S, nk, codes, G, w, asInteger(nthreads_), mats);
-    UNPROTECT(2);
-    return out;
-}
-
 /* Equal strings are the same CHARSXP when they are in the same encoding, and
    the core reads UTF-8: key_translate is set when that is not so. */
 static int key_translate, key_marks;
@@ -203,9 +137,10 @@ static const xtx_key *key_variables(SEXP key, R_xlen_t *n)
 }
 
 /* .Call(C_xtx_key_groups, key): the groups of the rows, list(codes, G,
-   levels, n), with the values of each variable in each group and its number
-   of rows; or the number of the first variable with a missing value, or NULL
-   when the strings must be translated to UTF-8 first. */
+   levels, n), with the values of each variable in each group (the positions
+   of the levels of a factor) and its number of rows; or the number of the
+   first variable with a missing value, or NULL when the strings must be
+   translated to UTF-8 first. */
 SEXP xtx_c_key_groups(SEXP key)
 {
     R_xlen_t n;
@@ -223,29 +158,19 @@ SEXP xtx_c_key_groups(SEXP key)
     const char *nms[] = {"codes", "G", "levels", "n"};
     for (int i = 0; i < 4; i++) SET_STRING_ELT(names, i, mkChar(nms[i]));
     setAttrib(out, R_NamesSymbol, names);
-    /* An integer variable that is its own codes is shared, not copied: codes
-       are never modified in place. */
-    if (g.same) {
-	SEXP v = VECTOR_ELT(key, 0);
-	if (TYPEOF(v) == INTSXP && !ANY_ATTRIB(v)) SET_VECTOR_ELT(out, 0, v);
-	else memcpy(INTEGER(codes), k[0].x, sizeof(int) * (size_t) n);
-    }
-    if (VECTOR_ELT(out, 0) == R_NilValue) SET_VECTOR_ELT(out, 0, codes);
+    /* Public group codes must never expose a private design column. */
+    if (g.same && n) memcpy(INTEGER(codes), k[0].x, sizeof(int) * (size_t) n);
+    SET_VECTOR_ELT(out, 0, codes);
     SET_VECTOR_ELT(out, 1, ScalarInteger(g.G));
     SEXP levels = SET_VECTOR_ELT(out, 2, allocVector(VECSXP, K));
     setAttrib(levels, R_NamesSymbol, getAttrib(key, R_NamesSymbol));
     for (int j = 0; j < K; j++) {
 	SEXP v = VECTOR_ELT(key, j);
-	int text = k[j].kind == XTX_KEY_TEXT, dbl = k[j].kind == XTX_KEY_DOUBLE, factor = k[j].kind == XTX_KEY_CODES;
-	SEXP lj = SET_VECTOR_ELT(levels, j, allocVector(text || factor ? STRSXP : dbl ? REALSXP : INTSXP, g.G));
+	int text = k[j].kind == XTX_KEY_TEXT, dbl = k[j].kind == XTX_KEY_DOUBLE;
+	SEXP lj = SET_VECTOR_ELT(levels, j, allocVector(text ? STRSXP : dbl ? REALSXP : INTSXP, g.G));
 	if (text) {
 	    const xtx_len *row = (const xtx_len *) g.levels[j];
 	    for (int l = 0; l < g.G; l++) SET_STRING_ELT(lj, l, STRING_ELT(v, row[l]));
-	} else if (factor) {
-	    SEXP of = PROTECT(getAttrib(v, R_LevelsSymbol));
-	    const int *at = (const int *) g.levels[j];
-	    for (int l = 0; l < g.G; l++) SET_STRING_ELT(lj, l, STRING_ELT(of, at[l] - 1));
-	    UNPROTECT(1);
 	} else if (dbl) {
 	    memcpy(REAL(lj), g.levels[j], sizeof(double) * (size_t) g.G);
 	} else {
@@ -255,6 +180,45 @@ SEXP xtx_c_key_groups(SEXP key)
     SEXP counts = SET_VECTOR_ELT(out, 3, allocVector(INTSXP, g.G));
     memcpy(INTEGER(counts), g.counts, sizeof(int) * (size_t) g.G);
     UNPROTECT(3);
+    return out;
+}
+
+/* Is a < b in any locale, for texts in this order by their bytes?  Yes when
+   both are ASCII and first differ in a digit of two numbers with as many
+   digits: the digits are in order everywhere, and so are such numbers where a
+   locale compares the numbers in a text by value.  Other characters are left
+   to the session, which may not even have them. */
+static int ascii(const char *s)
+{
+    while (*s && (unsigned char) *s < 128) s++;
+    return !*s;
+}
+
+static int digits_decide(const char *a, const char *b)
+{
+#define DIGIT(c) ((c) >= '0' && (c) <= '9')
+    const char *x = a, *y = b;
+    while (*x && *x == *y) x++, y++;
+    if (!DIGIT(*x) || !DIGIT(*y)) return 0;
+    while (DIGIT(*x) && DIGIT(*y)) x++, y++;
+    return !DIGIT(*x) && !DIGIT(*y) && ascii(a) && ascii(b);
+#undef DIGIT
+}
+
+/* .Call(C_xtx_key_collate, levels): the positions i for which only the locale
+   can tell if level i comes before level i + 1, for the distinct texts of
+   xtx_key_groups(), in the order of their bytes. */
+SEXP xtx_c_key_collate(SEXP levels)
+{
+    if (TYPEOF(levels) != STRSXP) error("internal error: levels that are not texts");
+    R_xlen_t G = XLENGTH(levels), m = 0;
+    if (G > INT_MAX) error("too many groups");
+    int *at = (int *) R_alloc((size_t) G + 1, sizeof(int));
+    for (R_xlen_t i = 0; i + 1 < G; i++) {
+	if (!digits_decide(CHAR(STRING_ELT(levels, i)), CHAR(STRING_ELT(levels, i + 1)))) at[m++] = (int) i + 1;
+    }
+    SEXP out = allocVector(INTSXP, m);
+    if (m) memcpy(INTEGER(out), at, sizeof(int) * (size_t) m);
     return out;
 }
 

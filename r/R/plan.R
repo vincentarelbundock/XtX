@@ -75,6 +75,9 @@ xtx_plan_model <- function(object, ...) {
             drop_intercept = drop_intercept,
             model = list(columns = parts$columns)
         )
+        ## The model may expose its contrast matrices to in-place writes.
+        ## Keep the plan's snapshot in the key, including a NULL entry.
+        key[3L] <- list(plan$contrasts)
         xtx_plan_cache_set(key, plan)
     }
     plan
@@ -127,7 +130,8 @@ xtx_plan_for_design <- function(design) {
         stop("Reusing a design requires a design built from a formula or a plan with training metadata.", call. = FALSE)
     }
 
-    frame <- attr(design$vars, "terms")
+    mf <- xtx_vars(design)
+    frame <- attr(mf, "terms")
     if (is.null(frame)) {
         frame <- design$frame_terms
     }
@@ -139,7 +143,7 @@ xtx_plan_for_design <- function(design) {
         idx <- match(vars, frame_vars)
         if (!anyNA(idx)) attr(tt, "predvars") <- as.call(c(list(quote(list)), as.list(predvars)[idx + 1L]))
     }
-    xlevels <- stats::.getXlevels(tt, design$vars)
+    xlevels <- stats::.getXlevels(tt, mf)
     ## model.matrix converts logicals to factors after building the model frame.
     classes <- attr(frame, "dataClasses")
     xlevels <- xlevels[!names(xlevels) %in% names(classes)[classes == "logical"]]
@@ -188,7 +192,7 @@ xtx_new_plan <- function(
         list(
             terms = ttx,
             xlevels = xlevels,
-            contrasts = contrasts,
+            contrasts = xtx_own_contrasts(contrasts),
             fast = NULL,
             lazy = NULL,
             drop_intercept = drop_intercept,
@@ -288,12 +292,15 @@ xtx_drop_intercept <- function(d) {
         }
         return(d)
     }
-    s <- d$setup
+    s <- xtx_layout(d)
     if (identical(s$intercept, 1L)) {
         s$intercept <- 0L
         s$xnames <- s$xnames[-1L]
         s$assign <- s$assign[-1L]
-        d$setup <- s
+        d$setup <- xtx_layout_owner(s)
+        d$cache <- new.env(parent = emptyenv())
+        d$cache$owner <- xtx_frame_owner(d)
+        d$cache$layout <- .subset2(d, "setup")
     }
     d
 }
@@ -381,7 +388,8 @@ xtx_fast_spec_from <- function(plan, d, vals) {
     if (!identical(d$path, "general")) {
         return(NULL)
     }
-    if (length(vals) != length(exprs) || length(d$vars) != length(exprs)) {
+    mf <- xtx_vars(d)
+    if (length(vals) != length(exprs) || length(mf) != length(exprs)) {
         return(NULL)
     }
     env <- environment(ttx)
@@ -389,8 +397,8 @@ xtx_fast_spec_from <- function(plan, d, vals) {
     vars <- vector("list", length(exprs))
     for (j in seq_along(exprs)) {
         raw <- vals[[j]]
-        prepared <- d$vars[[j]]
-        nm <- names(d$vars)[j]
+        prepared <- mf[[j]]
+        nm <- names(mf)[j]
         v <- list(expr = exprs[[j]], name = nm, symbol = if (is.name(exprs[[j]])) as.character(exprs[[j]]) else NULL)
         if (is.factor(prepared)) {
             if (!is.null(attr(raw, "contrasts"))) {
@@ -446,9 +454,9 @@ xtx_fast_spec_from <- function(plan, d, vals) {
     symbols <- vapply(vars, function(v) !is.null(v$symbol), NA)
     list(
         vars = vars,
-        setup = d$setup,
+        setup = .subset2(d, "setup"),
         contrasts = d$contrasts,
-        names = names(d$vars),
+        names = names(mf),
         env = env,
         predvars = pv,
         all_symbols = all(symbols)

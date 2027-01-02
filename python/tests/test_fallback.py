@@ -10,6 +10,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix, moments
+from _sums import assert_sums
 from XtX import quadratic_diagonal
 
 
@@ -125,13 +126,16 @@ def test_moments_and_statistics(design):
 def test_missing_factor_code_is_nan():
     D = design_matrix("y ~ g * x + h", make())
     assert D.structured
-    # a missing code (below every level) makes the term's columns NaN
-    for t in D._structure.terms:
-        for c in t.components:
-            if c.kind == "f":
-                c.codes[2] = 0
-                break
-    D._cache.clear()
+    # A missing code (below every level) makes the term's columns NaN.
+    # Bind replacement codes so the original design stays immutable.
+    def missing(buffer):
+        if buffer.array.ndim == 2:
+            return buffer.array
+        codes = buffer.array.copy()
+        codes[2] = 0
+        return codes
+
+    D = XtX.Design(structure=D._structure.map_buffers(missing))
     X = np.asarray(D)
     assert np.isnan(X).any()
     assert not D.structured
@@ -190,11 +194,12 @@ def test_weighted_exponent_range(dense):
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x+y", data)
     np.testing.assert_array_equal(D[...].to_numpy(), D.to_numpy())
     G = D.crossprod(weights=[1e-100])
-    np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
+    # Multiplying w and y first loses the product of x and y.
+    np.testing.assert_array_equal(G, G.T)
+    assert_sums(G, data, data, [1e-100])
     data = pd.DataFrame({"x": [1e40]})
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x", data)
     w = y = np.array([1e-180])
-    with XtX.design_fuse() as out:
-        # Apply the weights to the design first to avoid underflow in w * y.
-        out.output(xty=((D * 1e100) * w).T @ y)
+    # Apply the weights to the design first to avoid underflow in w * y.
+    out = dict(xty=((D * 1e100) * w).T @ y)
     np.testing.assert_allclose(out["xty"], [1e-220], atol=0)

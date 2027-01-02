@@ -2,39 +2,45 @@
 ##
 ## Term t of the design has X_t[i, colmap_t[u, k]] = N_t(i)[u] C_t[F_t(i), k],
 ## with F_t(i) the combined level of its factors, N_t(i) the products of its
-## numerics and C_t the Kronecker product of its contrasts. Products with the
-## design are sums of N's within levels (computed in C), followed by small
-## dense products with the C_t (here). Used only when every input is finite
-## and no product can overflow; the results then agree with the dense
-## computation up to rounding. Option `xtx.structured = FALSE`
-## turns these kernels off (the row kernels are used instead).
+## numerics and C_t the Kronecker product of its contrasts.
+## The C kernels can sum within levels and apply the contrasts separately
+## when the input ranges permit. Option `xtx.structured = FALSE` forces
+## the general row kernels.
 
-## Is the structured path available for this plain design? Cached, with
-## the scans of the variables it read (struct_scan: list(vars, scans)). The
-## verdict is a function of the set-up and of one scan per variable, so a
-## design that shares variables with one already checked (design_replace(),
-## which hands on its struct_scan) scans only the variables it does not
-## share (identical objects).
+## The eligibility verdict depends on the whole design. Its component
+## scans belong to individual immutable buffers in the native frame.
+## A mixed design rechecks only borrowed buffers and combines all scans.
 ## sums = TRUE: for products with vectors, sums and diagonals, which need
 ## the cells of each term but not those of the pairs of terms.
 xtx_struct_ok <- function(d, sums = FALSE) {
     if (!isTRUE(getOption("xtx.structured", TRUE))) {
         return(FALSE)
     }
-    if (xtx_is_comb(d) || !kernel_ok(d)) {
-        return(FALSE)
-    }
-    cache <- d$cache
-    if (!is.null(cache) && !is.null(cache$struct_ok)) {
+    if (xtx_is_comb(d)) return(FALSE)
+    cache <- xtx_data_cache(d)
+    if (!is.null(cache$struct_ok)) {
         return(if (sums) cache$struct_sums else cache$struct_ok)
     }
-    r <- .Call(C_xtx_struct_ok, d, the$table_cap, if (!is.null(cache)) cache$struct_scan)
+    if (!kernel_ok(d)) return(FALSE)
+    r <- .Call(C_xtx_struct_ok, d, the$table_cap, TRUE)
     if (!is.null(cache)) {
         cache$struct_ok <- r[[1L]]
-        cache$struct_sums <- r[[3L]]
-        cache$struct_scan <- list(d$vars, r[[2L]])
+        cache$struct_sums <- r[[2L]]
     }
-    if (sums) r[[3L]] else r[[1L]]
+    if (sums) r[[2L]] else r[[1L]]
+}
+
+## A table verdict can prove row safety, but exceeding a table budget
+## says nothing about the rows. Row programs bound their own workspace.
+xtx_row_layout_ok <- function(x) {
+    if (!isTRUE(getOption("xtx.structured", TRUE)) || xtx_is_comb(x)) return(FALSE)
+    cache <- xtx_data_cache(x)
+    if (isTRUE(cache$struct_sums)) return(TRUE)
+    if (!is.null(cache$rows_ok)) return(cache$rows_ok)
+    if (!kernel_ok(x)) return(FALSE)
+    ok <- .Call(C_xtx_struct_ok, x, NULL, TRUE)
+    if (!is.null(cache)) cache$rows_ok <- ok
+    ok
 }
 
 ## A contrast of the set-up is a matrix, or an index map (xtx#1qr7): for
@@ -61,67 +67,3 @@ xtx_contr_rows <- function(m, i) {
     out
 }
 xtx_contr_dense <- function(m) if (inherits(m, "xtx_cmap")) xtx_contr_rows(m, seq_along(m)) else m
-
-## The cost estimate depends only on the setup, including the widths of
-## numeric matrix variables. Keep a distinct key from older serialized
-## designs that cached full contrast matrices and column maps.
-xtx_struct_info <- function(d) {
-    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "struct_cost", {
-        list(width = .Call(C_xtx_struct_info, d))
-    })
-}
-
-## t(X) %*% diag(w) %*% X, w NULL or finite. The moments are by cell of
-## the union of each pair of terms' factors and are contracted with the
-## factors' contrasts one at a time, in C (gram_block() in src/structured.c).
-## With Y (a finite double vector or n x K matrix within the bounds of the
-## design's numeric inputs, see xtx_struct_ok()), that of [X Y], in the
-## same pass: X'WX, X'WY and Y'WY.
-xtx_struct_gram <- function(d, w = NULL, Y = NULL) {
-    .Call(C_xtx_struct_gram, d, w, Y, design_threads())
-}
-
-## The products below are finished in the C core (src/contract.c): the
-## moments by cell of the factors' levels (src/structured.c) are contracted
-## with the factors' contrasts, one at a time.
-
-## t(X) %*% Y, Y an n x K finite matrix (a vector: one column).
-## Y NULL: a column of ones (column sums, without reading a vector of ones).
-xtx_struct_xty <- function(d, Y) {
-    if (!is.null(Y) && !is.double(Y)) {
-        storage.mode(Y) <- "double"
-    }
-    .Call(C_xtx_contract_xty, d, Y, design_threads())
-}
-
-## X %*% B, B a p x K finite matrix.
-xtx_struct_mult <- function(d, B) {
-    if (!is.double(B)) {
-        storage.mode(B) <- "double"
-    }
-    .Call(C_xtx_contract_mult, d, B, design_threads())
-}
-
-## For wide designs with few nonzeros per row the row kernel avoids
-## building large dense contrast products. Use the maximum support over
-## all levels: dispatch must be the same on a subset or deduplicated rows.
-xtx_quad_sparse_rows <- function(d) {
-    xtx_memo(attr(d$setup, "xtx_shared") %||% d$cache, "quad_sparse",
-             .Call(C_xtx_contract_quad_sparse, d))
-}
-
-## diag(X V t(X)) = rowSums((X %*% V) * X), V a p x p finite matrix, or NULL
-## when the tables would hold more than `cap` numbers (the caller then uses
-## the row kernel). The columns of the design split into its dense part
-## (the terms with one level: the intercept and the products of numeric
-## variables, which are non-zero in every row) and its terms with factors,
-## which have a few non-zero entries per row. The dense part goes through a
-## matrix product, block of rows by block of rows; the terms with factors
-## read small tables: the symmetric part of V contracted with their
-## contrasts (see xtx_core_predict() in src/contract.c). The split follows
-## from the terms of the formula, not from a threshold on the density of
-## the rows.
-xtx_struct_quad <- function(d, V, cap = the$table_cap) {
-    storage.mode(V) <- "double"
-    .Call(C_xtx_contract_predict, d, NULL, V, cap, design_threads())$diag_xvxt
-}

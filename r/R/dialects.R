@@ -100,25 +100,19 @@ xtx_db_run <- function(con, expr) {
 }
 
 xtx_db_get <- function(con, sql) {
-    trace <- xtx_graph_context$inspect
-    if (!is.null(trace) && !trace$analyze) stop("Preview requires metadata.", call. = FALSE)
     stmt <- xtx_db_sql(con, sql)
     ## A driver's error formatter may ask for the shape of a lazy argument
     ## while this same connection is still executing the failed query.
-    previous <- xtx_graph_context$busy
-    xtx_graph_context$busy <- con
-    on.exit(xtx_graph_context$busy <- previous)
+    previous <- the$db_busy
+    the$db_busy <- con
+    on.exit(the$db_busy <- previous)
     result <- xtx_db_run(con, DBI::dbGetQuery(xtx_db_raw(con), stmt))
-    if (!is.null(trace)) xtx_trace_statement(trace, stmt, result)
     if (xtx_is_db(con)) xtx_db_columns(result) else result
 }
 
 xtx_db_execute <- function(con, sql) {
-    trace <- xtx_graph_context$inspect
-    if (!is.null(trace) && !trace$analyze) stop("Cannot write in a preview.", call. = FALSE)
     stmt <- xtx_db_sql(con, sql)
     result <- xtx_db_run(con, DBI::dbExecute(xtx_db_raw(con), stmt))
-    if (!is.null(trace)) xtx_trace_statement(trace, stmt)
     result
 }
 

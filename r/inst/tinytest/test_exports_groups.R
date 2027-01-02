@@ -166,7 +166,7 @@ expect_error(design_groups(M, data.frame(firm = fk)), "missing values")
 expect_error(design_groups(M, c(NaN, d$x[-1])), "missing values")
 
 ## errors
-expect_error(design_groups(as.matrix(M), d["firm"]), "must be a design")
+expect_identical(design_groups(as.matrix(M), d["firm"])$codes, g$codes)
 expect_error(design_groups(M, "nope"), "not a variable of the design")
 expect_error(design_groups(M, d$year[-1]), "one per row")
 expect_error(design_groups(M, list(m = matrix(1, n, 2))), "must be a vector")

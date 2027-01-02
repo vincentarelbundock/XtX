@@ -195,7 +195,7 @@ design_column <- function(x, column) {
         )
     }
     checkmate::assert_string(column, .var.name = "column")
-    vars <- (if (xtx_is_comb(x)) x$design else x)$vars
+    vars <- xtx_vars(if (xtx_is_comb(x)) x$design else x)
     if (is.null(vars) || !column %in% names(vars)) {
         stop(
             sprintf(
@@ -208,7 +208,8 @@ design_column <- function(x, column) {
             call. = FALSE
         )
     }
-    v <- vars[[column]]
+    ## as.double() can return its input. Only the requested column leaves the design.
+    v <- xtx_copy_column(vars[[column]])
     if (!is.null(dim(v)) || !(is.numeric(v) || is.logical(v))) {
         stop(sprintf("Variable `%s` is not a numeric vector.", column), call. = FALSE)
     }

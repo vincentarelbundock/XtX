@@ -1,42 +1,31 @@
-## The diagonal of X'WX without forming it (one value per column).
-##
-## In memory it goes through the row kernels of the core (core/rows.c):
-## the entries of each row of the design, or of the joint row of a
-## combination (the two rows added before any product), are listed and
-## squared, so that nothing of size n x p or p x p is formed. A plain
-## numeric matrix takes the dense computation; a column subset that of its
-## parent, at its columns.
-
-## colSums(w * X^2): one value per column, named by the columns. `weights`
-## is NULL (all ones) or any value per row (signed, zero, not finite); for
-## a remote design, a column name, a DBI::SQL() expression or a remote
-## column. A row scale multiplies the weights by s^2. w x^2 is formed
-## without an intermediate overflow or underflow where it is representable,
-## with the NA, NaN and Inf of the dense computation.
+## The local reducer uses the same column twice in each product.
+## It needs one sum per requested column, including repeats.
 #' Diagonal of a Gram matrix
 #'
-#' Compute the weighted or unweighted sum of squares for each column
-#' without allocating the full Gram matrix.
-#' @param x A design or numeric matrix.
-#' @param weights Optional row weights. For remote data use a column,
-#'   column name or SQL expression.
+#' Compute one weighted or unweighted sum of squares per column without
+#' forming the full Gram matrix. The local C reducer checks rounding
+#' and overflow as it does for a weighted cross-product. Remote
+#' designs sum the squared terms in SQL.
+#' @param x A design or a numeric or logical matrix.
+#' @param weights Optional weights, one per row, of either sign.
+#'   For remote data use a column, column name or SQL expression.
 #' @return A numeric vector with one entry per column.
 #' @examples
 #' X <- design_matrix(~ wt, mtcars)
 #' gram_diagonal(X)
 #' @export
 gram_diagonal <- function(x, weights = NULL) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("gram_diagonal", list(x, weights), TRUE))
-    if (xtx_is_sub(x)) {
-        out <- gram_diagonal(xtx_sub_of(x), weights)[xtx_sub_cols(x)]
+    parent <- xtx_unsub(x)
+    cols <- if (xtx_is_sub(x)) xtx_sub_cols(x)
+    if (inherits(parent, "xtx_remote")) {
+        out <- xtx_remote_gram_diag(parent, weights)
+        if (is.null(cols)) return(out)
+        out <- out[cols]
         names(out) <- colnames(x)
         return(out)
     }
-    if (inherits(x, "xtx_remote")) {
-        return(xtx_remote_gram_diag(x, weights))
-    }
-    if (!inherits(x, "xtx_matrix")) {
-        checkmate::assert_matrix(x, mode = "numeric")
+    if (!inherits(parent, "xtx_matrix")) {
+        checkmate::assert_matrix(x, mode = if (is.logical(x) && !is.object(x)) "logical" else "numeric")
     }
     n <- nrow(x)
     if (!is.null(weights)) {
@@ -47,38 +36,38 @@ gram_diagonal <- function(x, weights = NULL) {
         }
         weights <- as.double(weights)
     }
-    out <- if (is.matrix(x)) {
-        if (!is.double(x)) {
-            storage.mode(x) <- "double"
-        }
-        if (is.null(weights)) colSums(x * x) else colSums(x * (weights * x))
-    } else {
-        J <- as_jac(x)
-        st <- xtx_struct_single(J, weights)
-        g <- if (!is.null(st)) xtx_struct_gram_diag(st, weights)
-        g %||%
-            if (jac_kernel_ok(J)) {
-                .Call(C_xtx_jac_gram_diag, J, weights, NULL, design_threads())
-            } else {
-                X <- as.matrix(J)
-                if (is.null(weights)) colSums(X * X) else colSums(X * (weights * X))
-            }
-    }
-    out <- as.vector(out)
+    out <- xtx_local_gram_diagonal(parent, cols, weights)
     names(out) <- colnames(x)
     out
 }
 
-## A plain design with a safe row scale (xtx_struct_single()) and weights
-## within range: the sums of s^2 w N^2 by cell, N the numeric product of a
-## term, then the squared contrasts. Each column of a design is one product
-## of its components' values, so its square is the product of their squares.
-## NULL when a sum is not finite.
-xtx_struct_gram_diag <- function(st, w) {
-    ww <- if (!is.null(st$scale)) xtx_scale_product(st$scale, st$scale, w) else w
-    ww <- xtx_row_vector(ww, nrow(st$design))
-    out <- .Call(C_xtx_struct_gram_diag, st$design, ww, design_threads())
-    if (xtx_all_finite(out)) out else NULL
+xtx_local_gram_diagonal <- function(x, cols, weights) {
+    default <- identical(getOption("matprod"), "default")
+    if (inherits(x, "xtx_matrix")) {
+        ## Use the dense buffer directly for a whole matrix. A selection
+        ## uses the same narrow row view as a selected cross-product.
+        if (is.null(cols) && identical(x$path, "dense")) {
+            x <- x$dense
+        } else if (!jac_kernel_ok(as_jac(x), dense = default)) {
+            x <- if (is.null(cols)) xtx_jac_matrix(as_jac(x)) else xtx_p_columns(x, cols)
+            cols <- NULL
+        }
+    }
+
+    ## R resolves NA versus NaN for individual exceptional columns.
+    host <- function(j) {
+        v <- as.double(if (is.matrix(x)) x[, j] else xtx_p_columns(x, j))
+        sum(v * (if (is.null(weights)) v else weights * v))
+    }
+    if (is.matrix(x) && (!default || is.object(x) || !typeof(x) %in% c("double", "integer", "logical"))) {
+        return(vapply(seq_len(ncol(x)), host, 0))
+    }
+    out <- .Call(C_xtx_jac_gram_diag, x, cols, weights, design_threads())
+    if (anyNA(out)) {
+        bad <- which(is.na(out))
+        out[bad] <- vapply(if (is.null(cols)) bad else cols[bad], host, 0)
+    }
+    out
 }
 
 ## Remote: the column sums (xtx_sql_colsums(), not compressed) of the
@@ -103,7 +92,7 @@ xtx_remote_squared <- function(D) {
     D$sql_terms <- lapply(D$sql_terms, function(t) {
         ## The Gram generator squares the scaled numeric product once
         ## per part, before the squared contrasts are applied.
-        t$C <- t$C * t$C
+        if (!is.null(t$C)) t$C <- t$C * t$C
         t
     })
     if (!is.null(D$sql_comps)) {

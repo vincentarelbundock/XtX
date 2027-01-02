@@ -49,7 +49,11 @@ center <- function(Z) {
     W <- Z - g %*% design_statistic(Z, "mean", by = g)
     crossprod(W)
 }
-out <- design_fuse({center(D)})
+out <- local({
+    g <- design_groups(D, "cyl", lazy = TRUE)
+    W <- D - g %*% design_statistic(D, "mean", by = g)
+    crossprod(W)
+})
 expect_identical(length(log$sql), 1L)
 g <- design_groups(D, "cyl")
 expect_identical(length(log$sql), 1L)
@@ -60,16 +64,14 @@ expect_identical(g$levels, g[["levels"]])
 expect_identical(g[[2L]], g$G)
 expect_identical(length(log$sql), nq)
 for (mode in c("scores", "gram", "within")) {
-    g <- design_groups(D, "cyl")
+    g <- design_groups(D, "cyl", lazy = if (mode != "scores") TRUE)
     log$sql <- NULL
-    result <- design_fuse({
-        k <- g$G
-        A <- switch(mode,
-            scores = crossprod(g, Z),
-            gram = crossprod(crossprod(g, Z)),
-            within = crossprod(Z - g %*% design_statistic(Z, "mean", by = g)))
-        list(k = k, A = A)
-    })
+    A <- switch(mode,
+        scores = crossprod(g, Z),
+        gram = crossprod(crossprod(g, Z)),
+        within = crossprod(Z - g %*% design_statistic(Z, "mean", by = g))
+    )
+    result <- list(A = A, k = g$G)
     expect_identical(result$k, 3L)
     expect_identical(g$G, 3L)
     if (mode == "scores") expect_identical(rownames(result$A), as.character(g$levels$cyl))
@@ -80,14 +82,14 @@ for (mode in c("scores", "gram", "within")) {
     }
 }
 log$sql <- NULL
-expect_identical(design_fuse({design_groups(D, "cyl")$G}), 3L)
+expect_identical(design_groups(D, "cyl", lazy = TRUE)$G, 3L)
 expect_identical(length(log$sql), 1L)
 expect_true(startsWith(log$sql, "SELECT COUNT(*) AS n "))
 options(op)
 expect_equal(out, center(D))
-bad <- design_groups(D, "hp")
+bad <- design_groups(D, "hp", lazy = TRUE)
 expect_error(bad$levels, "missing values")
-expect_error(design_fuse({s <- crossprod(bad, D); crossprod(s)}), "missing values")
+expect_error(local({s <- crossprod(bad, D); crossprod(s)}), "missing values")
 
 ## a missing key is an error of every statistic: R's where the result is
 ## read, the database's where a join or a product reads it
@@ -116,12 +118,12 @@ local({
     names(d)[2L] <- "it's \"k\""
     DBI::dbWriteTable(con, "d", d)
     D <- design_matrix(~ x, con, table = "d")
-    for (fuse in c(FALSE, TRUE)) {
+    for (lazy in c(FALSE, TRUE)) {
         run <- function() {
-            g <- design_groups(D, names(d)[2L], lazy = TRUE)
+            g <- design_groups(D, names(d)[2L], lazy = lazy)
             crossprod(D - g %*% design_statistic(D, "mean", by = g))
         }
-        expect_error(if (fuse) design_fuse(a = run()) else run(), "variable `it's \"k\"` has missing values", fixed = TRUE)
+        expect_error(run(), "variable `it's \"k\"` has missing values", fixed = TRUE)
     }
 })
 
@@ -139,10 +141,6 @@ if (requireNamespace("duckdb", quietly = TRUE)) {
     expect_identical(mean(s), mean(M))
     expect_identical(is.na(s), is.na(M))
     expect_false(anyNA(s))
-    block <- design_fuse({
-        s <- design_statistic(D, "mean", by = design_groups(D, "cyl"))
-        cbind(s, 1)
-    })
-    expect_equal(block, cbind(M, 1))
+    expect_equal(design_statistic(D, "mean", by = design_groups(D, "cyl")), M)
     DBI::dbDisconnect(con, shutdown = TRUE)
 }

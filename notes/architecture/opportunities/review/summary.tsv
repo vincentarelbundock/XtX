@@ -1,0 +1,85 @@
+ms	main	before	after	noCross	noTiles	noSIMD	fmaOnly	final
+one_build	1.052	1.09	1.097	-	-	1.094	1.086	1.15
+one_logit	1.394	1.965	1.954	-	-	2.103	1.96	2.118
+one_prediction	0.044	0.07	0.071	-	-	0.069	0.068	0.067
+one_wls	0.126	0.227	0.23	-	-	0.254	0.224	0.248
+one_diag	0.063	0.804	0.072	-	-	0.085	0.071	0.083
+two_build	1.449	1.528	1.498	-	-	1.578	1.567	1.566
+two_logit	1.923	3.553	3.435	-	-	3.64	3.467	3.713
+two_prediction	0.062	0.1	0.126	-	-	0.101	0.126	0.102
+two_wls	0.194	0.436	0.429	-	-	0.462	0.427	0.465
+two_diag	0.091	1.185	0.124	-	-	0.166	0.125	0.167
+cross_build	1.535	1.631	1.618	1.653	-	1.754	1.634	1.685
+cross_gram	0.097	2.149	0.453	2.205	-	0.466	0.45	0.479
+cross_group	0.384	1.585	0.423	1.615	-	0.389	0.398	0.397
+dense_build8	0.003	0.004	0.003	-	0.004	0.003	0.003	0.003
+dense_gram8	0.165	0.294	0.267	-	0.291	0.266	0.272	0.272
+dense_build48	0.004	0.005	0.005	-	0.004	0.005	0.005	0.006
+dense_gram48	2.702	6.069	3.183	-	6.076	3.198	3.21	3.379
+dense_build128	0.008	0.009	0.009	-	0.008	0.009	0.009	0.01
+dense_gram128	14.139	40.843	15.786	-	41.235	15.819	15.867	16.023
+one_prepare	-	0.214	0.219	-	-	0.217	0.215	0.211
+one_prepared_fit	-	2.304	2.318	-	-	2.456	2.312	2.478
+two_prepare	-	0.191	0.2	-	-	0.203	0.202	0.214
+two_prepared_fit	-	3.815	3.822	-	-	3.963	3.842	4.045
+Python_ms	main	before	final
+one_build	1.046	1.099	1.229
+one_logit	1.408	1.983	2.128
+one_prediction	0.052	0.067	0.068
+one_wls	0.134	0.236	0.253
+one_diag	0.066	0.818	0.082
+two_build	1.481	1.572	1.659
+two_logit	1.948	3.573	3.682
+two_prediction	0.065	0.105	0.106
+two_wls	0.21	0.435	0.473
+two_diag	0.098	1.204	0.163
+cross_build	1.645	1.631	1.717
+cross_gram	0.099	2.154	0.468
+cross_group	0.378	1.608	0.402
+dense_build8	0.002	0.003	0.003
+dense_gram8	0.176	0.295	0.271
+dense_build48	0.004	0.005	0.005
+dense_gram48	2.773	6.118	3.293
+dense_build128	0.008	0.008	0.009
+dense_gram128	14.224	41.127	16.0
+one_prepare	-	0.212	0.212
+one_prepared_fit	-	2.325	2.465
+two_prepare	-	0.21	0.209
+two_prepared_fit	-	3.846	4.011
+Python_HWM_growth_KiB	main	before	final
+one_build	2474.0	3584.0	3638.0
+one_logit	1052.0	802.0	834.0
+one_prediction	0.0	0.0	0.0
+one_wls	0.0	0.0	0.0
+one_diag	0.0	0.0	0.0
+two_build	0.0	0.0	0.0
+two_logit	0.0	0.0	0.0
+two_prediction	0.0	0.0	0.0
+two_wls	0.0	0.0	0.0
+two_diag	0.0	0.0	0.0
+cross_build	0.0	0.0	0.0
+cross_gram	0.0	0.0	0.0
+cross_group	64.0	64.0	64.0
+dense_build8	0.0	0.0	0.0
+dense_gram8	136.0	356.0	356.0
+dense_build48	0.0	0.0	0.0
+dense_gram48	168.0	240.0	240.0
+dense_build128	0.0	0.0	0.0
+dense_gram128	480.0	480.0	224.0
+one_prepare	-	64.0	64.0
+one_prepared_fit	-	8.0	8.0
+two_prepare	-	0.0	0.0
+two_prepared_fit	-	0.0	0.0
+R_ms	main	before	final
+ordinary_construct	0.671	0.737	0.712
+ordinary_logistic	4.849	6.06	6.033
+ordinary_wls	0.349	0.553	0.541
+ordinary_prediction	0.358	0.407	0.391
+ordinary_grouped_gram	1.505	0.651	0.622
+ordinary_construct_crossed	0.808	0.989	0.882
+ordinary_crossed_gram	0.165	1.161	0.307
+prepared_prepare_logistic	-	1.494	1.521
+prepared_logistic	-	2.831	2.859
+prepared_wls	-	0.35	0.352
+prepared_grouped_gram	-	0.308	0.293
+prepared_crossed_gram	-	1.059	0.215

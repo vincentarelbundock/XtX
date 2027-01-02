@@ -1,4 +1,4 @@
-// Show benchmark results saved by `make bench` (website/benchmarks/run.R).
+// Show benchmark results of the xtx.fit pages, saved by website/benchmarks/run.R.
 // Building the site never runs a benchmark: it reads results/<name>.csv.
 
 #import "/.calepin/calepin.typ" as calepin
@@ -8,13 +8,6 @@
 #let bench-code(name) = {
   calepin.setup(fenced-chunks: false)
   raw(read("/benchmarks/" + name + ".R"), lang: "r", block: true)
-  calepin.setup(fenced-chunks: true)
-}
-
-// Display a Python benchmark script (benchmarks/python/), the same way.
-#let bench-code-py(name) = {
-  calepin.setup(fenced-chunks: false)
-  raw(read("/benchmarks/python/" + name + ".py"), lang: "python", block: true)
   calepin.setup(fenced-chunks: true)
 }
 

@@ -30,14 +30,22 @@ xtx_with <- function(x, e, env) {
     if (inherits(x, "xtx_remote")) {
         return(xtx_with_remote(x, e, env))
     }
-    vars <- (if (xtx_is_comb(x)) x$design else x)$vars
-    if (!is.list(vars) || is.null(names(vars))) {
+    if (xtx_is_comb(x)) x <- x$design
+    nms <- attr(xtx_vars(x), "names")
+    if (is.null(nms)) {
         stop(
             "This design has no variables (a design backed by a dense matrix): use the vectors themselves.",
             call. = FALSE
         )
     }
-    eval(e, as.list(vars), env)
+    ## A promise copies the requested column once. Keep the handle in
+    ## its environment so user code never receives the private frame.
+    mask <- new.env(parent = env)
+    for (i in seq_along(nms)) local({
+        j <- i
+        delayedAssign(nms[[j]], xtx_copy_column(.subset2(xtx_vars(x), j)), assign.env = mask)
+    })
+    eval(e, mask)
 }
 
 ## The functions of R that have no generic, for remote columns: each calls
@@ -284,14 +292,16 @@ xtx_with_remote <- function(x, e, env) {
 #' @export
 within.xtx_matrix <- function(data, expr, ...) {
     x <- data
-    if (xtx_is_comb(x) || identical(x$path, "dense") || !is.list(x$vars) || is.null(names(x$vars))) {
+    ## User code can retain or modify any variable in the mask. Read the
+    ## public copy once, including for the shape checks below.
+    vars <- if (!xtx_is_comb(x) && !identical(x$path, "dense")) x$vars
+    if (!is.list(vars) || is.null(names(vars))) {
         stop(
             "`within()` needs a design in memory from design_matrix() (not a dense design nor a combination of designs).",
             call. = FALSE
         )
     }
     env <- parent.frame()
-    vars <- x$vars
     e <- substitute(expr)
     ## (each variable an active binding that records the assignments to it
     ## as they are evaluated: assign(), `<-` in a branch taken, in a
@@ -487,4 +497,22 @@ xtx_within_value <- function(old, new, nm) {
         return(f)
     }
     new
+}
+
+## The remote version of stats::plogis for with().
+xtx_plogis <- function(q, location = 0, scale = 1, lower.tail = TRUE, log.p = FALSE) {
+    if (!any(vapply(list(q, location, scale, lower.tail, log.p), xtx_is_column, NA))) {
+        return(stats::plogis(q, location, scale, lower.tail, log.p))
+    }
+    one <- function(v) is.numeric(v) && length(v) == 1L && is.finite(v)
+    if (!isFALSE(log.p) || !one(location) || !one(scale) || scale <= 0) {
+        stop(
+            "plogis() of a remote column: `location` and `scale` must be numbers, `scale` positive, and `log.p` FALSE.",
+            call. = FALSE
+        )
+    }
+    if (location != 0 || scale != 1) q <- (q - location) / scale
+    if (!isTRUE(lower.tail)) q <- -q
+    fr <- unclass(q)$frame
+    xtx_column_name(xtx_column(fr, xtx_sql_fn("plogis", xtx_column_arith(q))), unclass(q)$cn)
 }

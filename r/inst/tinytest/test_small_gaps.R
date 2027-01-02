@@ -19,7 +19,8 @@ expect_equal(D[, 1:2] %*% b[1:2], unname(X[, 1:2] %*% b[1:2]))
 expect_equal(crossprod(D, weights = L), crossprod(X, L * X))
 expect_equal(crossprod(L * D), crossprod(L * X))
 expect_equal(gram_diagonal(D, L), colSums(L * X^2))
-expect_equal(design_fuse(xy = crossprod(D, L))$xy, crossprod(X, L))
+step <- design_prepare(function(X, y) list(xy = crossprod(X, y)), D, rows = "y", coefficients = NULL)
+expect_equal(step(y = L)$xy, as.vector(crossprod(X, L)))
 expect_error(crossprod(D, factor(d$s)), "'y'")
 
 ## A product keeps the column names of its right side.
@@ -30,7 +31,6 @@ expect_equal(D %*% B, rows(X %*% B))
 expect_equal(D[, 1:2] %*% B[1:2, ], rows(X[, 1:2] %*% B[1:2, ]))
 expect_equal((D + D) %*% B, rows(2 * X %*% B))
 expect_equal(tcrossprod(D, t(B)), rows(X %*% B))
-expect_equal(design_fuse(m = D %*% B)$m, rows(X %*% B))
 expect_equal(colnames(g %*% M), c("p", "q"))
 expect_null(dimnames(D %*% unname(B)))
 

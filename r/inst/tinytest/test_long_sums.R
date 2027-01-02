@@ -38,14 +38,19 @@ routes <- function() {
         "two designs, X'y" = c(crossprod(D + D, y)[2L], 2 * by_f),
         "two designs, X'X" = c(crossprod(D + D, y * (D + D))[1L, 2L], 4 * by_f),
         "two designs, diagonal" = c(gram_diagonal(D + D, y)[2L], 4 * by_f),
-        "block" = c(design_fuse({
-            mu <- exp(D %*% c(0, 0, 0, 0))
-            list(crossprod(D, y * mu), crossprod(D, (y * mu) * D))
-        })[[2L]][1L, 2L], by_f)
+        "prepared" = c(design_prepare(function(X, b, y) {
+            mu <- exp(as.vector(X %*% b))
+            list(score = crossprod(X, y * mu), gram = crossprod(X, (y * mu) * X))
+        }, D, fixed = list(y = y))(b = numeric(4))$gram[1L, 2L], by_f)
     )
 }
 for (threads in c(1, 2)) {
     options(xtx.threads = threads)
+    ## Unit moments are exact across panels and worker merges.
+    expect_identical(unname(colSums(E)), c(n, n/3, n/3, n/2))
+    expect_identical(crossprod(E)[2L, 4L], n/6)
+    grouped <- design_statistic(E, "sum", by = h)
+    expect_identical(as.numeric(grouped[, 2L]), rep(n/6, 2L))
     got <- routes()
     for (r in names(got)) expect_true(abs(got[[r]][1L] / got[[r]][2L] - 1) < 1e-13, info = paste(r, threads))
 }

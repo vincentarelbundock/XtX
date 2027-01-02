@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from _sums import assert_diagonal
 
 import XtX
 from XtX import gram_diagonal
@@ -70,21 +71,27 @@ def test_gram_diagonal_representations(data, designs):
     np.testing.assert_array_equal(gram_diagonal(D1[np.zeros(0, dtype=int)]), np.zeros(D1.p))
 
 
-def test_gram_diagonal_structured_and_row_kernel(data):
-    # the structured kernels (the squared design) against the row kernel, and the dense oracle
-    from XtX import _core
-    from XtX._diagonals import _GRAM_DIAG, _struct_gram_diag
-
+def test_gram_diagonal_scaled_interactions(data):
     D = design_matrix("~ C(g, Sum) * (x + I(z**2)) + x:f", data)
     w = data.w.to_numpy()
     s = np.round(np.random.default_rng(7).uniform(-2, 2, D.n), 2)
     S = s * D
-    got = _struct_gram_diag(S, w)
-    assert got is not None
-    row = _core.rows(_GRAM_DIAG, (D._core_design(), S._scale, None, None, None), w, None, 1, 1)
-    np.testing.assert_allclose(got, row, rtol=1e-12, atol=1e-12)
-    np.testing.assert_allclose(gram_diagonal(S, weights=w), (w[:, None] * (s[:, None] * np.asarray(D))**2).sum(0),
-                               rtol=1e-12, atol=1e-12)
+    expected = (w[:, None] * (s[:, None] * np.asarray(D))**2).sum(0)
+    np.testing.assert_allclose(gram_diagonal(S, weights=w), expected, rtol=1e-12, atol=1e-12)
+    cols = [1, 0, 1]
+    np.testing.assert_allclose(gram_diagonal(S[:, cols], weights=w), expected[cols], rtol=1e-12, atol=1e-12)
+
+
+def test_gram_diagonal_with_signed_cancellation():
+    f = pd.Categorical(["b", "b", "b", "a"], categories=["a", "b"])
+    D = design_matrix("~ x * f", pd.DataFrame({"x": [1., 1., 1., 3.], "f": f}))
+    w = np.array([2.**60, 1., -2.**60, 0.])
+    for X in (D, np.asarray(D), 2 * D):
+        assert_diagonal(gram_diagonal(X, weights=w), np.asarray(X), w)
+    # The intercept and the level add up exactly.
+    levels = [D.columns.index(k) for k in D.columns if "x" not in k]
+    assert len(levels) == 2
+    np.testing.assert_array_equal(gram_diagonal(D, weights=w)[levels], [1., 1.])
 
 
 def test_gram_diagonal_overflow_nonfinite():
@@ -102,6 +109,7 @@ def test_gram_diagonal_overflow_nonfinite():
         with np.errstate(all="ignore"):
             ref = (Xn * (wn[:, None] * Xn)).sum(0)
         np.testing.assert_array_equal(gram_diagonal(Dn, weights=wn), ref)
+        np.testing.assert_array_equal(gram_diagonal(Xn, weights=wn), ref)
 
 
 def test_gram_diagonal_threads():
@@ -201,12 +209,9 @@ def test_quadratic_diagonal_dense(n, p):
 
 
 def test_quadratic_diagonal_dense_out_of_bounds():
-    from XtX import _core
-
     X = np.asfortranarray(np.random.default_rng(1).normal(size=(50, 3)))
     X[2, 0], X[3, 1] = np.nan, np.inf
     V = np.eye(3) + 0.1
-    assert _core.dense_quad(X, V, 1) is None
     with np.errstate(invalid="ignore"):
         want = np.sum((X @ V) * X, axis=1)
         for x in (X, XtX.from_array(X)):

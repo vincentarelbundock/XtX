@@ -232,9 +232,9 @@ def test_matrix_algebra_of_columns(con, key):
                 z = z - group @ ((group.T @ z) / group.counts[:, None])
             return z.T @ z
 
-        with XtX.design_fuse() as out:
-            out.output(gram=twice(R))
-        np.testing.assert_allclose(out["gram"], twice(R), atol=1e-7)
+        expected = twice(R)
+        groups = [XtX.design_groups(R, k, lazy=True) for k in ("g", "i")]
+        np.testing.assert_allclose(twice(R), expected, atol=1e-7)
     s = lazy.T @ R
     np.testing.assert_allclose(s.T @ s, np.asarray(s).T @ np.asarray(s), atol=1e-7)
     for a, b in zip(got, within(D, lambda v: d[v].to_numpy(float), XtX.design_groups(D, d[key]))):
@@ -488,9 +488,8 @@ def _fit(source, formula="y ~ x + g"):
     return model_matrix(formula, source, materializer=M, materializer_params={"table": DATA})
 
 
-def _fused(D, y):
-    with XtX.design_fuse() as out:
-        out.output(a=D.crossprod(), b=D.sum())
+def _pair_of_queries(D, y):
+    return D.crossprod(), D.sum()
 
 
 def _looked_up(D, y):
@@ -501,9 +500,9 @@ def _looked_up(D, y):
 @pytest.mark.parametrize("use", [
     lambda D, y: None, lambda D, y: D.crossprod(weights="w"), lambda D, y: D.T @ y, lambda D, y: D.sum(),
     lambda D, y: ((y - D @ np.ones(D.p))**2).sum(), lambda D, y: D.filter(D.column("x") > 0).crossprod(),
-    lambda D, y: (y * D).crossprod(), lambda D, y: XtX.design_statistic(D, "mean", by="g"), _looked_up, _fused,
+    lambda D, y: (y * D).crossprod(), lambda D, y: XtX.design_statistic(D, "mean", by="g"), _looked_up, _pair_of_queries,
     lambda D, y: XtX.qr(D), lambda D, y: (repr(D), repr(y), D.model_spec, D.n)],
-    ids=["none", "weights", "response", "sum", "residuals", "filter", "scaled", "by", "lookup", "fuse", "qr", "text"])
+    ids=["none", "weights", "response", "sum", "residuals", "filter", "scaled", "by", "lookup", "pair", "qr", "text"])
 def test_an_engine_has_its_connection_back_with_the_design(engine, use):
     def fit(formula):  # (formulaic reads the variables of this function, among them the design)
         r = _fit(engine, formula)
@@ -544,13 +543,13 @@ def test_an_engine_lends_a_connection_for_each_statement(engine):
     assert engine.pool.checkedout() == 0, error
 
 
-def test_two_designs_of_an_engine_share_a_statement(engine):
+def test_two_designs_of_an_engine_run_in_order(engine):
     statements = []
     X, Z = _fit(engine).rhs, _fit(engine).rhs
     expected = X.crossprod(), Z.sum()
     pytest.importorskip("sqlalchemy").event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
-    out = XtX.design_fuse(a=lambda: X.crossprod(), b=lambda: Z.sum())
-    assert len(statements) == 1
+    out = dict(a=X.crossprod(), b=Z.sum())
+    assert len(statements) == 2
     np.testing.assert_allclose(out["a"], expected[0], rtol=1e-13)
     np.testing.assert_allclose(out["b"], expected[1], rtol=1e-13)
 
@@ -831,35 +830,11 @@ def test_sql_server_is_not_supported(con):
         model_matrix("~ x", con, materializer=M, materializer_params={"table": "t"})
 
 
-def test_fuse(con):
-    """Several operations as one statement."""
-    D = _pair(con, "y ~ x + f + C(i)")[0].rhs
-    y, w = D.column("y"), D.column("w")
-    g = XtX.design_groups(D, "g")
-    ops = {
-        "xtx": lambda: D.crossprod(),
-        "xty": lambda: D.T @ y,
-        "xtwx": lambda: D.crossprod(weights=w),
-        "ss": lambda: (y * y).sum(),
-        "max": lambda: y.max(),
-        "cs": lambda: D.sum(axis=0),
-        "g": lambda: XtX.design_statistic(D, "sum", by=g).values,
-        "gw": lambda: XtX.design_statistic(D, "sum", by=g, weights=w).values,
-    }
-    n = len(D._log)
-    z = XtX.design_fuse(**ops)
-    assert len(D._log) - n <= 3
-    assert len([q for q in D._log[n:] if "__xtx_a" in q]) >= 1
-    for k, f in ops.items():
-        np.testing.assert_allclose(np.asarray(z[k], dtype=float), np.asarray(f(), dtype=float), rtol=1e-9, atol=1e-9)
-
-
 def test_comments_do_not_hide_sql_or_change_parentheses():
     with sqlite3.connect(":memory:") as con:
         for comment in ("-- ) /(\n", "/* ) / ( ( */"):
             sql = f"SELECT 1 {comment} + greatest(2) + 1 / 2"
             assert con.execute(_core.sql_translate("sqlite", sql, [], "")).fetchone() == (3.5,)
-            assert not _core.sql_fusible(f"SELECT 1 AS x {comment} FROM t", True)
             assert _core.sql_volatile(f'SELECT "nextval" {comment} (\'seq\')', [])
 
 

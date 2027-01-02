@@ -44,10 +44,8 @@ j <- design_groups(D, "j")
 pair <- design_groups(D, c("g", "h"))
 log <- new.env()
 old <- options(xtx.sql_log = log)
-z <- design_fuse({
-    list(full = design_statistic(g, "balanced", by = h), G = g$G,
+z <- list(full = design_statistic(g, "balanced", by = h), G = g$G,
          H = h$G)
-})
 expect_equal(z, list(full = TRUE, G = 4L, H = 3L))
 expect_equal(design_statistic(g, "components", by = h), 1)
 expect_equal(design_statistic(h, "occupied", by = g), 12)
@@ -83,10 +81,8 @@ for (driver in c("duckdb", "sqlite")) {
     h <- design_groups(D, "h")
     log <- new.env()
     old <- options(xtx.sql_log = log)
-    out <- design_fuse({
-        list(n = design_statistic(g, "singletons"), lo = design_statistic(g, "min_size"),
+    out <- list(n = design_statistic(g, "singletons"), lo = design_statistic(g, "min_size"),
              hi = design_statistic(g, "max_size"))
-    })
     expect_equal(out, list(n = 2, lo = 1, hi = 3))
     expect_equal(length(log$sql), 1L)
     check_metadata(g, h)

@@ -68,7 +68,7 @@ for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x)) {
 ns <- asNamespace("XtX")
 # the design keeps the frame as a data frame, also where model.matrix()
 # unclasses it before its C routine (R-devel 4.7): centering reads nrow()
-expect_true(is.data.frame(unclass(design_matrix(y ~ f + x, dc))$vars))
+expect_true(is.data.frame(design_matrix(y ~ f + x, dc)$vars))
 for (fo in list(y ~ f + x + I(x^2), y ~ f * log(x) + x, y ~ I(x^2) + f, y ~ log(x) * I(x^2))) {
     info <- paste(deparse(fo), "X T")
     D <- design_matrix(fo, dc)
@@ -129,8 +129,7 @@ expect_identical(length(idx), 100000L)
 mf <- Dl$vars
 attr(mf, "terms") <- Dl$training_terms
 mn <- XtX:::xtx_center_means(mf, as.integer(seq.int(1, n, length.out = 1e5) + 0.5))
-expect_identical(mn$num, c("x", "u"))
-expect_identical(mn$shift, c(x = mean(dl$x[idx])))
+expect_identical(mn, c(x = mean(dl$x[idx])))
 ctr <- xtx_p_center(Dl)
 cn <- colnames(Dl)
 expect_equal(-ctr$T[1L, match("x", cn)], mean(dl$x[idx]), tolerance = 1e-14)
@@ -141,7 +140,7 @@ expect_equal(as.vector(as.matrix(ctr$x)[1:50, ]), as.vector((as.matrix(Dl) %*% c
 ds <- dl[1:2000, ]
 ms <- ds
 attr(ms, "terms") <- terms(y ~ x + u + f + l)
-expect_identical(XtX:::xtx_center_means(ms)$shift, c(x = mean(ds$x)))
+expect_identical(XtX:::xtx_center_means(ms), c(x = mean(ds$x)))
 expect_null(XtX:::xtx_center_means(ms, vars = c("y", "u", "f", "l")))
 expect_null(xtx_p_center(design_matrix(y ~ u + f, ds)))
 
@@ -159,13 +158,13 @@ expect_false(is.null(xtx_p_center(design_matrix(y ~ x * z, dk))))
 expect_false(exists(".Random.seed", envir = globalenv()))
 assign(".Random.seed", saved, envir = globalenv())
 
-# T in closed form is kept in the environment the designs of one set-up
-# share: a design of the set-up with another shift gets from it the T an
+# A shallow copy shares the proof kept on the original design. A
+# design of the same layout with another shift gets from it the T an
 # uncached centering finds, bit for bit, and T maps the design onto the
 # centered one.
 Dk2 <- Dk
 Dk2$vars$x <- Dk2$vars$x + 5
-shared <- attr(Dk$setup, "xtx_shared")
+shared <- XtX:::xtx_layout_cache(Dk)
 if (exists("center_closed", envir = shared)) {
     rm("center_closed", envir = shared)
 }

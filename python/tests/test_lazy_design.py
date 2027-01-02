@@ -29,20 +29,17 @@ def test_gram_supplies_count(relation):
     d = _make(relation, "y ~ x").rhs
     assert not any("COUNT(" in q or "DESCRIBE" in q for q in d._log)
     start = len(d._log)
-    with XtX.design_fuse() as out:
-        out.output(n=d.n, gram=d.crossprod(), rhs=d.T @ d.column("y"))
-        assert len(d._log) == start
+    out = dict(gram=d.crossprod(), rhs=d.T @ d.column("y"), n=d.n)
     np.testing.assert_array_equal(out["gram"], [[2, 3], [3, 5]])
     np.testing.assert_array_equal(out["rhs"], [6, 10])
     assert out["n"] == len(d) == d.n == 2
-    assert len(d._log) == start + 1
+    assert len(d._log) == start + 2  # Gram and RHS, without a separate count
 
 
 def test_count_fallback_and_filter(relation):
     d = _make(relation)
     start = len(d._log)
-    with XtX.design_fuse() as out:
-        out.output(n=d.n)
+    out = dict(n=d.n)
     assert out["n"] == d.n == len(d) == 3
     assert len(d._log) == start + 1
     filtered = d.filter(d.column("x") > 1)
@@ -79,9 +76,7 @@ def test_count_reused(relation, method):
 def test_count_used_by_another_result(relation):
     d = _make(relation)
     start = len(d._log)
-    with XtX.design_fuse() as out:
-        n = d.n
-        out.output(average=d.crossprod() / n)
+    out = dict(average=d.crossprod() / d.n)
     np.testing.assert_allclose(out["average"], [[1, 2], [2, 14 / 3]])
     assert len(d._log) == start + 1
 
@@ -89,9 +84,8 @@ def test_count_used_by_another_result(relation):
 def test_augmented_intercept_and_nullable_response(relation):
     d = _make(relation)
     y = d.column("y")
-    with XtX.design_fuse() as out:
-        z = XtX.column_stack([d, y])
-        out.output(gram=z.T @ z, n=d.n)
+    z = XtX.column_stack([d, y])
+    out = dict(gram=z.T @ z, n=d.n)
     assert out["n"] == 3
     np.testing.assert_allclose(out["gram"], [[3, 6, np.nan], [6, 14, np.nan], [np.nan] * 3])
     assert d._log[-1].count("COUNT(CAST(") == 1  # (only the response can be missing)

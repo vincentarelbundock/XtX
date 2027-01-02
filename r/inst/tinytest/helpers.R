@@ -90,8 +90,59 @@ test_con_done <- function(con) {
     invisible()
 }
 
+# Exact values, including the sign of zero. The defaults of identical()
+# distinguish NA from NaN but ignore their payloads and attribute storage
+# order. Attribute names and values, including ordered dimnames, still count.
 strict_identical <- function(a, b) {
-    identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
+    identical(a, b, num.eq = FALSE)
+}
+
+# Compare independently accumulated sums for ordinary-range fixtures.
+# Each path has error at most gamma(k) M, where M sums absolute terms,
+# gamma(k) = ku/(1-ku) and u is unit roundoff. Allow four more operations
+# per term for products and a final division. M is itself rounded, so use
+# 2 gamma(k) / (1 - gamma(k)) times its estimate. A structural zero still
+# requires zero. Severe cancellation and range limits need known answers.
+within_roundoff <- function(got, ref) {
+    if (!identical(dim(got), dim(ref$value)) || length(got) != length(ref$value)) return(FALSE)
+    a <- as.vector(got)
+    b <- as.vector(ref$value)
+    bad <- !is.finite(a) | !is.finite(b)
+    either <- if (is.null(ref$either)) logical(length(b)) else as.vector(ref$either)
+    if (!all(is.na(a[either]) & is.na(b[either]))) return(FALSE)
+    known <- bad & !either
+    if (any(known) && !identical(a[known], b[known])) return(FALSE)
+    M <- as.vector(ref$absolute)
+    t <- (ref$terms + 4) * (.Machine$double.eps / 2)
+    length(t) == 1L && ref$terms >= 0 && t < 0.5 &&
+        length(M) == length(b) && all(is.finite(M[!bad]) & M[!bad] >= 0) &&
+        all(abs(a[!bad] - b[!bad]) <= (2 * t / (1 - 2 * t)) * M[!bad])
+}
+
+# Whether `got` has the attributes of the exact sums `want`, and each finite cell lies within the bound of its class in
+# notes/architecture/ARITHMETIC.md. `mass`: the sums of the magnitudes of the terms. `c`: 520 for numeric by numeric,
+# 2 for a level or a group by a numeric, 0 for levels and sums of one operand, the additions of a row for a projection
+# (ncol(X)) and for a quadratic form (2 * ncol(X)). `n` and `largest`: the rows of the pass and its largest term, for the
+# second-order error (a projection has none: n = 0). `under`: what partial products that are subnormal can lose. A cell
+# that is not finite must be that of `want`, also one whose bound overflows, and a cell without mass must be zero.
+within_contract <- function(got, want, mass, c = 520, n = 0, largest = max(mass), under = 0) {
+    u <- 2^-53
+    if (!identical(attributes(got), attributes(want)) || length(got) != length(want)) return(FALSE)
+    got <- as.vector(got)
+    want <- as.vector(want)
+    second <- if (n > 0) 16 * n^3 * u^2 * largest else 0
+    bound <- u * abs(want) + c * u * as.vector(mass) + second + under
+    exact <- !is.finite(want) | !is.finite(bound)
+    identical(got[exact], want[exact]) && isTRUE(all(abs(got[!exact] - want[!exact]) <= bound[!exact]))
+}
+
+product_reference <- function(X, B) {
+    list(value = X %*% B, absolute = abs(X) %*% abs(B), terms = ncol(X))
+}
+
+quad_reference <- function(X, V) {
+    list(value = rowSums((X %*% V) * X),
+         absolute = rowSums((abs(X) %*% abs(V)) * abs(X)), terms = ncol(X)^2)
 }
 
 # Which values of `got` are those of `want`: within `tol` times the larger of |want| and `least` for the finite ones, and
@@ -109,6 +160,27 @@ near_each <- function(got, want, tol, least = 0) {
     missing <- is.na(got) | is.na(want)
     ok[missing] <- (is.na(got) & is.na(want))[missing]
     ok
+}
+
+# Ordinary local algebra follows base R even when NA and NaN occur
+# together. near_each checks the missing positions and signed infinities.
+same_numbers <- function(got, want, tol = 1e-10) {
+    identical(dim(got), dim(want)) &&
+        identical(is.nan(as.numeric(got)), is.nan(as.numeric(want))) &&
+        all(near_each(got, want, tol, least = 1))
+}
+
+# For observed keys in sorted order. Entries already include row scales.
+# `either`: sums of both NA and NaN (or Inf - Inf), where R does not say which
+# is left (?NA). On Windows rowsum() itself gives one for a plain vector and the
+# other for the same numbers in one of R's wrappers.
+group_reference <- function(X, key, mean = FALSE) {
+    some <- function(at) rowsum(array(as.numeric(at), dim(X)), key) > 0
+    either <- some(is.na(X) & !is.nan(X)) & (some(is.nan(X)) | (some(X %in% Inf) & some(X %in% -Inf)))
+    counts <- as.vector(table(key))
+    divisor <- if (mean) counts else 1
+    list(value = rowsum(X, key) / divisor, absolute = rowsum(abs(X), key) / divisor,
+         terms = max(counts), either = either)
 }
 
 # Run f(), collecting warnings and the error message, if any.
@@ -346,14 +418,14 @@ record_queries <- function(expr) {
 plan_of <- function(...) get("xtx_plan_of", asNamespace("XtX"))(...)
 
 # X'WX, X'Wy and y'Wy, computed together as a fit does: from vectors in
-# memory, or from remote columns, names of columns or SQL in one scan.
+# memory, or from remote columns, names of columns or SQL in SQL.
 moments <- function(D, y, w = NULL) {
     if (is.character(y)) y <- design_column(D, y)
     if (is.character(w)) w <- design_column(D, w)
     if (is.null(w)) {
-        design_fuse(xtx = crossprod(D), xty = crossprod(D, y), yty = crossprod(y))
+        list(xtx = crossprod(D), xty = crossprod(D, y), yty = crossprod(y))
     } else {
-        design_fuse(xtx = crossprod(D, weights = w), xty = crossprod(w * D, y), yty = crossprod(y, w * y))
+        list(xtx = crossprod(D, weights = w), xty = crossprod(w * D, y), yty = crossprod(y, w * y))
     }
 }
 
@@ -382,56 +454,4 @@ rm(.xtx_nm)
 # Columns of the data of a remote design, of any type, side by side.
 key_columns <- function(D, vars) {
     XtX:::xtx_column(D, XtX:::xtx_sql_fn("column", vars), type = unname(D$src$types[vars]))
-}
-
-## The blocks of golden/plans.txt: a list with the code in both languages and
-## the expected steps.
-plan_blocks <- function(path) {
-    x <- readLines(path)
-    at <- which(startsWith(x, "## "))
-    out <- Map(function(i, j) {
-        part <- x[seq(i + 1L, j)]
-        part <- part[nzchar(part)]
-        list(R = sub("^R: ", "", part[1L]), Python = sub("^Python: ", "", part[2L]), steps = part[-(1:2)])
-    }, at, c(at[-1L] - 1L, length(x)))
-    names(out) <- sub("^## ", "", x[at])
-    out
-}
-
-## The plan of a block as text: a step on each line, with the kinds of its
-## operations, and the program of a pass over the rows.
-plan_text <- function(code) {
-    n <- 40
-    d <- data.frame(x = seq_len(n) / 10, f = factor(rep(c("a", "b"), n / 2)))
-    w <- 1 + seq_len(n) / n
-    z <- cos(seq_len(n))
-    at <- list(D = design_matrix(~ x + f, d), E = design_matrix(cbind(one = 1, x = d$x, z = z)), w = w, z = z, y = sin(seq_len(n)),
-               i = seq_len(n), b = c(0.1, 0.2, 0.3), a = c(1, 2, 3), V = diag(3) + 0.1)
-    at$S <- w * at$D
-    at$Y <- cbind(at$y, z)
-    lines <- strsplit(code, "; ", fixed = TRUE)[[1L]]
-    kept <- grepl("^[A-Za-z]+ = ", lines)
-    lines[!kept] <- paste0("out", seq_len(sum(!kept)), " = ", lines[!kept])
-    ask <- sprintf("list(plan = XtX:::xtx_plan_request(XtX:::xtx_graph_context$current, list(%s)),
-                         records = XtX:::xtx_graph_context$current$records)",
-                   paste0("out", seq_len(sum(!kept)), collapse = ", "))
-    block <- parse(text = paste("design_fuse({", paste(c(lines, ask), collapse = "\n"), "})"))
-    ans <- eval(block, list2env(at, parent = environment(plan_text)))
-    kinds <- XtX:::the$plan$kind
-    kind <- names(kinds)[match(vapply(ans$records, `[[`, 1, 1L), kinds)]
-    steps <- ans$plan$steps
-    vapply(seq_along(steps), function(k) {
-        s <- steps[[k]]
-        step <- names(steps)[k]
-        name <- function(ids) ifelse(ids < 0L, "none", kind[pmax(ids, 0L) + 1L])
-        if (step == "rows") {
-            program <- c(s[6:11], s[-seq_len(11L + s[11L])])
-            return(paste(c(step, name(s[1:3]), if (is.na(s[5L])) "alone" else "predicts", program), collapse = " "))
-        }
-        if (step == "gram") {
-            parts <- matrix(s[-(1:3)], 3L)
-            return(paste(c(step, name(s[1L]), rbind(name(parts[1L, ]), parts[3L, ])), collapse = " "))
-        }
-        paste(c(step, if (step != "again") name(s)), collapse = " ")
-    }, "")
 }

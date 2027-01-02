@@ -88,13 +88,11 @@ if the formula learns transformations from the prototype.}
 }
 \value{
 With a reader or Arrow input, a replayable stream for \code{\link[=design_reduce]{design_reduce()}}.
-With \code{output = "design"} for other inputs, a design matrix object; with \code{"plan"}, a
-reusable specification; with \code{"matrix"}, a base R matrix. \code{terms()} of a
-design gives its terms, with the \code{predvars} attribute that fixes the
-parameters of transformations such as \code{\link[stats:poly]{stats::poly()}} to the training
-data. A design holds the columns of the data without a copy, so that code
-which changes values in place, such as \code{data.table::set()} or \verb{:=} on
-some rows, changes an existing design too.
+For other inputs, \code{output = "design"} gives a design object,
+\code{"plan"} gives a reusable specification and \code{"matrix"} gives a base R
+matrix. For a formula design, \code{terms()} gives the terms with the
+\code{predvars} attribute that fixes transformations such as \code{\link[stats:poly]{stats::poly()}}
+to the training data.
 }
 \description{
 \code{design_matrix()} takes the same arguments as \code{\link[stats:model.matrix]{stats::model.matrix()}} and
@@ -105,31 +103,44 @@ dense matrix is built by \code{\link[=as.matrix]{as.matrix()}}, and algebra such
 \code{design \%*\% beta} runs directly on the variables.
 }
 \details{
-See \code{\link[=design_matrices]{design_matrices()}} to get the design, response, weights and
-offset on the same rows, and \code{\link[=design_fuse]{design_fuse()}} to compute several
-products of one design together.
+Use \code{\link[=design_matrices]{design_matrices()}} to get the design, response, weights and
+offset on the same rows. With numeric columns and group codes already
+in hand, \code{\link[=design_blocks]{design_blocks()}} builds a local design without a formula.
+Use \code{\link[=design_prepare]{design_prepare()}} to compute several products together.
 
-For a formula, \code{as.matrix(design_matrix(f, d))} is identical to
-\code{stats::model.matrix(f, d)} in the strict sense of
-\code{identical(a, b, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)}:
-same values bit for bit (including signed zeros and the payloads of \code{NA}
-and \code{NaN}), same names and attributes in the same order. The C routine is
-a port of the one in R's stats package; its fill visits rows in chunks,
-optionally on several threads (see the option \code{xtx.threads} in \link{XtX-package}), and performs exactly
-the same floating point operations as R for every cell.
+For a supported formula and data in memory, the entries of
+\code{as.matrix(design_matrix(f, d))} match \code{stats::model.matrix(f, d)}
+exactly, including the sign of zero and the distinction between \code{NA}
+and \code{NaN}. XtX preserves row and column names and order, and the names
+and values of attributes such as \code{assign} and \code{contrasts}. The order
+in which R stores attributes and the internal encoding of missing
+values can differ.
 
 The options of the package (\code{xtx.threads}, \code{xtx.dedup}, \code{xtx.structured}
 and those of remote designs) are listed, with their defaults, in the
 section Options of \link{XtX-package}.
 }
+\section{Storage in memory}{
+
+XtX keeps private copies of model-frame vectors. A matrix or row scale
+can share storage with its source. This includes matrix-valued terms
+and matrices supplied to \code{cbind()}. An in-place change to a shared source can
+affect later products. Keep each source stable during a call.
+
+A local QR factorization, \code{\link[=gram_operator]{gram_operator()}} or \code{\link[=design_prepare]{design_prepare()}} keeps
+the values it needs for future calls. It can share private columns and
+copies borrowed values. Use \code{\link[=design_own]{design_own()}} to take a single snapshot
+for several prepared functions.
+}
+
 \section{Reusing a design or a fitted model on new data}{
 
 \code{design_matrix(fit, newdata = batch)} builds the model matrix of new data
 the way \code{\link[stats:predict.lm]{stats::predict.lm()}} does, from the pieces the model stores: the terms, with the parameters of transformations such
 as \code{\link[stats:poly]{stats::poly()}} or \code{\link[splines:ns]{splines::ns()}} fixed by the training data, the
 factor levels and the contrasts. \code{design_matrix(D, batch)} does
-the same from a design \code{D} built on training data. Its dense matrix is
-identical to
+the same from a design \code{D} built on training data. Its dense matrix
+matches the result of
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{model.matrix(tt, model.frame(tt, batch, xlev = xlevels, na.action = na.action),
              contrasts.arg = contrasts)
@@ -151,7 +162,7 @@ with identical terms, levels and contrasts share one.
 \section{The design of a fitted model}{
 
 \code{design_matrix(fit)} is the design of the rows the model was fit to: its
-dense matrix is identical to \code{model.matrix(fit)}. It is built from the
+dense matrix matches \code{model.matrix(fit)}. It is built from the
 model frame the model stores (the \code{model} element of \code{lm}, \code{glm} and most
 fits, the \code{frame} of \code{glmmTMB} and \code{merMod} fits), whose variables are
 already evaluated, so that transformations such as \code{\link[splines:ns]{splines::ns()}} are
@@ -272,7 +283,7 @@ With a formula, the design is learned from the remote data, as
 \itemize{
 \item Levels: those of an \code{ENUM} column (a factor in R) are its declared
 levels; those of a character column are its distinct values in the rows
-used, sorted as \code{\link[=factor]{factor()}} sorts them in R (not by SQL collation).
+used, sorted as \code{\link[base:factor]{base::factor()}} sorts them in R.
 Logical columns are factors with levels \code{FALSE} and \code{TRUE}.
 \item Rows: rows with a missing value (SQL \code{NULL}, or \code{NaN}) in any model
 variable, response included, are dropped, as \code{\link[stats:na.omit]{stats::na.omit()}} drops
@@ -337,9 +348,10 @@ level for missing values (\code{\link[=addNA]{addNA()}}) is an error. With \code
 refused instead. \code{summary(D)} shows, for each term, whether SQL computes
 it, and \code{summary(D, sql = TRUE)} the generated SQL.
 
-A term whose factors have more than about eight million combined
-level-column cells is refused; for a factor with many levels, use a
-grouping instead (see \code{\link[=design_groups]{design_groups()}}).
+Remote products use the contrast of each factor separately. The fallback
+for a prototype without term metadata needs a full grid and refuses
+more than about eight million level-column cells per term. For a factor
+with many levels, consider grouping (see \code{\link[=design_groups]{design_groups()}}).
 }
 
 \examples{

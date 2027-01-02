@@ -1,8 +1,7 @@
-"""Random blocks of design_fuse() against the same code outside of a block.
+"""Random structured and dense products with the same shared operands.
 
-Products of two designs (one of them a changed copy of the other) with vectors of narrow integers, booleans and floats,
-which share their weights and operands so that the planner of the core has passes to choose. A block that does not end is
-a failure (time limit). ``XTX_TESTS=full`` runs more seeds, ``XTX_SEEDS=1000:3000`` those that you choose.
+Include narrow integers, booleans, changed copies, invalid inputs, and a timeout.
+Use XTX_TESTS=full or XTX_SEEDS=1000:3000 to extend the seed range.
 """
 
 import _thread
@@ -100,7 +99,7 @@ def random_block(seed):
         if new:
             k += 1
             lines.append(f"v{k} = {new}")
-    # What nothing reads does not run in a block, where its error is not one: every vector is read.
+    # Include each computed vector among the inputs or the outputs.
     for v in (f"v{i}" for i in range(1, k + 1)):
         made = max((i for i, line in enumerate(lines) if line.startswith(f"{v} = ")), default=None)
         if made is not None and not any(re.search(rf"= .*\b{v}\b", line) for line in lines[made + 1:]):
@@ -110,7 +109,7 @@ def random_block(seed):
     return "\n".join([*lines, f"results = [{', '.join(out)}]"]), env
 
 
-def value(code, env, block, limit=20.):
+def value(code, env, dense, limit=20.):
     """The results of the code, or its error. It has `limit` seconds."""
     late = threading.Event()
 
@@ -123,15 +122,11 @@ def value(code, env, block, limit=20.):
     try:
         with warnings.catch_warnings(), np.errstate(all="ignore"):
             warnings.simplefilter("ignore")
-            if not block:
-                env = env | {"inp": lambda x: x}
-                exec(code, env)
-                return env["results"]
-            with XtX.design_fuse() as out:
-                env = env | {"inp": out.input}
-                exec(code, env)
-                out.output(**{f"r{i}": x for i, x in enumerate(env["results"])})
-            return [out[f"r{i}"] for i in range(len(env["results"]))]
+            env = env | {"inp": np.copy}
+            if dense:
+                env.update({k: XtX.from_array(np.asarray(env[k])) for k in ("X", "X2")})
+            exec(code, env)
+            return env["results"]
     except KeyboardInterrupt:
         if not late.is_set():
             raise
@@ -152,7 +147,7 @@ def same(got, want):
 
 
 @pytest.mark.parametrize("chunk", range(CHUNKS))
-def test_block_is_the_same_as_outside(chunk):
+def test_products_match_dense_storage(chunk):
     errors = 0
     todo = seeds(500, 20000)[chunk::CHUNKS]
     for seed in todo:
@@ -164,5 +159,5 @@ def test_block_is_the_same_as_outside(chunk):
             ok = isinstance(got, Exception)  # (perhaps that of another operation)
         else:
             ok = not isinstance(got, Exception) and all(map(same, got, want))
-        assert ok, f"random_block({seed}):\n{code}\n{got!r}\noutside of a block: {want!r}"
+        assert ok, f"random_block({seed}):\n{code}\n{got!r}\noriginal design: {want!r}"
     assert errors <= len(todo) / 2  # (enough blocks have a value)

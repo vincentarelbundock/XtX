@@ -22,6 +22,9 @@ def unwrap(x: Any) -> Any:
 def floats(x: Any, what: str = "The operand") -> np.ndarray:
     """An operand in float64, with NaN for a masked value. What is not a real number is refused: NumPy would drop
     imaginary parts, read numbers in text and count the days of dates."""
+    # Array subclasses can carry masks, labels or conversion rules.
+    if type(x) is np.ndarray and x.dtype == np.float64:
+        return x
     from ._remote_columns import RemoteColumn
 
     if isinstance(x, RemoteColumn):
@@ -31,7 +34,12 @@ def floats(x: Any, what: str = "The operand") -> np.ndarray:
         raise ValueError(f"{what} must hold real numbers, not the string {x!r}. `D.column({x!r})` gives a variable of the "
                          "data of a design.")
     a = x.to_numpy() if hasattr(x, "to_numpy") else x
-    mask, a = np.ma.getmask(a), np.asarray(a)
+    mask = np.ma.getmask(a) if np.ma.isMaskedArray(a) else np.ma.nomask
+    a = np.asarray(a)
+    if mask is not np.ma.nomask and a.dtype.kind in "biufO":
+        # The hidden payload may itself be unconvertible or out of range.
+        a = a.copy()
+        a[mask] = 0
     if a.dtype.kind == "O" and a.ndim:  # (text, decimals and missing values of data frames)
         bad = next((type(v).__name__ for v in a.flat if not isinstance(v, (Real, Decimal, np.bool_, type(None)))), None)
     else:

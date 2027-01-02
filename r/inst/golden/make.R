@@ -1,10 +1,6 @@
-## Regenerates the golden fixtures: run from anywhere with
-##   Rscript inst/golden/make.R   (from r/, XtX installed)
-## See README.md. The data and every expected result are written as hex
-## floats (sprintf("%a")), so they are exact and need no extra dependency.
-
-library(XtX)
-XtX:::design_threads(1)
+## Run Rscript inst/golden/make.R from r/. Keep these references
+## independent of both XtX bindings. The caller needs only base R.
+options(xtx.threads = 1L)
 
 here <- local({
     a <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
@@ -12,8 +8,8 @@ here <- local({
 })
 
 ## The cases: formulas whose model matrix is identical under R's
-## model.matrix() and formulaic's model_matrix() (checked below when
-## Python's formulaic is available; see README.md for the dropped ones).
+## model.matrix() and Formulaic's model_matrix(). Python verifies that
+## the two constructions agree on the inputs to every reduction.
 cases <- c(
     numerics = "y ~ x + z",
     numerics_nocpt = "y ~ 0 + x + z",
@@ -61,10 +57,7 @@ put <- function(case, key, m) {
 writeLines(sprintf("%s\t%s", names(cases), cases), file.path(here, "cases.txt"))
 
 for (nm in names(cases)) {
-    D <- design_matrix(as.formula(cases[[nm]]), d)
-    ## the check that makes the case admissible: R's own matrix
     M <- model.matrix(as.formula(cases[[nm]]), d)
-    stopifnot(identical(matrix(as.matrix(D), nrow(M)), matrix(M, nrow(M))))
     p <- ncol(M)
     b <- rnorm(p)
     A <- matrix(rnorm(p * p), p)
@@ -72,20 +65,17 @@ for (nm in names(cases)) {
     put(nm, "X", M)
     put(nm, "b", b)
     put(nm, "V", V)
-    put(nm, "xtx", crossprod(D))
-    put(nm, "xty", crossprod(D, d$y))
-    put(nm, "xb", D %*% b)
-    put(nm, "quad", XtX:::quadratic_diagonal(D, V))
-    put(nm, "colsums", colSums(D))
-    put(nm, "gsum", design_statistic(D, "sum", by = d$by))
+    put(nm, "xtx", crossprod(M))
+    put(nm, "xty", crossprod(M, d$y))
+    put(nm, "xb", M %*% b)
+    put(nm, "quad", rowSums((M %*% V) * M))
+    put(nm, "colsums", colSums(M))
+    put(nm, "gsum", rowsum(M, d$by))
     for (wn in c("", "w_")) {
-        w <- if (wn == "w_") d$w else NULL
-        ## (the Gram matrix of [X y], from which design_fuse() can read both)
-        mo <- XtX:::xtx_gram_xty(D, d$y, w)
-        if (is.null(mo)) mo <- list(xtx = crossprod(D, weights = w), xty = crossprod(D, if (is.null(w)) d$y else w * d$y))
-        put(nm, paste0(wn, "mo_xtx"), mo$xtx)
-        put(nm, paste0(wn, "mo_xty"), mo$xty)
-        put(nm, paste0(wn, "mo_yty"), if (is.null(w)) sum(d$y * d$y) else sum(w * d$y * d$y))
+        w <- if (wn == "w_") d$w else 1
+        put(nm, paste0(wn, "mo_xtx"), crossprod(M, w * M))
+        put(nm, paste0(wn, "mo_xty"), crossprod(M, w * d$y))
+        put(nm, paste0(wn, "mo_yty"), sum(w * d$y * d$y))
     }
 }
 writeLines(out, file.path(here, "results.txt"))

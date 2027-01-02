@@ -73,17 +73,44 @@ xtx_is_rowwise <- function(y, D) {
     if (is.null(dim(y))) length(y) == nrow(D) else identical(as.numeric(dim(y)), as.numeric(dim(D)))
 }
 
-## `D - Z` and `Z - D` (or `+`), a design and columns: columns, or NULL when
-## the operands are something else.
+## A group lookup can return one divisor per entry. A single column
+## still scales the rows of a structured design.
+xtx_matrix_divisor <- function(x, y) {
+    if (!xtx_is_any_design(x)) return(FALSE)
+    if (xtx_is_remote(x)) {
+        if (!xtx_is_column(y) || xtx_ncols(y) <= 1L) return(FALSE)
+        width <- if (xtx_is_sub(x)) length(xtx_sub_cols(x)) else x$p
+        if (xtx_ncols(y) != width) stop("non-conformable arguments", call. = FALSE)
+        return(TRUE)
+    }
+    is.matrix(y) && ncol(y) > 1L && xtx_is_rowwise(y, x)
+}
+
+## A design and columns, in either order. A selection from cbind() can
+## have the same columns as a design whose parent layout differs.
 xtx_ops_columns <- function(op, e1, e2) {
     d1 <- xtx_is_any_design(e1)
-    if (d1 == xtx_is_any_design(e2)) {
-        return(NULL)
+    d2 <- xtx_is_any_design(e2)
+    f <- get(op, envir = baseenv())
+    if (d1 && d2) {
+        if (xtx_is_remote(e1) || xtx_is_remote(e2) ||
+            is.null(colnames(e1)) || !identical(colnames(e1), colnames(e2))) return(NULL)
+        ## Matching selections on compatible parents can combine the
+        ## parents directly in Ops.xtx_sub(). Otherwise add or subtract
+        ## only the selected entries before applying any later scale.
+        if (xtx_is_sub(e1) && xtx_is_sub(e2) &&
+            identical(xtx_sub_cols(e1), xtx_sub_cols(e2)) &&
+            identical(colnames(xtx_sub_of(e1)), colnames(xtx_sub_of(e2)))) return(NULL)
+        return(xtx_dense_columns(f(xtx_design_columns(e1), xtx_design_columns(e2)), list(e1, e2)))
     }
+    if (!d1 && !d2) return(NULL)
     if (!xtx_is_rowwise(if (d1) e2 else e1, if (d1) e1 else e2)) {
         return(NULL)
     }
-    f <- get(op, envir = baseenv())
+    if (op == "-" && d1 && xtx_is_column(e2)) {
+        out <- xtx_group_center(e1, e2)
+        if (!is.null(out)) return(out)
+    }
     if (d1) f(xtx_design_columns(e1), e2) else f(e1, xtx_design_columns(e2))
 }
 
@@ -102,6 +129,118 @@ xtx_cbind_designs <- function(ds) {
     lapply(ds, xtx_design_columns)
 }
 
+## Combining columns preserves the row views of all local operands.
+## Ordinary columns contribute values by position and carry no identity.
+xtx_dense_columns <- function(values, designs) {
+    xtx_dense_design(values, alignment = xtx_bound_views(designs))
+}
+
+## Turn the local part of cbind() into the same descriptors as direct
+## construction. Subsets can split an input term. Their positions and
+## labels keep the order chosen by the caller, including repetitions.
+xtx_bound_design_terms <- function(x) {
+    cols <- if (xtx_is_sub(x)) xtx_sub_cols(x)
+    base <- xtx_unsub(x)
+    if (!is.null(base$design2)) {
+        ## A sum of two products must finish before the next operation.
+        ## Only this operand needs to supply new numeric columns.
+        return(xtx_bound_numeric(xtx_design_columns(x), nrow(x)))
+    }
+    d <- base[["design"]] %||% base
+    if (identical(d$path, "dense")) {
+        m <- d$dense
+        if (!is.null(cols)) m <- m[, cols, drop = FALSE]
+        terms <- xtx_bound_numeric(m, nrow(d))
+    } else {
+        s <- xtx_layout(d)
+        vars <- xtx_vars(d)
+        ptr <- xtx_frame_owner(d)
+        part <- function(r) {
+            j <- s$schema$slot[r] + 1L
+            map <- if (s$nlevs[j]) {
+                if (s$schema$selector[r] == 1L) s$contr1[[j]] else s$contr2[[j]]
+            }
+            xtx_block_part(.subset2(vars, j), map, list(ptr, j), attr(vars, "names")[[j]] %||% "")
+        }
+        term <- function(i) {
+            if (!i) return(list())
+            k <- s$schema$offset[i]
+            lapply(k + seq_len(s$schema$offset[i + 1L] - k), part)
+        }
+        if (is.null(cols)) {
+            terms <- lapply(c(if (s$intercept) 0L, which(s$count > 0L)), term)
+        } else {
+            runs <- rle(s$assign[cols])
+            starts <- cumsum(c(0L, s$intercept, s$count))
+            picks <- split(cols, rep.int(seq_along(runs$lengths), runs$lengths))
+            rectangles <- Map(function(i, j) xtx_block_select(term(i), j - starts[i + 1L]), runs$values, picks)
+            terms <- unlist(rectangles, recursive = FALSE, use.names = FALSE)
+        }
+    }
+    if (!is.null(base$scale)) {
+        ## Preserve each rounded multiplication after the original term.
+        scales <- lapply(xtx_scales(base$scale), function(s) xtx_block_part(xtx_row_vector(s, nrow(d))))
+        terms <- lapply(terms, function(t) c(t, scales))
+    }
+    terms
+}
+
+xtx_bound_numeric <- function(x, n) {
+    if (is.null(dim(x))) {
+        if (length(x) == 1L) {
+            if (isTRUE(x == 1)) return(list(list()))
+            x <- rep_len(x, n)
+        }
+    } else if (!ncol(x)) return(list())
+    if (is.logical(x)) storage.mode(x) <- "integer"
+    list(list(xtx_block_part(x)))
+}
+
+xtx_bound_views <- function(designs) {
+    views <- lapply(designs, function(d) xtx_group_views(xtx_unsub(d)))
+    xtx_row_views(unlist(views, recursive = FALSE, use.names = FALSE))
+}
+
+xtx_bind_local <- function(args, design, n) {
+    ## Leave S3 objects with their own cbind methods and input consisting
+    ## entirely of dense columns on the host route.
+    if (!all(vapply(args[!design], function(x)
+        !is.object(x) && (is.numeric(x) || is.logical(x)) && (is.null(dim(x)) || is.matrix(x)), NA)))
+        return(NULL)
+    structured <- vapply(args[design], function(x) {
+        d <- xtx_unsub(x)
+        is.null(d$design2) && is.null((d[["design"]] %||% d)$dense)
+    }, NA)
+    if (!any(structured)) return(NULL)
+
+    ## Use base R's naming rules on a single row. Matrix row names take
+    ## precedence over the names of individual vectors.
+    headers <- lapply(args, function(x) {
+        if (is.null(dim(x))) 0 else matrix(0, 1L, ncol(x), dimnames = list(NULL, colnames(x)))
+    })
+    cn <- colnames(do.call(base::cbind, headers))
+    if (is.null(cn)) return(NULL)
+    rn <- vn <- NULL
+    terms <- vector("list", length(args))
+    for (i in seq_along(args)) {
+        x <- args[[i]]
+        if (design[i]) {
+            if (is.null(rn)) {
+                d <- xtx_unsub(x)
+                d <- d[["design"]] %||% d
+                rn <- if (is.null(d$dense)) xtx_row_names(xtx_vars(d)) else rownames(d$dense)
+            }
+            terms[i] <- list(xtx_bound_design_terms(x))
+        } else {
+            if (is.null(rn) && is.matrix(x)) rn <- rownames(x)
+            if (is.null(vn) && is.null(dim(x)) && length(x) == n) vn <- names(x)
+            terms[i] <- list(xtx_bound_numeric(x, n))
+        }
+    }
+    xtx_block_design(unlist(terms, recursive = FALSE, use.names = FALSE), cn, n, rn %||% vn,
+                     xtx_bound_views(args[design]))
+}
+
 ## cbind() of designs and columns: the same function for each class, as R
 ## asks of the methods of cbind() for arguments of several classes.
 xtx_cbind <- function(..., deparse.level = 1) {
@@ -112,10 +251,6 @@ xtx_cbind <- function(..., deparse.level = 1) {
         ex <- as.list(substitute(list(...)))[-1L]
         sym <- vapply(ex, is.symbol, NA)
         if (length(ex) == length(args)) nm[sym & nm == ""] <- vapply(ex[sym & nm == ""], as.character, "")
-    }
-    if (!is.null(xtx_graph_context$current) && any(vapply(args, xtx_graph_node, NA))) {
-        names(args) <- nm
-        return(xtx_defer("cbind", c(args, list(deparse.level = 0L))))
     }
     keep <- !vapply(args, is.null, NA)
     args <- args[keep]
@@ -133,7 +268,7 @@ xtx_cbind <- function(..., deparse.level = 1) {
     if (any(remote) && any(design & !remote)) {
         stop("cbind() needs designs and columns that are all in memory, or all of one remote design.", call. = FALSE)
     }
-    args[design] <- xtx_cbind_designs(args[design])
+    designs <- args[design]
     if (!any(design | remote)) {
         names(args) <- nm
         return(do.call(cbind, args))
@@ -145,8 +280,17 @@ xtx_cbind <- function(..., deparse.level = 1) {
         if (any(bad)) {
             stop(sprintf("The columns to bind must have %d rows, as the design.", n), call. = FALSE)
         }
-        return(do.call(cbind, args))
+        structured <- xtx_bind_local(args, design, n)
+        if (!is.null(structured)) return(structured)
+        args[design] <- xtx_cbind_designs(designs)
+        ## Keep design dispatch. The base primitive otherwise interprets a
+        ## named weight vector as the second matrix of the product.
+        out <- do.call(cbind, args)
+        if (!is.matrix(out) || is.object(out) || !(is.numeric(out) || is.logical(out))) return(out)
+        if (!is.double(out)) storage.mode(out) <- "double"
+        return(xtx_dense_columns(out, designs))
     }
+    args[design] <- xtx_cbind_designs(designs)
     for (i in seq_along(args)) {
         xtx_col_check(args[[i]], sprintf("..%d", i))
     }
@@ -189,9 +333,6 @@ xtx_rbind <- function(..., deparse.level = 1) {
         if (length(ex) == length(args)) nm[sym & nm == ""] <- vapply(ex[sym & nm == ""], as.character, "")
     }
     names(args) <- nm
-    if (!is.null(xtx_graph_context$current) && any(vapply(args, xtx_graph_node, NA))) {
-        return(xtx_defer("rbind", c(args, list(deparse.level = 0L))))
-    }
     if (any(vapply(args, function(a) xtx_is_column(a) || xtx_is_remote(a), NA))) {
         stop("The rows of remote data stay in the database: make a view of both tables, and one design of it.", call. = FALSE)
     }
@@ -221,9 +362,6 @@ rbind.xtx_groups <- xtx_rbind
 
 #' @export
 rbind.xtx_group_stat <- xtx_rbind
-
-#' @export
-rbind.xtx_graph_node <- xtx_rbind
 
 ## Which values of a design are missing: those of its matrix.
 #' @rdname design_methods
@@ -300,8 +438,9 @@ xtx_column_products <- function(x, y = NULL) {
     sql <- unclass(z)$sql
     m <- if (!is.null(y)) length(sql) - k
     fr <- unclass(z)$frame
-    if (length(xtx_graph_context$counts) && !length(xtx_frame_root(fr)$carried)) {
-        fr$nodes <- lapply(xtx_frame_nodes(fr), function(nd) nd$scalar_count %||% nd)
+    if (!length(xtx_frame_root(fr)$carried)) {
+        nodes <- lapply(xtx_frame_nodes(fr), function(nd) nd$scalar_count %||% nd)
+        fr <- xtx_frame_set(fr, xtx_frame_root(fr), nodes)
     }
     fr <- xtx_frame_ready(fr, sql, prune = TRUE)
     counts <- unname(Filter(function(nd) !is.null(nd$count_cache), xtx_frame_nodes(fr)))
@@ -328,21 +467,7 @@ xtx_column_products <- function(x, y = NULL) {
 #' @rdname design_methods
 #' @method crossprod xtx_column
 #' @export
-crossprod.xtx_column <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
-    }
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        if (!is.null(a$weights) || !is.null(a$by)) {
-            stop(
-                "`crossprod()` of remote columns takes only `x` and `y`: for weights, `crossprod(x, w * y)`.",
-                call. = FALSE
-            )
-        }
-        x <- a$x
-        y <- a$y
-    }
+crossprod.xtx_column <- xtx_crossprod_method(function(x, y) {
     if (!xtx_is_column(x) || !(is.null(y) || xtx_is_column(y))) {
         stop(
             "`crossprod(x, y)` of remote columns needs `y` to be columns of the same design, not a vector in memory.",
@@ -351,14 +476,11 @@ crossprod.xtx_column <- function(x, y = NULL, ...) {
     }
     xtx_column_valid(x)
     xtx_column_products(x, y)
-}
+}, columns = TRUE)
 
 #' @rdname design_methods
 #' @export
 `%*%.xtx_column` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!xtx_is_column(x) || !is.numeric(y) || is.object(y)) {
         stop(
             "Only `x %*% b`, `b` a numeric vector or matrix, and `crossprod(x, y)` multiply remote columns.",
@@ -395,15 +517,7 @@ t.xtx_column <- function(x) structure(list(design = x), class = "xtx_t")
 
 #' @method tcrossprod xtx_column
 #' @export
-tcrossprod.xtx_column <- function(x, y = NULL, ...) {
-    if (is.null(y)) {
-        stop("`tcrossprod(x)` would be an n x n matrix: `crossprod(x)` is t(x) %*% x.", call. = FALSE)
-    }
-    if (is.numeric(y) && !is.matrix(y)) {
-        y <- matrix(y, ncol = 1L)
-    }
-    x %*% t(y)
-}
+tcrossprod.xtx_column <- tcrossprod.xtx_matrix
 
 ## ---- sums ----
 
@@ -411,34 +525,16 @@ methods::setOldClass("xtx_column")
 
 #' @rdname design_methods
 #' @export
-setMethod("colSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_stat_columns(x, "sum")
-})
+setMethod("colSums", "xtx_column", xtx_summary_method("colSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("colMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_stat_columns(x, "mean")
-})
+setMethod("colMeans", "xtx_column", xtx_summary_method("colMeans"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowSums", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_c_rowsums(x)
-})
+setMethod("rowSums", "xtx_column", xtx_summary_method("rowSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowMeans", "xtx_column", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_c_rowsums(x) / xtx_ncols(x)
-})
+setMethod("rowMeans", "xtx_column", xtx_summary_method("rowMeans"))

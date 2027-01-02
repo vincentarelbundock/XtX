@@ -1,0 +1,334 @@
+diff --git b/c/src/reduce.c a/c/src/reduce.c
+index 0d2f97e..b2204e9 100644
+--- b/c/src/reduce.c
++++ a/c/src/reduce.c
+@@ -670,13 +670,24 @@ static inline void add_cell(xtx_dot *dst, xtx_len k, const double *w, const doub
+     xtx_dot_input(dst+k,w,u,v,i);
+ }
+
+-/* Accelerate the explicit fma() residual where the CPU supports it.
+-   Both variants use the same dot product and the same reduction tree.
+-   No automatic contraction of the compensation steps is permitted. */
+-#if defined(__x86_64__) && defined(__GLIBC__) && defined(__GNUC__) && __GNUC__ >= 8
+-#define XTX_FMA_DISPATCH __attribute__((target_clones("fma","default")))
++/* Runtime FMA without relying on ELF indirect functions. The compiler
++   runtime caches CPU capabilities at startup. Select outside the hot
++   loop and share one arithmetic implementation across both versions. */
++#if defined(__x86_64__) && !defined(__FMA__) && defined(XTX_NO_CONTRACTION) && \
++    ((defined(__clang__) && __clang_major__ >= 12) || (defined(__GNUC__) && __GNUC__ >= 8))
++#define XTX_HAS_FMA() __builtin_cpu_supports("fma")
++#define XTX_FMA_KERNEL(name, args, call) \
++    static inline __attribute__((always_inline)) void name##_body args; \
++    static __attribute__((target("fma"))) void name##_fma args { name##_body call; } \
++    static void name args { if (XTX_HAS_FMA()) name##_fma call; else name##_body call; } \
++    static inline __attribute__((always_inline)) void name##_body args
+ #else
+-#define XTX_FMA_DISPATCH
++#if defined(__FMA__)
++#define XTX_HAS_FMA() 1
++#else
++#define XTX_HAS_FMA() 0
++#endif
++#define XTX_FMA_KERNEL(name, args, call) static void name args
+ #endif
+
+ /* Keep high sums, corrections and bounds contiguous across independent
+@@ -710,9 +721,9 @@ static inline void dot_lanes(xtx_dot *dst, const double *a, const double *b,
+     }
+ }
+
+-XTX_FMA_DISPATCH
+-static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
+-                          const double *c, ptrdiff_t n)
++XTX_FMA_KERNEL(xtx_dot_block, (xtx_dot *dst, const double *a, const double *b,
++                              const double *c, ptrdiff_t n),
++               (dst,a,b,c,n))
+ {
+     xtx_dot_operands(&a,&b,&c);
+     if (c) dot_lanes(dst,a,b,c,n);
+@@ -721,10 +732,10 @@ static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
+     else dot_lanes(dst,NULL,NULL,NULL,n);
+ }
+
+-XTX_FMA_DISPATCH
+-static void column_product(const row_panel *x, const row_panel *y,
+-                           const double *w, xtx_dot *sums, xtx_len first, int m,
+-                           const xtx_len *slots, xtx_partition by, xtx_len stride, int diagonal)
++XTX_FMA_KERNEL(column_product, (const row_panel *x, const row_panel *y,
++                                const double *w, xtx_dot *sums, xtx_len first, int m,
++                                const xtx_len *slots, xtx_partition by, xtx_len stride, int diagonal),
++               (x,y,w,sums,first,m,slots,by,stride,diagonal))
+ {
+     moment cell = first_moment(x,y,slots);
+     while (next_moment(&cell,x,y)) {
+@@ -792,8 +803,9 @@ static double exact_projection(const xtx_row_design *d, const row_column *column
+    when that estimate threatens half the significand (relative error
+    sqrt(epsilon)), or when products may have underflowed. This also
+    catches a nonfinite partial sum from finite inputs. */
+-static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_row_input *b,
+-                         xtx_len first, int m, double *restrict z, double *restrict magnitude)
++XTX_FMA_KERNEL(project_rows, (const xtx_row_design *d, const row_panel *x, const xtx_row_input *b,
++                              xtx_len first, int m, double *restrict z, double *restrict magnitude),
++               (d,x,b,first,m,z,magnitude))
+ {
+     int terms = x->columns ? x->active : d->p;
+     /* A leading intercept seeds both sums without clearing two panels.
+@@ -1105,14 +1117,24 @@ typedef struct {
+     int block, begin, limit;
+ } row_batch;
+
+-/* A grouped transpose owns one sum per group in each column.
+-   Row programs supply a chunk of weights. A direct column can use
+-   the same update over its entire length. */
+-XTX_FMA_DISPATCH
+-static void group_column(xtx_dot *cells, xtx_partition by, xtx_len at, int m,
+-                         const double *x, const double *w)
++/* Independent columns share the code and weight loads. The scratch
++   table is group-major so an update touches adjacent accumulators.
++   Keep the scalar traversal for tails, interruptions and software FMA. */
++enum { GROUP_LANES = 4 };
++XTX_FMA_KERNEL(group_column, (xtx_dot *cells, xtx_partition by, xtx_len at, int m,
++                              const double *x, const double *w, int width),
++               (cells,by,at,m,x,w,width))
+ {
+-    for (int i = 0; i < m; i++) add_cell(cells,0,x,w,NULL,i,by,at+i,1);
++    if (width == 1) {
++        for (int i = 0; i < m; i++) add_cell(cells,0,x,w,NULL,i,by,at+i,1);
++        return;
++    }
++    for (int i = 0; i < m; i++) {
++        if (by.omit_zero && !by.codes[at+i]) continue;
++        xtx_dot *dst = cells+(xtx_len)GROUP_LANES*xtx_group_at(by,at+i);
++        for (int j = 0; j < GROUP_LANES; j++)
++            xtx_dot_input(dst+j,x+j*by.n,w,NULL,i);
++    }
+ }
+
+ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)
+@@ -1157,7 +1179,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
+                     const double *col = d->matrix+at+j*d->n;
+                     xtx_dot *cells = dst+(xtx_len)j*p->by.domain;
+                     if (p->by.codes) {
+-                        group_column(cells,p->by,at,m,col,ones ? NULL : w);
++                        group_column(cells,p->by,at,m,col,ones ? NULL : w,1);
+                     } else {
+                         xtx_dot_block(cells,ones ? NULL : w,col,p->diagonal ? col : NULL,m);
+                     }
+@@ -1507,6 +1529,7 @@ typedef struct {
+     xtx_dot *sums;
+     long double scale;
+     double *out;
++    int width;
+ } column_task;
+
+ /* Assign complete columns. A worker reuses one table for all of its
+@@ -1516,15 +1539,17 @@ static void group_columns(void *ctx, int t, xtx_len at, xtx_len end, int first,
+     (void)first; (void)last;
+     column_task *job = ctx;
+     xtx_len n = job->d->n, p = job->d->p, G = job->by.domain;
+-    xtx_dot *s = job->sums+t*G;
++    xtx_dot *s = job->sums+t*G*job->width;
+     while (at < end) {
+         xtx_len j = at/n, row = at%n;
+         int m = (int)(n-row < end-at ? n-row : end-at);
+-        if (row == 0) memset(s,0,(size_t)G*sizeof(*s));
+-        group_column(s,job->by,row,m,job->d->matrix+at,job->w ? job->w+row : NULL);
++        int width = !row && end-at >= job->width*n ? job->width : 1;
++        if (!row) memset(s,0,(size_t)G*width*sizeof(*s));
++        group_column(s,job->by,row,m,job->d->matrix+at,job->w ? job->w+row : NULL,width);
+         if (row+m == n) for (xtx_len g = 0; g < G; g++)
+-            job->out[j+p*g] = xtx_dot_value(s+g,job->scale);
+-        at += m;
++            for (int k = 0; k < width; k++)
++                job->out[j+k+p*g] = xtx_dot_value(s+g*width+k,job->scale);
++        at += (xtx_len)m*width;
+     }
+ }
+
+@@ -1564,7 +1589,10 @@ static int grouped_score(row_pass *p, const xtx_row_design *d, int root,
+         p->groups_checked = 1;
+     }
+     void *mark = xtx_mark();
+-    column_task job = {d,p->by,w,xtx_alloc(T*G,sizeof(xtx_dot)),p->error_scale,out};
++    /* Batch whole independent columns only within existing work and
++       scratch limits. Never reduce the worker count to make room. */
++    int width = XTX_HAS_FMA() && cap/T >= GROUP_LANES && d->p/T >= GROUP_LANES ? GROUP_LANES : 1;
++    column_task job = {d,p->by,w,xtx_alloc(T*G*width,sizeof(xtx_dot)),p->error_scale,out,width};
+     /* Include initialization and finalization, even for empty groups. */
+     xtx_reduce_batches(n*d->p,T,(int)n,1,1+2.*G/n,group_columns,&job);
+     xtx_release(mark);
+diff --git b/c/src/rows.c a/c/src/rows.c
+index 055412b..84841e0 100644
+--- b/c/src/rows.c
++++ a/c/src/rows.c
+@@ -1644,20 +1644,12 @@ static void quadratic(const xtx_jrows *parent, const int *rows, xtx_len n,
+             for (int f = 0; f < r->term[j].ncomp; f++)
+                 if (r->term[j].comp[f].isfac) dense = 0;
+     }
+-    /* Unscaled factor rows already have the requested layout. Use the
+-       same sparse reader and checked quadratic as the tiled executor. */
+-    int sparse = !dense && view.nd == 1 && !view.selection && !view.gather &&
+-                 !rows && !view.scale[0].count && !view.outer.count;
+     xtx_len width = 2*(xtx_len)p+1;
+     int block = dense ? xtx_block_rows(width,XTX_BLAS_PANEL) : 1;
+-    if (sparse) {
+-        xtx_len span = xtx_block_count(n,xtx_worker_count(threads,n));
+-        block = span < BLOCK ? (int)span : BLOCK;
+-    }
+     if (block > n) block = (int)n;
+     xtx_len blocks = xtx_block_count(n,block);
+     int T = xtx_worker_count(threads,blocks);
+-    scratch **workers = direct || sparse ? NULL : xtx_alloc(T,sizeof(*workers));
++    scratch **workers = direct ? NULL : xtx_alloc(T,sizeof(*workers));
+     if (workers) for (int t = 0; t < T; t++) workers[t] = xtx_jwork_new(&view);
+     int *index = direct ? NULL : xtx_alloc((size_t)T*p,sizeof(int));
+     double *value = direct ? NULL : xtx_alloc((size_t)T*p,sizeof(double));
+@@ -1672,11 +1664,6 @@ static void quadratic(const xtx_jrows *parent, const int *rows, xtx_len n,
+         int t = xtx_thread_id();
+         xtx_len first = b*block;
+         int m = n-first < block ? (int)(n-first) : block;
+-        if (sparse) {
+-            xtx_rows_quad_block(view.d[0],first,m,V,vmax,index+(xtx_len)t*p,
+-                                value+(xtx_len)t*p,out+first);
+-            continue;
+-        }
+         double *X = dense ? panel+t*size : NULL;
+         if (direct) {
+             for (int j = 0; j < p; j++) {
+diff --git b/python/src/XtX/_remote.py a/python/src/XtX/_remote.py
+index dc3f75f..51d5a41 100644
+--- b/python/src/XtX/_remote.py
++++ a/python/src/XtX/_remote.py
+@@ -1184,36 +1184,6 @@ def _included(include, types, duckdb):
+     return [_classify(name, types, duckdb, True) for name in include]
+
+
+-def _level_keys(expr, levels, observed, column_type):
+-    """Check the database keys before using them in equality tests or a join.
+-
+-    In particular an integer column compares 1 and '01' as equal. An invalid
+-    numeric literal would instead generate NULL and poison a sum contrast.
+-    """
+-    kind = _colkind(column_type)
+-    keys = []
+-    for x in levels:
+-        if kind == "int":
+-            if isinstance(x, (bool, np.bool_)) or not (
+-                isinstance(x, (int, np.integer))
+-                or (isinstance(x, (float, np.floating)) and x.is_integer())
+-            ):
+-                raise ValueError(f"Factor `{expr}` requires whole-number levels for an integer column.")
+-            key = str(int(x))
+-        elif kind == "bool":
+-            if not isinstance(x, (bool, np.bool_)):
+-                raise ValueError(f"Factor `{expr}` requires Boolean levels for a Boolean column.")
+-            key = str(x).lower()
+-        else:
+-            if not isinstance(x, str):
+-                raise ValueError(f"Factor `{expr}` requires string levels for a text column.")
+-            key = x
+-        keys.append(observed.get(x, key))
+-    if len(set(keys)) != len(keys):
+-        raise ValueError(f"Factor `{expr}` has distinct levels with the same database key.")
+-    return keys
+-
+-
+ def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
+     # the prototype: the columns of the categorical variables, every level of each (formulaic orders them);
+     # the numeric variables are not evaluated (their SQL is): F.design() gives them columns of ones
+@@ -1284,7 +1254,9 @@ def _layout(spec, variables, ys, _lhs, types, duckdb, select, filt, run):
+                 vals, txt = texts[v.col]
+                 tx = dict(zip(vals, txt))
+                 v.levels = list(c.levels)
+-                v.texts = _level_keys(v.expr, c.levels, tx, types[v.col]) if v.col in fixed else [tx[x] for x in c.levels]
++                v.texts = [tx[x] if x in tx else str(x) for x in c.levels]
++                if len(set(v.texts)) != len(v.texts):
++                    raise ValueError(f"Factor `{v.expr}` has distinct levels with the same database key.")
+     ids = {}
+     for pos, v in enumerate(order):
+         for var, ex in seen.items():
+diff --git b/r/R/remote.R a/r/R/remote.R
+index ca1c9e9..606e5b2 100644
+--- b/r/R/remote.R
++++ a/r/R/remote.R
+@@ -901,29 +901,6 @@ xtx_evaluated_expr <- function(f) {
+
+ xtx_evaluated_matrix <- function(names, ...) matrix(c(...), ncol = ...length(), dimnames = list(NULL, names))
+
+-## A numeric SQL key must identify exactly one declared factor level.
+-## For example, joining both "1" and "01" would duplicate observations.
+-## Accept R's scientific labels for whole doubles, and keep exact digit
+-## strings for BIGINT values that a double cannot distinguish.
+-xtx_check_numeric_levels <- function(levels, type, name) {
+-    if (!length(levels) || !type %in% c("integer", "double")) return(invisible(NULL))
+-    key <- as.character(levels)
+-    digits <- grepl("^(0|-?[1-9][0-9]*)$", key)
+-    if (type == "double" && any(!digits)) {
+-        other <- key[!digits]
+-        x <- suppressWarnings(as.numeric(other))
+-        canonical <- sprintf("%.0f", x)
+-        if (all(is.finite(x) & x == trunc(x)) && all(xtx_number_labels(canonical) == other)) {
+-            key[!digits] <- canonical
+-            digits[] <- TRUE
+-        }
+-    }
+-    if (!all(digits) || anyDuplicated(key)) {
+-        stop(sprintf("Factor `%s` requires distinct whole-number levels for a numeric column.", name), call. = FALSE)
+-    }
+-    invisible(NULL)
+-}
+-
+ ## Levels, columns, term structures.
+ xtx_remote_finish <- function(D, engine, learned = list()) {
+     sample <- D$prototype_rows
+@@ -946,9 +923,6 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
+         if (is.null(lv) && !is.null(D$plan$model)) {
+             xtx_stop_levels(v$name)
+         }
+-        if (!is.null(v$col) && !xtx_is_db(xtx_con(D)) && !identical(learned[[v$name]], lv)) {
+-            xtx_check_numeric_levels(lv, D$src$types[[v$col]], v$name)
+-        }
+         D$vars[[j]]$levels <- lv
+         ## No second DISTINCT when the plan kept exactly the levels just
+         ## read from these rows. Scoring new data still validates.
+diff --git b/r/R/remote_assemble.R a/r/R/remote_assemble.R
+index f100560..1b69a9a 100644
+--- b/r/R/remote_assemble.R
++++ a/r/R/remote_assemble.R
+@@ -43,7 +43,7 @@ xtx_sql_units <- function(D) {
+         off <- as.integer(cols[1L] - 1L)
+         cm <- D$sql_comps[[rs[1L]]]
+         ns <- if (is.null(cm)) NA_real_ else prod(as.numeric(cm$size[cm$kind == 1L]))
+-        if (!is.null(cm) && length(rs) == ns) {
++        if (!is.null(cm) && length(cm$kind) < 32L && length(rs) == ns) {
+             desc[[length(desc) + 1L]] <- list(off, length(cols), cm$kind, cm$var - 1L, cm$size, cm$fnc, cm$cm, NULL)
+             unit[rs] <- length(desc)
+             u[rs] <- seq_along(rs) - 1L
+diff --git b/r/R/remote_sql.R a/r/R/remote_sql.R
+index b75fd02..853e14c 100644
+--- b/r/R/remote_sql.R
++++ a/r/R/remote_sql.R
+@@ -284,16 +284,18 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
+             fnc = ifelse(isf, as.integer(nc), 1L),
+             cm = cm
+         )
+-        ## SQL already multiplies scalar numeric columns. They need no
+-        ## assembly slot. Check the remaining width against SMAXC once.
+-        keep <- isf | nc > 1L
+-        if (sum(keep) >= 32L) return(NULL)
+-        comps[[r]] <- lapply(comps[[r]], `[`, keep)
+         if (identical(D$na, "pass") && any(nc[!isf] > 1L)) {
+             col <- sum((as.numeric(part$u) - 1) * stride[!isf])
+             for (a in which(isf)) col <- as.vector(outer(col, (seq_len(nc[a]) - 1) * stride[a], `+`))
+             comps[[r]]$na_cols <- part$cols[col + 1]
+         }
++        ## SQL already multiplies scalar numeric columns. They take no
++        ## space in the part's column index and need no assembly slot.
++        if (length(ii) >= 32L) {
++            keep <- isf | nc > 1L
++            if (sum(keep) >= 32L) return(NULL)
++            comps[[r]][1:5] <- lapply(comps[[r]][1:5], `[`, keep)
++        }
+     }
+     comps
+ }

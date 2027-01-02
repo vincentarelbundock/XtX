@@ -1,0 +1,7 @@
+case	op	accepted_of_16	checked_ns_row	screen_retry_ns_row
+positive	sum	16	0.387	0.112
+positive	score	16	0.589	0.197
+centered	sum	16	0.447	0.112
+centered	score	16	0.666	0.229
+near_zero	sum	0	0.441	0.570
+near_zero	score	0	0.673	0.916

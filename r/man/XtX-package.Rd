@@ -6,17 +6,30 @@
 \alias{XtX-package}
 \title{XtX: Fast and Memory-Efficient Algebra on Model Matrices}
 \description{
-Builds model matrices that are identical, bit for bit, to those of
-\code{\link[stats:model.matrix]{stats::model.matrix()}}, faster, and offers algebra on the design
-without forming the dense matrix.
+XtX computes products and summaries without forming the dense model
+matrix. For supported formulas in memory, the entries of the dense
+matrix match \code{\link[stats:model.matrix]{stats::model.matrix()}} exactly. See \code{\link[=design_matrix]{design_matrix()}}.
 }
 \details{
-\code{\link[=design_matrix]{design_matrix()}} builds the design. \code{\link[=design_matrices]{design_matrices()}} aligns it
-with the response, weights and offset. \code{\link[=design_fuse]{design_fuse()}} shares work
-across products, predictions and reductions. Reusing a design with
-\code{\link[=gram_operator]{gram_operator()}} reuses its layout when weights change.
-For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
+\code{\link[=design_matrix]{design_matrix()}} builds a design from a formula. \code{\link[=design_matrices]{design_matrices()}}
+aligns it with the response, weights and offset. \code{\link[=design_blocks]{design_blocks()}}
+builds columns from numeric vectors, factor codes or \code{\link[=design_groups]{design_groups()}}.
+Both kinds of design support \link[=design_methods]{ordinary matrix operations}.
+
+\code{\link[=design_prepare]{design_prepare()}} shares work across products, predictions and
+reductions. Reusing a design with \code{\link[=gram_operator]{gram_operator()}} reuses its layout
+when weights change. For streamed data see \code{\link[=design_reduce]{design_reduce()}}.
 }
+\section{Numerical results}{
+
+With the same inputs and settings, checked local products and sums
+give repeatable results. A local prepared function gives the same
+value for an output requested alone or alongside other outputs.
+Different thread counts or kernels can change rounding while keeping
+the same accuracy target. See \link{design_methods} for grouped sums and
+database arithmetic.
+}
+
 \section{Options}{
 
 The options of the package, set with \code{\link[=options]{options()}} as in
@@ -27,14 +40,16 @@ or fewer in a container with a smaller CPU limit (Linux) unless
 \code{OMP_NUM_THREADS} is set; one thread during \verb{R CMD check}): the number of threads of
 the dense fill and of the kernels: an integer, \code{0} for all available
 threads, or a number strictly between 0 and 1 for that fraction of
-them (rounded up). The available threads are the processors, or
-\code{OMP_NUM_THREADS} when it is set,
-capped by the environment variable \code{OMP_THREAD_LIMIT}. Some packages
+them (rounded up). Availability follows the processor count reported by
+OpenMP. When \code{OMP_NUM_THREADS} is set, XtX uses the larger of
+that setting and the configured team size. \code{OMP_THREAD_LIMIT}
+caps both. Some packages
 (\code{mgcv::gam()}) put OpenMP on one thread for the rest of the session: the
 default follows, and a number given here does not. Without OpenMP,
 or in a forked process (a worker of \code{parallel::mclapply()}), one. A
 larger number is capped, and an invalid value is an error at the next
-operation. This is not the number of threads of the BLAS. While
+operation. Sibling hardware threads can share a core. In a restricted
+job, set the BLAS thread limit separately before starting R. While
 several threads of XtX split the rows, OpenBLAS and Apple's
 Accelerate (since macOS 15) are kept to one thread, then given back
 their threads. With one thread of XtX, they still use their own
@@ -42,10 +57,11 @@ threads for the numeric columns in products such as \code{crossprod()} and
 in \code{qr()}, which helps wide designs, but not in the variances of
 predictions (\code{\link[=quadratic_diagonal]{quadratic_diagonal()}}). To run everything on one thread, also set the
 environment variable \code{OMP_NUM_THREADS=1} or \code{OPENBLAS_NUM_THREADS=1}.
-\item \code{xtx.dedup} (default \code{"auto"}): whether the kernels compute once per
-group of rows whose inputs are identical: \code{"auto"} when the work saved
-certainly pays for hashing every row, \code{TRUE} always, \code{FALSE} never. See
-the section Repeated rows of \link{design_methods}.
+\item \code{xtx.dedup} controls reuse of identical rows. The default \code{"auto"}
+estimates the benefit for combinations of designs. Use \code{TRUE} to
+request grouping for full predictions and quadratic diagonals on
+structured designs, or \code{FALSE} to bypass it. See the section Repeated
+rows of \link{design_methods}.
 \item \code{xtx.structured} (default \code{TRUE}): \code{FALSE} turns off the
 column-structured kernels of the products with finite designs; the
 kernels that compute row by row are used instead.
@@ -56,19 +72,8 @@ argument \code{chunk_size} of \code{\link[=design_matrix]{design_matrix()}}.
 that \code{as.matrix()} and the conversion to a sparse matrix collect in
 memory without \code{force = TRUE}.
 \item \code{xtx.remote_compress_max} (default \code{1e6}): the most distinct rows that
-\code{design_fuse(compress = TRUE)} and \code{design_reduce(compress = TRUE)} may have.
+\code{design_reduce(compress = TRUE)} may have.
 }
-
-The dense fill and the row-wise kernels (\code{\%*\%}, \code{\link[=quadratic_diagonal]{quadratic_diagonal()}}) compute each row independently, so their results do
-not depend on the number of threads. One exception: the dense columns of
-\code{\link[=quadratic_diagonal]{quadratic_diagonal()}} go through the BLAS, and a BLAS that runs on
-several threads of its own (OpenBLAS built with OpenMP, for example) can
-change the last digits between one thread and several. Sums over rows
-(\code{crossprod()}, \code{colSums()} and \code{colMeans()}, with or without groups)
-split the rows into fixed blocks, one per thread, whose sums are added
-in a fixed order: results are identical for a given number of threads,
-and can differ in the last digits between numbers of threads. Small
-problems run on one thread.
 }
 
 \seealso{

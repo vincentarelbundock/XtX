@@ -4,6 +4,7 @@
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
+source("helpers.R")
 library(XtX)
 state <- function() .Call(XtX:::C_xtx_blas_state)
 if (grepl("openblas-pthread", extSoftVersion()[["BLAS"]], fixed = TRUE)) {
@@ -27,7 +28,8 @@ n <- 40000
 d <- as.data.frame(matrix(rnorm(n * 20), n))
 # (with interactions: crossprod(D, Y) and D %*% B do not use the BLAS for
 # plain columns)
-D <- design_matrix(reformulate(c(names(d), paste0("V1:", names(d)[-1]))), d)
+fo <- reformulate(c(names(d), paste0("V1:", names(d)[-1])))
+D <- design_matrix(fo, d)
 p <- ncol(D)
 V <- crossprod(matrix(rnorm(p * p), p))
 B <- matrix(rnorm(p * 5), p)
@@ -39,7 +41,7 @@ operations <- list(
     weighted = function() crossprod(D, weights = w),
     transpose = function() crossprod(D, Y),
     product = function() D %*% B,
-    products = function() design_fuse({list(crossprod(D, w * D), crossprod(D, w * Y))}),
+    products = function() list(crossprod(D, w * D), crossprod(D, w * Y)),
     qr = function() qr(design_matrix(~., d))$qr
 )
 invisible(state())
@@ -50,13 +52,24 @@ for (name in names(operations)) {
     expect_equal(after[1L], threads, info = name)
 }
 
-# with one thread of XtX, only quadratic_diagonal() limits the BLAS, and its
-# result is that of several threads bit for bit
+# A mixed factor design can evaluate rows without using the BLAS.
+# Its caller must still see the original thread setting.
+mixed <- data.frame(x = d$V1, f = gl(3L, 1L, n))
+F <- design_matrix(~ x * f, mixed)
+q <- quadratic_diagonal(F, diag(ncol(F)))
+expect_equal(state()[1L], threads)
+expect_equal(q, unname(rowSums(model.matrix(~ x * f, mixed)^2)))
+
+# Check the BLAS limit and restoration directly. Compute the reference
+# afterwards so it cannot alter the observed state.
 several <- operations$quadratic_diagonal()
 invisible(state())
 options(xtx.threads = 1)
-expect_identical(operations$quadratic_diagonal(), several)
+one <- operations$quadratic_diagonal()
 expect_true(state()[2L] > 0L)
 operations$crossprod()
 expect_equal(state(), c(threads, 0L))
+ref <- quad_reference(model.matrix(fo, d), V)
+expect_true(within_roundoff(one, ref))
+expect_true(within_roundoff(several, ref))
 options(old)

@@ -13,65 +13,62 @@ D <- design_matrix(~ x * f, con, table = "comp_test")
 y <- with(D, y)
 w <- with(D, w)
 z <- with(D, z)
-g <- design_groups(D, "g")
 X <- model.matrix(~ x * f, d)
 expect_equal(length(log$sql), 0L)
-out <- design_fuse({
-    A <- crossprod(D, w * D)
-    b <- crossprod(D, w * y)
-    beta <- solve(A, b)
-    e <- y - D %*% beta
-    S <- crossprod(g, (w * e) * D)
-    list(beta = beta, plain = crossprod(D), rss = sum(e^2), n = nrow(D),
-         rhs = crossprod(D, cbind(y, z)), yz = crossprod(y, z),
-         meat = crossprod(D, (w * e)^2 * D), cluster = crossprod(S),
-         other = crossprod(D, z), mixed = sum((e + z)^3 * w))
-}, compress = TRUE)
+a <- design_cells(D, y = y, z = z, yy = y * y, yz = y * z, w = w, wy = w * y,
+                  ww = w * w, wwy = w * w * y, wwyy = w * w * y * y,
+                  ws = w * (y + z), wss = w * (y + z)^2, wsss = w * (y + z)^3, by = "g")
 expect_equal(colnames(D), colnames(X))
 expect_equal(nrow(D), nrow(d))
 options(old)
 expect_equal(length(log$sql), 1L)
 expect_true(grepl("GROUP BY", log$sql[[1L]]))
+expect_identical(names(a), c("X", "n", "totals", "by"))
+expect_identical(names(a$totals), c("y", "z", "yy", "yz", "w", "wy", "ww", "wwy", "wwyy", "ws", "wss", "wsss"))
+expect_equal(nrow(a$X), nrow(unique(d[c("x", "f", "g")])))
+expect_identical(colnames(a$X), colnames(X))
+expect_true(is.double(a$n))
+expect_equal(sum(a$n), nrow(X))
+expect_equal(rowsum(a$X * a$n, a$by), rowsum(X, d$g))
+expect_equal(crossprod(a$X, a$X * a$n), crossprod(X))
+
+## Use only the returned table from here. The weighted products, residual
+## moments and clustered scores are all sums of known cell totals.
+A <- a$X
+m <- a$totals
+G <- crossprod(A, A * m$w)
+rhs <- crossprod(A, m$wy)
+b <- solve(G, rhs)
+eta <- drop(A %*% b)
+S <- rowsum(A * (m$wy - m$w * eta), a$by)
+rss <- sum(m$yy - 2 * eta * m$y + eta^2 * a$n)
+robust <- m$wwyy - 2 * eta * m$wwy + eta^2 * m$ww
+mixed <- sum(m$wsss - 3 * eta * m$wss + 3 * eta^2 * m$ws - eta^3 * m$w)
 beta <- solve(crossprod(X, d$w * X), crossprod(X, d$w * d$y))
 e <- d$y - drop(X %*% beta)
 scores <- rowsum((d$w * e) * X, d$g)
-expect_equal(out$beta, beta)
-expect_equal(out$n, 500)
-expect_equal(out$rhs, crossprod(X, with(d, cbind(y, z))))
-expect_equal(out$yz, crossprod(d$y, d$z))
-expect_equal(out$plain, crossprod(X))
-expect_equal(out$rss, sum(e^2))
-expect_equal(out$meat, crossprod(X, (d$w * e)^2 * X))
-expect_equal(out$cluster, crossprod(scores))
-expect_equal(out$other, crossprod(X, d$z))
-expect_equal(out$mixed, sum((e + d$z)^3 * d$w))
-expect_error(design_fuse({ y^2 }, compress = TRUE), "individual row")
-expect_error(design_fuse({ sum(y^0.5) }, compress = TRUE), "power")
-old <- options(xtx.remote_compress_max = 1)
-expect_error(design_fuse({ crossprod(D) }, compress = TRUE), "more cells")
-options(old)
-check <- design_fuse({
-    A <- crossprod(D, weights = "w")
-    report <- design_explain(A, analyze = TRUE)
-    list(A = A, report = report, b = crossprod(D, "y"))
-}, compress = TRUE)
-expect_equal(check$A, crossprod(X, d$w * X))
-expect_equal(check$b, crossprod(D, "y"))
-expect_true("block compression" %in% check$report$optimizations)
-expect_equal(nrow(check$report$statements), 1L)
-fit <- design_fuse({
-    R <- chol(crossprod(D, w * D))
-    rhs <- crossprod(D, w * y)
-    b <- solve(R, solve(t(R), rhs))
-    list(b = b, R = R, rss = sum((y - D %*% b)^2))
-}, compress = TRUE)
-expect_equal(fit$b, beta)
-expect_equal(fit$rss, sum(e^2))
-expect_equal(chol2inv(fit$R), unname(solve(crossprod(X, d$w * X))))
+expect_equal(b, beta)
+expect_equal(crossprod(A, cbind(y = m$y, z = m$z)), crossprod(X, with(d, cbind(y, z))))
+expect_equal(sum(m$yz), sum(d$y * d$z))
+expect_equal(rss, sum(e^2))
+expect_equal(crossprod(A, robust * A), crossprod(X, (d$w * e)^2 * X))
+expect_equal(crossprod(S), crossprod(scores))
+expect_equal(crossprod(A, m$z), crossprod(X, d$z))
+expect_equal(mixed, sum((e + d$z)^3 * d$w))
+expect_equal(G, crossprod(X, d$w * X))
+R <- chol(G)
+expect_equal(solve(R, solve(t(R), rhs)), beta)
+expect_equal(chol2inv(R), unname(solve(crossprod(X, d$w * X))))
 
+## No response or group is needed for a table of counts.
+counts <- design_cells(D)
+expect_null(counts$by)
+expect_identical(counts$totals, list())
+expect_equal(nrow(counts$X), nrow(unique(d[c("x", "f")])))
+expect_equal(crossprod(counts$X, counts$X * counts$n), crossprod(X))
 ## A fresh layout learns the levels of its columns in the same scan as the
 ## products. Preserve numeric factor ordering, exclude incomplete rows,
-## and reuse both the column layout and the count after the block.
+## and reuse both the column layout and the count after the scan.
 DBI::dbExecute(con, "CREATE OR REPLACE TABLE comp_levels AS
     SELECT i::DOUBLE y, i%5 AS x, (i%2 = 0) AS flag,
            CASE WHEN i%3=0 THEN 10 ELSE 2 END AS k,
@@ -86,13 +83,14 @@ for (formula in list(~ z * f + factor(k) + flag, ~ 0 + f + as.character(k) + z,
     old <- options(xtx.sql_log = log)
     D2 <- design_matrix(formula, con, table = "comp_levels")
     y2 <- with(D2, y)
-    ans <- design_fuse({ list(A = crossprod(D2), b = crossprod(D2, y2)) }, compress = TRUE)
+    ans <- design_cells(D2, y = y2)
     expect_equal(colnames(D2), colnames(ref))
     expect_equal(nrow(D2), nrow(ref))
     options(old)
     ## (factor(k) also has the values that occur only in incomplete rows)
     expect_equal(length(log$sql), 1L + any(all.names(formula) == "factor"))
-    expect_equal(ans$A, crossprod(ref))
-    expect_equal(ans$b, crossprod(ref, d2$y[complete.cases(d2)]))
+    expect_equal(crossprod(ans$X, ans$X * ans$n), crossprod(ref))
+    expect_equal(crossprod(ans$X, ans$totals$y), crossprod(ref, d2$y[complete.cases(d2)]))
     expect_null(D2$cache$cell_levels)
 }
+test_con_done(con)

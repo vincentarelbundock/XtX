@@ -5,7 +5,7 @@
 ## `D` is model.matrix() and `g` the matrix of indicators, or the expression after `~`. A route is a line of `scopes`
 ## (where the design comes from) and one of `routes` (another way to write the expression), and the test compares
 ## every operation with its oracle by every route: values, names, and the order of the groups. To add an operation, a
-## route, a use of a result in a block, a key or a design, add a line to its table.
+## route, a use of a result on a fresh design, a key or a design, add a line to its table.
 ##
 ## `unsupported` lists the errors by design. `known` lists the wrong answers of today: each is a bug to fix, not a
 ## difference that we accept. The test fails when a line of either list is no longer true, so that the lists only get
@@ -256,9 +256,9 @@ ops <- alist(
         beta <- solve(A, crossprod(D[, 1:2], y))
         sum((y - D[, 1:2] %*% beta)^2)
     },
-    design_fuse({
+    local({
         eta <- D %*% b
-        mu <- plogis(eta)
+        mu <- with(D, plogis(eta))
         v <- mu * (1 - mu)
         list(A = crossprod(D, v * D), b = crossprod(D, v * eta + (y - mu)))
     }) ~ {
@@ -266,10 +266,10 @@ ops <- alist(
         v <- dlogis(eta)
         list(A = crossprod(D, v * D), b = crossprod(D, v * eta + (y - plogis(eta))))
     },
-    design_fuse({
+    local({
         N <- crossprod(g, w * h)
-        d <- crossprod(g, w)
-        crossprod(N, N / d)
+        d <- as.numeric(as.matrix(crossprod(g, w)))
+        Matrix::crossprod(N, Matrix::Diagonal(x = 1 / d) %*% N)
     }) ~ unname(crossprod(crossprod(g, w * h) / sqrt(as.vector(crossprod(g, w)))))
 )
 
@@ -374,7 +374,6 @@ local(envir = in_base, {
     design_sweep <- function(x, stats, op = "-") sweep(x, 2L, stats, op)
     design_finite <- function(x) all(is.finite(x))
     with <- function(data, expr) eval(substitute(expr), parent.frame())
-    design_fuse <- function(...) if (is.null(names(substitute(list(...))))) ..1 else list(...)
 })
 
 ## ---------------------------------------------------------------------------
@@ -494,11 +493,9 @@ base_scope <- function(formula, data, trained, key, remote, missing) {
     e
 }
 
-## The names of a scope, for a new design. Those that need one are made at their first use: inside of a block, if it
-## is there.
+## A fresh design defers each binding until its first use.
 bind <- function(scope) {
     e <- list2env(scope$values, parent = globalenv())
-    e$guard <- guard
     e$D <- scope$new()
     from <- list2env(list(D = e$D, keys = e$keys, h = scope$second), parent = globalenv())
     later <- function(name, value) do.call(delayedAssign, list(name, value, from, e))
@@ -542,7 +539,7 @@ new_scope <- function(where, design, key) {
             if (by_name) list(name = key)
         )
     )
-    ## a design that all the operations share, with everything made outside of a block (qr() by the first that needs it)
+    ## a design that all the operations share, with everything made on an existing design (qr() by the first that needs it)
     scope$used <- bind(scope)
     for (name in setdiff(ls(scope$used), "q")) {
         tryCatch(get(name, scope$used), error = identity)
@@ -580,7 +577,7 @@ swap <- function(e, new, at) {
     e
 }
 grouping_as <- function(e, new) if (!is_block(e)) do.call(substitute, list(e, list(g = new)))
-is_block <- function(e) any(c("design_fuse", "function") %in% all.names(e))
+is_block <- function(e) any(c("local", "function") %in% all.names(e))
 ## the columns given to an operation as an operand: not those inside of an expression
 columns_as <- function(change, weights = change, least_squares = change) {
     one <- function(v, change) if (is.name(v) && as.character(v) %in% c("x", "y", "z", "w", "k")) change(v) else v
@@ -605,25 +602,13 @@ columns_as <- function(change, weights = change, least_squares = change) {
     }
 }
 named <- function(v) as.call(structure(list(quote(cbind), v), names = c("", as.character(v))))
-## a block with these steps, where `.(e)` is the operation
-block <- function(...) {
-    steps <- list(...)
-    function(e) {
-        if (!is_block(e)) {
-            call(
-                "design_fuse",
-                as.call(c(quote(`{`), lapply(steps, function(s) do.call(bquote, list(s, list(e = e))))))
-            )
-        }
-    }
-}
 beside <- function(other, after) {
     function(e) {
         if (!is_block(e)) {
             if (after) {
-                bquote(design_fuse(other = .(other), it = .(e)))
+                bquote(list(other = .(other), it = .(e)))
             } else {
-                bquote(design_fuse(it = .(e), other = .(other)))
+                bquote(list(it = .(e), other = .(other)))
             }
         }
     }
@@ -691,19 +676,9 @@ routes <- list(
     `columns of a design by name` = route(in_calls("[", function(e) {
         if (length(e) == 4L && is.call(e[[4L]])) swap(e, bquote(colnames(D)[.(e[[4L]])]), 4L)
     })),
-    ## a block
-    `in a block` = route(block(quote(.(e))), fresh = TRUE),
-    `in a block, computed there` = route(block(quote(v <- .(e)), quote(design_compute(v))), fresh = TRUE),
-    `in a block with crossprod(D)` = route(
-        block(quote(list(crossprod(D), .(e)))),
-        function(e) bquote(list(crossprod(D), .(e))),
-        fresh = TRUE
-    ),
-    ## (the products of least squares are computed together)
-    `in a block with crossprod(D) and crossprod(D, y)` = route(
-        block(quote(list(crossprod(D), crossprod(D, y), .(e)))),
-        function(e) bquote(list(crossprod(D), crossprod(D, y), .(e))),
-        fresh = TRUE
+    `on a fresh design` = route(identity, fresh = TRUE),
+    `with both least-squares products` = route(
+        function(e) bquote(list(crossprod(D), crossprod(D, y), .(e))), TRUE, fresh = TRUE
     )
 )
 ## next to another operation, before and after it
@@ -858,10 +833,10 @@ verdict <- function(got, want) {
 }
 
 ## ---------------------------------------------------------------------------
-## The uses of a result in a block
+## The uses of a result on a fresh design
 ## ---------------------------------------------------------------------------
 
-## `v` is the result in the block, and `v0` the same outside of a block.
+## `v` is the result on the fresh design, and `v0` the same on an existing design.
 uses <- expression(
     names(v),
     dimnames(v),
@@ -916,8 +891,7 @@ uses <- expression(
             last_one <- one
         }
         last_one
-    },
-    design_compute(v)
+    }
 )
 
 ## The operations with a grouping that go by every other way to write them, for every key and in every place: one of each
@@ -934,10 +908,10 @@ grouped <- expression(
     design_groups(D, keys, levels = g$levels)$codes,
     design_statistic(g, "min_size"),
     design_statistic(g, "min_size", by = h),
-    design_fuse({
+    local({
         N <- crossprod(g, w * h)
-        d <- crossprod(g, w)
-        crossprod(N, N / d)
+        d <- as.numeric(as.matrix(crossprod(g, w)))
+        Matrix::crossprod(N, Matrix::Diagonal(x = 1 / d) %*% N)
     })
 )
 
@@ -1011,7 +985,7 @@ unsupported <- list(
         "^\\{ A <- ",
         "alone",
         "^.*missing values, missing",
-        "Contains missing values"
+        "Contains missing values|Coefficients must be finite"
     )
 )
 known <- if (!is.null(con)) {
@@ -1076,7 +1050,7 @@ compare <- function(i, route, scope) {
     if (route == "alone") {
         return(note(i, route, scope, alone(i, scope)$problem))
     }
-    if (identical(code, e) || defined(e, scope) && !is.null(alone(i, scope)$problem)) {
+    if ((identical(code, e) && !r$fresh) || defined(e, scope) && !is.null(alone(i, scope)$problem)) {
         return()
     }
     want <- if (isTRUE(r$oracle)) {
@@ -1089,44 +1063,24 @@ compare <- function(i, route, scope) {
     got <- attempt(code, if (isTRUE(r$fresh)) bind(scope) else scope$used, scope$ids)
     note(i, route, scope, verdict(got, oracle(want, scope)))
 }
-## The uses of a result, all in one block, or one by one when the block stops
+## Test ordinary R consumers on the returned value, on a fresh design.
 use <- function(i, scope) {
     e <- sides[[i]][[1L]]
     if (is_block(e) || !defined(e, scope) || !is.null(alone(i, scope)$problem)) {
         return()
     }
     v <- alone(i, scope)$got$value
-    if (failed(attempt(routes[["in a block"]]$write(e), scope$used, scope$ids)) || NROW(v) == length(scope$ids)) {
+    fresh_result <- guard(eval(e, bind(scope)))
+    if (failed(fresh_result) || NROW(v) == length(scope$ids)) {
         return()
     }
     want <- lapply(uses, attempt, list2env(list(v = v, v0 = v), parent = globalenv()), scope$ids)
-    ## (a function that stops outside of a block too has nothing to compare)
+    ## (a function that stops on an existing design too has nothing to compare)
     asked <- which(!vapply(want, failed, NA))
-    env <- list2env(list(v0 = v), parent = scope$used)
-    ask <- function(some) {
-        guard(eval(
-            bquote(design_fuse({
-                v <- .(e)
-                .(as.call(c(quote(list), lapply(uses[some], function(use) bquote(guard(.(use)))))))
-            })),
-            env
-        ))
-    }
-    got <- ask(asked)
-    got <- if (!failed(got)) {
-        got$value
-    } else {
-        lapply(asked, function(j) {
-            one <- ask(j)
-            if (failed(one)) one else one$value[[1L]]
-        })
-    }
-    for (j in seq_along(asked)) {
-        one <- got[[j]]
-        if (!failed(one)) {
-            one$value <- guard(ordinary(one$value, scope$ids))$value
-        }
-        note(i, paste(label(uses[[asked[j]]]), "in a block"), scope, verdict(one, want[[asked[j]]]))
+    env <- list2env(list(v = fresh_result$value, v0 = v), parent = scope$used)
+    for (j in asked) {
+        got <- attempt(uses[[j]], env, scope$ids)
+        note(i, paste(label(uses[[j]]), "on a fresh design"), scope, verdict(got, want[[j]]))
     }
 }
 

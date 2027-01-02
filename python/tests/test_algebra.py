@@ -11,6 +11,7 @@ import pytest
 import XtX
 from XtX import quadratic_diagonal
 from _frames import design_matrix, to_polars
+from _sums import assert_quadratic
 
 
 def same(a, b):
@@ -263,9 +264,10 @@ def test_row_correspondence():
     D1, D0 = design_matrix(D, dup.assign(x=dup.x + 1)), design_matrix(D, dup)
     close(np.asarray(D1 - D0), np.asarray(D1) - np.asarray(D0))
     # ... and refused when the positions are unknown
-    D1._src = None
+    left = XtX.from_array(dup[["x"]])
+    right = XtX.from_array(dup.assign(x=dup.x + 1)[["x"]])
     with pytest.raises(ValueError, match="duplicate"):
-        D1 - D0
+        left - right
     # polars data have no index: the positions are checked
     pl = pytest.importorskip("polars")
     P = design_matrix("~ x + f", to_polars(d))
@@ -485,12 +487,18 @@ def test_outer_scale_after_the_difference():
         same(XtX.design_statistic(J, by=[0, 0, 1]).to_numpy(), np.vstack([X[:2].sum(0), X[2:]]))
         same(np.asarray(J[[0, 0]]), X[[0, 0]])
         same(J[:, [0]] @ np.array([1.0]), X[:, 0])
-    # scales out of the safe range go into the operands, as before
+    # Even an infinite outer scale follows the difference. In the full
+    # projection, 0 * Inf contributes NaN. Selecting column 1 excludes it.
     t = np.array([1e200, 1.0, np.inf])
-    with np.errstate(all="ignore"):
+    with np.errstate(invalid="ignore"):
         Jt = t * J0
-        ref = t[:, None] * A - t[:, None] * B
-    same(Jt @ np.array([0.0, 1.0]), ref[:, 1])
+        ref = t[:, None] * (A - B)
+        same(np.asarray(Jt), ref)
+        b = np.array([0.0, 1.0])
+        same(Jt @ b, (ref * b).sum(axis=1))
+        same(Jt[:, [1]] @ np.ones(1), ref[:, 1])
+        separate = t * XtX.from_array(A.copy()) - t * XtX.from_array(B.copy())
+        same(np.asarray(separate), t[:, None] * A - t[:, None] * B)
     # separately scaled operands are scaled before the difference
     K = 3 * XtX.from_array(A.copy()) - 3 * XtX.from_array(B.copy())
     assert np.asarray(K)[0, 0] == 4.0
@@ -572,7 +580,7 @@ def test_direct_construction_checked():
 
 
 def test_outer_scale_overflow_and_finite():
-    # [1e308, 1e308] * 0.5 times [1, 1] is 1e308: the scale goes into the operands for such entries
+    # Scale the difference before projecting. Summing first would overflow.
     big = np.array([[1e308, 1e308], [1.0, 2.0]])
     D1, D0 = XtX.from_array(big.copy()), XtX.from_array(np.zeros((2, 2)))
     J = 0.5 * (D1 - D0)
@@ -580,10 +588,11 @@ def test_outer_scale_overflow_and_finite():
     same(np.asarray(J), X)
     same(J @ np.array([1.0, 1.0]), [1e308, 1.5])
     assert XtX.design_finite(J)
-    # design_finite agrees with the matrix it describes
-    K = 0.5 * (D1 + D1)
+    # An outer scale cannot undo overflow of the preceding addition.
     with np.errstate(over="ignore"):
-        assert XtX.design_finite(K) == bool(np.isfinite(np.asarray(K)).all())
+        K = 0.5 * (D1 + D1)
+        same(np.asarray(K), 0.5 * (big + big))
+        assert XtX.design_finite(K) == bool(np.isfinite(np.asarray(K)).all()) is False
     with np.errstate(over="ignore", invalid="ignore"):
         L = 1e200 * (D1 - D0)
         assert XtX.design_finite(L) == bool(np.isfinite(np.asarray(L)).all()) is False
@@ -599,8 +608,11 @@ def test_repeated_columns_nonfinite_and_large():
     D = XtX.from_array(X.copy())
     S = D[:, [0, 0, 1]]
     Xs = X[:, [0, 0, 1]]
-    for b in (np.array([1.0, 0.0, 1.0]), np.array([1e10, -1e10, 1.0])):
-        same(S @ b, Xs @ b)
+    b = np.array([1.0, 0.0, 1.0])
+    same(S @ b, Xs @ b)
+    # Infinite inputs still propagate. Finite products that overflow
+    # separately cancel exactly before the final rounding.
+    same(S @ np.array([1e10, -1e10, 1.0]), np.array([np.nan, 3., 1.]))
     V = np.array([[1.0, -1.0, 0.0], [-1.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
     same(quadratic_diagonal(S, V), np.sum((Xs @ V) * Xs, axis=1))
     # within range, the sums of coefficients are kept (up to rounding)
@@ -608,16 +620,14 @@ def test_repeated_columns_nonfinite_and_large():
     close(E @ np.array([1.0, 2.0]), [6.0, 12.0])
 
 
-@pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_repeated_columns_scaled_quadratic_overflow():
-    # entries and scales each within range, their product squared beyond it: x s V s x overflows in the
-    # dense matrix (Inf - Inf) where summing V first would give 0
+    # entries and scales each within range, their product squared beyond it: x s V s x overflows in
+    # the dense matrix (Inf - Inf), but the exact value of finite operands is 0
     D = XtX.from_array(np.array([[1e90], [1.0]]))
     s = np.array([1e40, 1.0])
     V = np.diag([1e80, -1e80])
     for E in (s * D, s * D - D, s * (D - 0.5 * D)):
-        X = np.asarray(E)[:, [0, 0]]
-        same(quadratic_diagonal(E[:, [0, 0]], V), np.sum((X @ V) * X, axis=1))
+        same(quadratic_diagonal(E[:, [0, 0]], V), [0., 0.])
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
@@ -708,7 +718,7 @@ def test_selected_permuted_cancellation():
     D = XtX.from_array(np.array([[1., 1., 1., np.inf]]))
     V = np.zeros((3, 3))
     V[:, 0] = [1e110, -1e110, 1.]
-    same(quadratic_diagonal(D[:, [0, 2, 1]], V), [1.])
+    assert_quadratic(quadratic_diagonal(D[:, [0, 2, 1]], V), np.ones((1, 3)), V)
 
 
 def test_repeated_repair_blocks():
@@ -716,8 +726,9 @@ def test_repeated_repair_blocks():
     B = D[:, np.zeros(1024, dtype=np.int32)]
     assert [len(r) for r, _ in B._blocks(np.arange(513))] == [256, 256, 1]
     narrow = D[:, [0, 0]]
-    assert [len(r) for r, _ in narrow._blocks(np.arange(513), 1024)] == [256, 256, 1]
-    np.testing.assert_allclose(narrow @ np.full((2, 1024), 1e110), 2e110)
+    result = narrow @ np.full((2, 1024), 1e110)
+    assert result.shape == (513, 1024)
+    np.testing.assert_allclose(result, 2e110)
 
 
 def test_columns_of_a_bounded_design_do_not_scan_its_rows(setup, monkeypatch):

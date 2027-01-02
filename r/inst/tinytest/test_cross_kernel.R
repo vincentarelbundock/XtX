@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 set.seed(1882)
 
 # Products of two designs: the core chooses between the sums by cell of the
@@ -39,19 +40,36 @@ for (i in seq_along(designs)) {
 D <- designs[[3L]]
 expect_identical(unname(crossprod(D, w * D)), unname(t(crossprod(D, w * D))))
 
-# The core declines a table with many cells per row, extreme weights and
-# columns, and the row entries give the same product
-kernel <- XtX:::xtx_cross
-expect_false(is.null(kernel(designs[[1L]], designs[[3L]])))
-expect_null(kernel(designs[[11L]], designs[[12L]]))
-expect_null(kernel(1e200 * designs[[1L]], designs[[3L]]))
+# Extreme scales and columns still give the product in its original order.
+expect_true(near(crossprod(1e200 * designs[[1L]], w * D), 1e200 * dense[[1L]], w * dense[[3L]]))
 big <- design_matrix(~x, transform(d, x = 1e200 * x))
-expect_null(kernel(big, designs[[3L]]))
+expect_true(near(crossprod(s * big, w * D), s * as.matrix(big), w * dense[[3L]]))
+
+# Two finite scales fold into a single signed weight. Only a group keeps the unit.
+unit <- design_matrix(~ 0 + x, data.frame(x = rep(1, 3)))
+signed <- c(2^61, 2, -2^61)
+expect_true(within_contract(as.vector(crossprod(.5 * unit, signed * unit)), 1, 2^61, n = 3))
+expect_identical(as.vector(crossprod(.5 * unit, signed * unit, by = rep(1L, 3L))), 1)
+
+# The payload of a missing rectangular product can depend on operand order.
+M <- matrix(c(NA_real_, NaN, Inf, 2), nrow = 1L)
+W <- matrix(c(NaN, NA_real_, 0, 3, 1), nrow = 1L)
+X <- design_matrix(M)
+expect_identical(as.vector(crossprod(X, W)), as.vector(base::crossprod(M, W)))
+expect_identical(as.vector(crossprod(W, X)), as.vector(base::crossprod(W, M)))
+
+# Dense diagonals preserve R's missing payloads.
+M <- cbind(unit = rep(1, 3), missing = c(1, NA_real_, NaN), nan = c(1, NaN, 0))
+wdiag <- c(2^60, 1, -2^60)
+ref <- c(unit = 1, missing = sum(M[, 2] * (wdiag * M[, 2])), nan = NaN)
+expect_true(within_contract(gram_diagonal(M, wdiag), ref, 2^61, n = 3))
+expect_true(within_contract(gram_diagonal(design_matrix(M), wdiag), ref, 2^61, n = 3))
+expect_true(within_contract(unname(gram_diagonal(unit, wdiag)), 1, 2^61, n = 3))
+
 d$x[3L] <- NaN
 op <- options(na.action = "na.pass")
 bad <- design_matrix(~x, d)
 options(op)
-expect_null(kernel(bad, designs[[3L]]))
 expect_true(all(is.nan(crossprod(bad, designs[[3L]])["x", ])))
 
 # No rows, and rows that do not correspond
@@ -59,12 +77,3 @@ none <- crossprod(D[0L, ], designs[[5L]][0L, ])
 expect_equal(dim(none), c(ncol(D), ncol(designs[[5L]])))
 expect_true(all(none == 0))
 expect_error(crossprod(D, designs[[5L]][-1L, ]))
-
-# Sums by group: the core declines tables that are much larger than the sums
-fits <- function(D, G) .Call(XtX:::C_xtx_gsum_fits, D, G)
-expect_true(fits(D, 10L))
-expect_true(fits(design_matrix(~x, d), 2000000000L)) # (as large as the sums themselves)
-two <- as.data.frame(lapply(c(a = 1, b = 2, c = 3, e = 4), function(k) factor(rep_len(rep(1:2, each = k), n))))
-cells <- design_matrix(~ a * b * c * e, two)
-expect_true(fits(cells, 1000L))
-expect_false(fits(cells, 1000000L))

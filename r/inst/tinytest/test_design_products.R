@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 set.seed(910)
 n <- 17531L
@@ -22,7 +23,7 @@ for (x in list(as.matrix(D), design_matrix(~ x, d), design_matrix(~ f*x, d), D,
                 xty = crossprod(X, Y), yty = crossprod(Y), xtwx = crossprod(X, w*X),
                 diag_xtwx = diag(crossprod(X, w*X)), diag_xtx = diag(crossprod(X)),
                 xb = xb, diag_xvxt = q, eta = eta)
-    ans <- design_fuse({
+    ans <- local({
         pred <- x %*% b
         list(ytwy = crossprod(Y, w * Y), xtx = crossprod(x), xtwy = crossprod(x, w * Y),
              xty = crossprod(x, Y), yty = crossprod(Y), xtwx = crossprod(x, w * x),
@@ -33,25 +34,22 @@ for (x in list(as.matrix(D), design_matrix(~ x, d), design_matrix(~ f*x, d), D,
     ans$eta <- as.vector(ans$eta)
     expect_equal(ans, ref)
     # Request the diagonals without allocating either Gram.
-    small <- design_fuse({
-        list(xty = crossprod(x, Y), diag_xtx = gram_diagonal(x),
+    small <- list(xty = crossprod(x, Y), diag_xtx = gram_diagonal(x),
              diag_xtwx = gram_diagonal(x, w), xtwy = crossprod(x, w * Y))
-    })
     expect_equal(small, ref[names(small)])
 }
 
 D <- design_matrix(~ x + f, d)
-# A non-finite response must propagate as it does for the separate products.
+# Non-finite responses and weights propagate as in base R.
+X <- as.matrix(D)
 for (bad in c(NA, NaN, Inf, -Inf)) {
     y <- replace(d$x, 4, bad)
-    expect_equal(design_fuse({list(crossprod(D), crossprod(D, y))}),
-                 list(crossprod(D), crossprod(D, y)))
+    expect_equal(list(crossprod(D), crossprod(D, y)),
+                 list(crossprod(X), crossprod(X, y)))
     weights <- replace(w, 4, bad)
-    expect_equal(design_fuse({
-        list(crossprod(D, weights * D), crossprod(D, weights * Y), gram_diagonal(D, weights))
-    }), list(crossprod(D, weights * D), crossprod(D, weights * Y), gram_diagonal(D, weights)))
+    expect_equal(list(crossprod(D, weights * D), crossprod(D, weights * Y), gram_diagonal(D, weights)), list(crossprod(X, weights * X), crossprod(X, weights * Y), diag(crossprod(X, weights * X))))
 }
-expect_error(design_fuse({list(crossprod(D), crossprod(D, Y[-1, ]))}))
+expect_error(list(crossprod(D), crossprod(D, Y[-1, ])))
 
 # The covariance may be nonsymmetric. Reuse the same design across
 # changing coefficient vectors and check the original predictor order.
@@ -65,7 +63,7 @@ local({
         p <- ncol(X)
         V <- matrix(rnorm(p*p), p)
         for (b in list(rnorm(p), rnorm(p))) {
-            a <- design_fuse({
+            a <- local({
                 pred <- A %*% b
                 list(diag_xvxt = quadratic_diagonal(A, V), xb = pred, eta = pred + off)
             })
@@ -78,9 +76,12 @@ local({
     for (f in list(~ f*x, ~ x*f)) {
         A <- design_matrix(f, d)
         b <- c(1e16, -1e16, 1, 0)
-        pair <- design_fuse({list(xb = A %*% b, q = quadratic_diagonal(A, diag(4)))})
-        expect_identical(pair$xb, A %*% b)
-        expect_identical(pair$q, quadratic_diagonal(A, diag(4)))
+        V <- diag(4)
+        pair <- list(xb = A %*% b, q = quadratic_diagonal(A, V))
+        want <- if (colnames(A)[2L] == "x") c(0, 1) else c(1e16, 1)
+        mass <- as.vector(abs(as.matrix(A)) %*% abs(b))
+        expect_true(within_contract(as.vector(pair$xb), want, mass, 4))
+        expect_identical(as.vector(pair$q), as.vector(rowSums(as.matrix(A)^2)))
     }
 })
 
@@ -96,7 +97,7 @@ local({
     w <- c(1, -2, 0, 3, 0.5, 1)
     off <- c(1, 2, 3, 4, 5, 6) / 7
     request <- function(x, b, V, w, off) {
-        ans <- design_fuse({
+        ans <- local({
             pred <- x %*% b
             list(xb = pred, eta = pred + off, diag_xvxt = quadratic_diagonal(x, V),
                  diag_xtx = gram_diagonal(x), diag_xtwx = gram_diagonal(x, w))

@@ -1,5 +1,7 @@
 """design_reduce(): sums over batches from a function, Arrow, DuckDB and Parquet, and groups of identical rows."""
 
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -111,13 +113,11 @@ def test_loss_over_batches(source, data):
         from scipy.special import expit
 
         y, w = np.asarray(y), np.asarray(w)
-        with XtX.design_fuse() as out:
-            eta = X @ b
-            mu = expit(eta)
-            out.output(value=(w * (np.log1p(np.exp(eta)) - y * eta)).sum(),
-                       gradient=X.T @ (w * (mu - y)),
-                       hessian=X.crossprod(weights=w * mu * (1 - mu)))
-        return dict(out)
+        eta = X @ b
+        mu = expit(eta)
+        return dict(value=(w * (np.log1p(np.exp(eta)) - y * eta)).sum(),
+                    gradient=X.T @ (w * (mu - y)),
+                    hessian=X.crossprod(weights=w * mu * (1 - mu)))
 
     same(XtX.design_reduce(source, step, y, w), step(D, data["y"], data["w"]))
 
@@ -151,6 +151,44 @@ def test_compress(source, data):
     b = XtX.design_reduce(source, compress=True)
     assert b["result"] is None and b["sums"] == b["keys"] == {}
     np.testing.assert_array_equal(b["counts"], np.full(39, 20.0))
+
+
+def test_compress_batches_preserves_shared_encodings_and_numeric_order():
+    x = np.array([1., 2., 1., 2., 2., 2., 1., 2.])
+    d = pd.DataFrame(dict(g=pd.Categorical(list("aaaabbaa"), categories=list("abc")),
+                          h=list("uuuuvvuu"), x=x, z=3 - x), copy=False)
+    D = design_matrix("0 + g + h + g:h + x + z", d)
+    expected = np.asarray(D)[[0, 1, 4]]
+    batches = XtX.from_batches(D, reader(d, 4), n_chunks=2)
+    out = XtX.design_reduce(batches, compress=True)
+    x[:] = 0.
+    assert out["x"]._owns_storage()
+    np.testing.assert_array_equal(np.asarray(out["x"]), expected)
+    np.testing.assert_array_equal(out["counts"], [3, 3, 2])
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_compress_keeps_small_terms(seed):
+    """The sums survive large terms that cancel, in any order, within a batch and between batches."""
+    rng = np.random.default_rng(seed)
+    far = rng.normal(size=400) * 2.0**60
+    d = pd.DataFrame({"k": np.tile(np.arange(4.0), 300), "y": np.concatenate([far, rng.normal(size=400), -far])})
+    if seed:
+        d = d.iloc[rng.permutation(1200)].reset_index(drop=True)
+    want = [math.fsum(d["y"][d["k"] == k]) for k in d["k"].unique()]
+    D = design_matrix("~ k", d)
+    batches = XtX.from_batches(design_matrix("~ k", d[:7]), lambda i: d[7 * i:7 * i + 7], n_chunks=172)
+    for z in (XtX.design_reduce(D, y=d["y"], compress=True), XtX.design_reduce(batches, y="y", compress=True)):
+        assert z["counts"].tolist() == [300] * 4
+        np.testing.assert_allclose(z["sums"]["y"], want, rtol=0, atol=1e-9)  # (the terms: 2^60)
+
+
+def test_compress_sums_beside_moments_and_overflow():
+    ones, big = np.ones((4, 1)), np.finfo(float).max
+    assert XtX.design_reduce(ones, y=[2.0**60, 1, 0, -(2.0**60)], compress=True)["sums"]["y"] == 1
+    assert XtX.design_reduce(ones, y=[big, 1, 0, -big], compress=True)["sums"]["y"] == 1
+    z = XtX.design_reduce(ones, y=[2.0**60, 1, 3, -(2.0**60)], w=np.ones(4), compress={"moments": ["y", "w"]})
+    assert z["sums"]["y"] == 4 and z["sums"]["w"] == 4
 
 
 def test_compress_gives_up_without_a_second_pass(data):
@@ -197,6 +235,16 @@ def test_reasons_and_keys():
     # a term that formulaic builds densely
     z = reduce(design_matrix("~ x:2", d), compress=True)
     assert z["compressed"] and z["counts"].tolist() == [2, 2]
+
+
+@pytest.mark.parametrize("payload", [np.array([1, 7, 1]), np.array([1, "hidden", 1], dtype=object)])
+def test_local_batch_preserves_mask_for_keys_and_sums(payload):
+    X = np.ones((3, 1))
+    y = np.ma.array(payload, mask=[False, True, False])
+    assert XtX.design_reduce(X, lambda D, v: np.ma.count_masked(v), y) == 1
+    for compress in (True, {"by": "y"}):
+        with pytest.raises(ValueError, match="`y` must be finite"):
+            XtX.design_reduce(X, y=y, compress=compress)
 
 
 def test_moments_of_groups():

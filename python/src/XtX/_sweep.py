@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import operator
 
-
-from ._graph import record
 from ._numpy import floats, unwrap
 
 
-@record
 def design_sweep(x, stats, op="-"):
     """Apply one number to each column of a design or matrix.
 
@@ -22,8 +19,7 @@ def design_sweep(x, stats, op="-"):
     x : design, array_like or RemoteColumn
         A design, numeric matrix or remote columns.
     stats : array_like
-        One number per column, in column order. Inside ``design_fuse()``
-        these numbers may be a deferred result such as ``D.mean()``.
+        One number per column, in column order.
     op : {"-", "+", "*", "/"}, default "-"
         Arithmetic operation.
 
@@ -38,14 +34,13 @@ def design_sweep(x, stats, op="-"):
     >>> import XtX
     >>> import numpy as np
     >>> D = XtX.from_array(np.array([[1., 4.], [3., 8.]]))
-    >>> with XtX.design_fuse() as out:
-    ...     centered = XtX.design_sweep(D, D.mean())
-    ...     scaled = XtX.design_sweep(centered, [1, 2], "/")
-    ...     out.output(gram=scaled.T @ scaled)
-    >>> out["gram"]
+    >>> centered = XtX.design_sweep(D, D.mean())
+    >>> scaled = XtX.design_sweep(centered, [1, 2], "/")
+    >>> scaled.T @ scaled
     array([[2., 2.],
            [2., 2.]])
     """
+    from ._design import Design
     from ._remote import _sql_double
     from ._remote_columns import RemoteColumn, _is_design, design_columns
 
@@ -59,7 +54,10 @@ def design_sweep(x, stats, op="-"):
     if stats.ndim > 1:
         raise ValueError("`stats` must be a numeric vector.")
     stats = stats.reshape(-1)
-    if _is_design(x):
+    if isinstance(x, Design):
+        # The arithmetic below creates its own output. Borrow a local block.
+        x = x._fill_rows(0, x.n)
+    elif _is_design(x):
         x = design_columns(x)
     if isinstance(x, RemoteColumn):
         p = x.k

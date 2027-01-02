@@ -1,0 +1,27 @@
+XtX threads: 1
+matrix fill      passed (normal 0.794s, limit 0.199s, returned after 0.206s)
+wide matrix fill passed (normal 0.761s, limit 0.190s, returned after 0.243s)
+sparse prefix    passed (normal 1.390s, limit 0.348s, returned after 0.374s)
+sparse terms     passed (normal 0.612s, limit 0.153s, returned after 0.239s)
+numeric scans    passed (normal 1.094s, limit 0.274s, returned after 0.314s)
+wide sparse Gram passed (normal 0.304s, limit 0.076s, returned after 0.107s)
+dense contrasts  passed (normal 1.760s, limit 0.440s, returned after 0.484s)
+group contrasts  inconclusive (0.012s, too fast to time reliably)
+contrast pairs   passed (normal 0.492s, limit 0.123s, returned after 0.155s)
+wide product     passed (normal 0.516s, limit 0.129s, returned after 0.133s)
+wide interaction passed (normal 0.334s, limit 0.083s, returned after 0.097s)
+structured Gram  passed (normal 0.351s, limit 0.088s, returned after 0.108s)
+wide response    passed (normal 0.328s, limit 0.082s, returned after 0.138s)
+response maps    passed (normal 1.225s, limit 0.306s, returned after 0.318s)
+many groupings   passed (normal 1.079s, limit 0.270s, returned after 0.383s)
+cross-product    passed (normal 1.389s, limit 0.347s, returned after 0.389s)
+grouped sums     passed (normal 0.740s, limit 0.185s, returned after 0.225s)
+many groups      passed (normal 0.380s, limit 0.095s, returned after 0.120s)
+pivoted QR       passed (normal 2.013s, limit 0.503s, returned after 0.544s)
+
+19 probes: 18 passed, 1 inconclusive, 0 failed
+Too fast to time: group contrasts
+Retry these probes with larger inputs or fewer threads.
+XtX threads: 1
+group contrasts  passed (normal 0.737s, limit 0.184s, returned after 0.211s)
+Passed multiresponse signal and recovery check at 1 workers

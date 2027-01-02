@@ -36,6 +36,11 @@ def test_long_sums(designs, threads):
     two = 1.0 * D + 1.0 * D
     old = XtX.options(threads=threads)
     try:
+        # Unit moments are exact across panels and worker merges.
+        np.testing.assert_array_equal(E.sum(axis=0), [N, N // 3, N // 3, N // 2])
+        assert E.crossprod()[1, 3] == N // 6
+        grouped = XtX.design_statistic(E, "sum", by=H)
+        np.testing.assert_array_equal(grouped.values[:, 1], [N // 6, N // 6])
         got = {
             "X'y": ((D.T @ Y)[1], BY_F),
             "X'Y": ((D.T @ np.c_[Y, Y])[1, 1], BY_F),

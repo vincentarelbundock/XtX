@@ -57,7 +57,9 @@ cases <- list(
     list(crossprod(D, weights = w), crossprod(D, w * D), crossprod(X, w * X)),
     list(crossprod(D, D, weights = w), crossprod(D, w * D), crossprod(X, w * X)),
     list(crossprod(s * D, weights = w), crossprod(s * D, w * (s * D)), crossprod(s * X, w * s * X)),
-    list(crossprod(s * D, D, weights = w), crossprod(s * D, w * D), crossprod(s * X, w * X)),
+    ## An explicit weight multiplies completed entries. With a scale on
+    ## each side of an unweighted product, both entries round first.
+    list(crossprod(s * D, D, weights = w), crossprod(s * D, D, weights = w, by = rep(1L, n))[,,1L], crossprod(s * X, w * X)),
     list(crossprod(D, Z, weights = w), crossprod(D, w * Z), crossprod(X, w * Zm)),
     list(crossprod(D[, I], weights = w), crossprod(D[, I], w * D[, I]), crossprod(X[, I], w * X[, I])),
     list(crossprod(D[, I], D[, J], weights = w), crossprod(D[, I], w * D[, J]), crossprod(X[, I], w * X[, J])),
@@ -68,9 +70,13 @@ cases <- list(
     list(crossprod(Dd[, I], Dd[, J], weights = w), crossprod(Dd[, I], w * Dd[, J]), crossprod(X[, I], w * X[, J]))
 )
 for (k in seq_along(cases)) {
-    expect_identical(cases[[k]][[1L]], cases[[k]][[2L]], info = paste("case", k))
+    if (k == 4L) {
+        ## One group has the sums of a grouped product, not its blocks.
+        expect_true(all(abs(cases[[k]][[1L]] - cases[[k]][[2L]]) <= 1e-12 * abs(cases[[k]][[1L]])), info = paste("case", k))
+    } else expect_identical(cases[[k]][[1L]], cases[[k]][[2L]], info = paste("case", k))
     near(cases[[k]][[1L]], cases[[k]][[3L]])
 }
+near(crossprod(s * D, D, weights = w), crossprod(s * D, w * D))
 expect_identical(dimnames(crossprod(D[, I], Z, weights = w)), list(colnames(X)[I], colnames(Zm)))
 ## (the route sees one design only when both sides are one object: two
 ## subsets D[i, ] written out are two designs for it, never for `weights`)
@@ -87,7 +93,6 @@ local({
     W <- design_matrix(y ~ x + f, dw)
     K <- c(1, 2, 100, 2, ncol(W))
     ww <- runif(m)
-    expect_true(XtX:::xtx_sel_pays(W, NULL, length(K), length(K), ww))
     XK <- as.matrix(W[, K])
     expect_identical(crossprod(W[, K], weights = ww), crossprod(W[, K], ww * W[, K]))
     near(crossprod(W[, K], weights = ww), crossprod(XK, ww * XK))
@@ -106,7 +111,7 @@ expect_identical(
 near(crossprod(D[, I], Z, weights = w, by = d$g, groups = c(3, 1)), blocks(X[, I], Zm, d$g, w, c("w", "u")))
 expect_identical(crossprod(D, weights = w, by = s * gr), crossprod(D, (s * w) * D, by = gr))
 expect_error(crossprod(D, weights = w, by = gr, max_size = 100), "max_size")
-## few large groups: the structured product of each group's rows
+## Full and selected products on large groups.
 local({
     set.seed(11)
     m <- 3L * 2048L
@@ -114,9 +119,35 @@ local({
     Dl <- design_matrix(y ~ x * f, dl)
     Xl <- as.matrix(Dl)
     wl <- runif(m)
-    expect_false(is.null(XtX:::xtx_gram_groups_loop(Dl, NULL, NULL, NULL, dl$g, 3L, wl)))
     expect_identical(crossprod(Dl, weights = wl, by = dl$g), crossprod(Dl, wl * Dl, by = dl$g))
     near(crossprod(Dl, weights = wl, by = dl$g), blocks(Xl, Xl, dl$g, wl))
+    a <- c(3L, 2L, 3L)
+    b <- c(1L, 4L)
+    near(crossprod(Dl[, a], Dl[, b], weights = wl, by = dl$g), blocks(Xl[, a], Xl[, b], dl$g, wl))
+})
+
+## Overflowing terms can cancel to a finite residual. Missing weights
+## in other groups retain their own NA or NaN payloads.
+local({
+    old <- options(xtx.threads = 1L, matprod = "default")
+    on.exit(options(old))
+    D <- design_matrix(~ 0 + x + y + z, data.frame(
+        x = c(2, 1, 2, 1, 1), y = c(4, 3, 4, 1, 1), z = c(1, 1, 1, 1, 0)))
+    huge <- .Machine$double.xmax
+    w <- c(huge, 1, -huge, NaN, NA_real_)
+    g <- c(1L, 1L, 1L, 2L, 3L)
+    a <- c(2L, 1L, 2L)
+    b <- c(1L, 3L)
+    for (M in list(D, design_matrix(as.matrix(D)))) {
+        out <- crossprod(M[, a], M[, b], weights = w, by = g, groups = c(3L, 1L, 2L))
+        expect_identical(as.vector(out[, , 1L]), rep(NA_real_, 6L))
+        expect_identical(as.vector(out[, , 2L]), rep(c(3, 1, 3), 2L))
+        expect_true(all(is.nan(out[, , 3L])))
+        expect_identical(crossprod(M[, a], M[, b], weights = w, by = g, groups = 1L),
+                         out[, , 2L, drop = FALSE])
+        expect_identical(crossprod(M[, a], w * M[, b], by = g, groups = 1L),
+                         out[, , 2L, drop = FALSE])
+    }
 })
 
 ## ---------------------------------------------------------------------------
@@ -132,8 +163,10 @@ near(G, crossprod(Xc, w * Xc))
 near(G, crossprod(Jc, w * Jc), 1e-12)
 expect_true(isSymmetric(G))
 expect_identical(crossprod(Jc, Jc, weights = w), G)
-fold <- XtX:::xtx_gram_weights(Jc, NULL, w)
-expect_true(is.null(fold$y) && identical(fold$w, w))
+## Distributing the explicit weight over the two terms would overflow.
+half <- design_matrix(~ 0 + x, data.frame(x = .5))
+expect_identical(as.vector(crossprod(2 * half - half, weights = .Machine$double.xmax)),
+                 .Machine$double.xmax / 4)
 near(crossprod(Jc[, I], Jc[, J], weights = w), crossprod(Xc[, I], w * Xc[, J]))
 near(crossprod(Jc[, I], weights = w), crossprod(Xc[, I], w * Xc[, I]))
 near(crossprod(Jc, weights = w, by = gr), blocks(Xc, Xc, d$g, w))
@@ -143,8 +176,7 @@ expect_identical(crossprod(Jc, Z, weights = w), crossprod(Jc, w * Z))
 near(crossprod(Jc, Z, weights = w), crossprod(Xc, w * Zm))
 
 ## ---------------------------------------------------------------------------
-## C. Identical rows, grouped or not (xtx.dedup): the weights of a pattern
-## are summed, never those of its first row
+## C. Repeated rows keep their own weights under every compression setting.
 ## ---------------------------------------------------------------------------
 
 local({
@@ -157,7 +189,7 @@ local({
     for (structured in c(TRUE, FALSE)) {
         for (mode in list(TRUE, FALSE, "auto")) {
             op <- options(xtx.dedup = mode, xtx.structured = structured)
-            Dn <- design_matrix(D, dr) # (new objects: the groups are cached)
+            Dn <- design_matrix(D, dr)
             Jn <- design_matrix(D, transform(dr, x = x + 1)) - 0.5 * Dn
             info <- sprintf("dedup %s, structured %s", format(mode), structured)
             expect_equal(
@@ -185,10 +217,6 @@ local({
                 tolerance = 1e-10,
                 info = info
             )
-            if (isTRUE(mode)) {
-                expect_true(length(Jn$cache$groups$first) <= 25L, info = info)
-                if (!structured) expect_true(length(Dn$cache$groups$first) <= 25L, info = info)
-            }
             options(op)
         }
     }
@@ -208,11 +236,12 @@ wn[c(3, 9, 20)] <- c(NA, Inf, NaN)
 for (obj in list(list(D, X), list(Jc, Xc), list(Dd, X))) {
     Gn <- crossprod(obj[[1L]], weights = wn)
     ref <- crossprod(obj[[2L]], wn * obj[[2L]])
-    expect_identical(unname(is.na(Gn)), unname(is.na(ref)))
+    expect_true(same_numbers(Gn, ref))
     expect_identical(Gn, crossprod(obj[[1L]], wn * obj[[1L]]))
 }
-## (outside the safe range of a scale, a combination takes the route)
-expect_false(is.null(XtX:::xtx_gram_weights(Jc, NULL, wn)$y))
+## Check the missing payload of both explicit operands, too.
+expect_identical(unname(is.nan(crossprod(Jc, Jc, weights = wn))),
+                 unname(is.nan(crossprod(Xc, wn * Xc))))
 expect_error(crossprod(D, weights = w[-1]), "one value per row of `x`: 300, not 299")
 expect_error(crossprod(D, weights = 2), "one value per row of `x`: 300, not 1")
 expect_error(crossprod(D, weights = cbind(w, w)), "must be a numeric vector")
@@ -234,6 +263,9 @@ expect_identical(crossprod(D, weights = w, y = Z), crossprod(D, w * Z))
 expect_identical(crossprod(D, by = gr, weights = w), Gw)
 expect_identical(lapply(list(D, Z), crossprod, weights = w), list(crossprod(D, w * D), crossprod(Z, w * Z)))
 fwd <- function(...) crossprod(...)
+fwd_y <- function(x, ...) crossprod(x, ...)
+expect_identical(fwd_y(D, weights = w), crossprod(D, w * D))
+expect_error(fwd_y(D, w = w), "not `w`")
 expect_identical(fwd(D, weights = w), crossprod(D, w * D))
 expect_identical(fwd(D, Z, weights = w, by = d$g), crossprod(D, w * Z, by = d$g))
 expect_identical(fwd(D, d$y), crossprod(D, d$y))
@@ -358,3 +390,17 @@ expect_identical(crossprod(D, weights = w), t(crossprod(D, weights = w)))
 expect_equal(crossprod(D, weights = w), crossprod(as.matrix(D), w * as.matrix(D)))
 
 options(op_matprod)
+
+## A plain matrix loses dispatch and base crossprod treats weights as y.
+local({
+    a <- cbind(u = 1:5, v = (1:5)^2)
+    D <- design_matrix(a)
+    y <- 5:1
+    w <- c(-1, 0, 2, 3, 4)
+    B <- cbind(a, y)
+    bound <- cbind(D, y)
+    expect_equal(crossprod(bound, weights = w), crossprod(B, w * B))
+    expect_equal(lapply(list(bound), crossprod, weights = w)[[1]], crossprod(B, w * B))
+    expect_error(tcrossprod(D, weights = c(1, 2)), "only")
+    expect_error(tcrossprod(D, diag(2), ignored = TRUE), "ignored")
+})

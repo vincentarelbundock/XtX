@@ -177,10 +177,21 @@ def test_design_statistic_by_groups(d, D):
                     num = num.div(pd.Series(ww_).groupby(g.codes).sum(), axis=0)
                 assert list(got.columns) == D.columns
                 assert np.allclose(got.to_numpy(), num.to_numpy())
-                assert got.levels is g.levels and list(got.levels) == cols
+                assert got.levels is not g.levels and list(got.levels) == cols
+                for name, values in g.levels.items():
+                    assert got.levels[name].dtype == values.dtype
+                    np.testing.assert_array_equal(got.levels[name], values)
                 assert np.array_equal(got["x"], got.values[:, D.columns.index("x")])
         rows = list(zip(*(g.levels[c].tolist() for c in cols)))
         assert list(got.index) == (rows if len(cols) > 1 else [r[0] for r in rows])
+        first = cols[0]
+        original = g.levels[first].copy()
+        if got.levels[first].flags.writeable:
+            got.levels[first][0] = "changed"
+        got.levels[first] = np.full(g.G, "changed")
+        np.testing.assert_array_equal(g.levels[first], original)
+        again = XtX.design_statistic(D, "sum", by=g)
+        np.testing.assert_array_equal(again.levels[first], original)
     # the by= array behaviour is unchanged
     a = XtX.design_statistic(D, "sum", by=d["firm"])
     b = XtX.design_statistic(D, "sum", by=XtX.design_groups(D, d["firm"]))
@@ -248,8 +259,8 @@ def test_errors(d, D):
         XtX.design_groups(D, np.arange(n - 1))
     with pytest.raises(ValueError, match="`nope` is not a variable of the data"):
         XtX.design_groups(D, "nope")
-    with pytest.raises(TypeError, match="`x` must be a design"):
-        XtX.design_groups(np.zeros((n, 2)), d["f"])
+    np.testing.assert_array_equal(XtX.design_groups(np.zeros((n, 2)), d["f"]).codes,
+                                  XtX.design_groups(D, d["f"]).codes)
     # (the design is `x`, as in the other functions and in R: `D` is no argument)
     with pytest.raises(TypeError):
         XtX.design_groups(D=D, key=d["f"])
@@ -372,3 +383,27 @@ def test_terms_without_a_level_or_a_column_are_refused():
     assert ok([(0, 1, [("n", 0, x)])], 1) == 1
     empty = [(0, 1, [("n", 0, x)]), (1, 0, [("f", 1, code, np.zeros((1, 0), order="F"))])]
     assert ok(empty, 1) == 0
+
+
+@pytest.mark.parametrize("p", [1, 7])
+def test_dense_group_cancellation_at_partial_boundaries(p):
+    n = 65539
+    x = np.zeros((n, p), order="F")
+    x[[0, 2048, 2049]] = np.array([1e16, 1.0, -1e16])[:, None]
+    x[3::4, -1] = np.nan
+    design = XtX.from_array(x)
+    codes = np.zeros(n, dtype=np.int32)
+    codes[3::4] = 1
+    groups = XtX.design_groups(design, codes)
+    expected = np.zeros((2, p))
+    expected[0, :] = 1.
+    expected[1, -1] = np.nan
+    old = XtX.options(threads=1)
+    try:
+        for t in (1, 4):
+            XtX.options(threads=t)
+            np.testing.assert_array_equal(groups.T @ design, expected)
+            means = XtX.design_statistic(design, "mean", by=groups).values
+            np.testing.assert_array_equal(means, expected / np.bincount(codes)[:, None])
+    finally:
+        XtX.options(**old)

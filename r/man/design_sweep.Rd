@@ -16,8 +16,7 @@ Names are ignored. Values are never recycled.}
 }
 \value{
 A dense matrix in memory, or lazy columns on the database.
-Remote arithmetic runs in the query that consumes the result. Inside
-\code{\link[=design_fuse]{design_fuse()}}, \code{stats} may itself be a deferred result.
+Remote arithmetic runs in the query that consumes the result.
 }
 \description{
 \code{design_sweep(x, stats, op)} applies \verb{x[, j] op stats[j]} to each column.
@@ -27,9 +26,7 @@ for a scale to leave a column unchanged.
 }
 \examples{
 D <- design_matrix(~ 0 + wt + hp, mtcars)
-design_fuse({
-    centered <- design_sweep(D, colMeans(D))
-    scaled <- design_sweep(centered, c(1, 100), "/")
-    crossprod(scaled)
-})
+centered <- design_sweep(D, colMeans(D))
+scaled <- design_sweep(centered, c(1, 100), "/")
+crossprod(scaled)
 }

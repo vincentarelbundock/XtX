@@ -8,6 +8,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <limits.h>
 #include <R.h>
@@ -20,7 +21,7 @@
    of `fnc` columns, or no cm for a general term; kind 1 a numeric variable
    with `size` columns), `var` their 0-based variables, and C the contrast
    matrix of a general term (else NULL). */
-static void build_rdesign(xtx_rdesign *D, SEXP desc, int p, int nvar, SEXP cap_)
+void build_rdesign(xtx_rdesign *D, SEXP desc, int p, int nvar, SEXP cap_)
 {
     int nt = LENGTH(desc);
     D->p = p;
@@ -231,6 +232,40 @@ static const double *as_doubles(SEXP x)
     return z;
 }
 
+/* t() of a plain numeric matrix with few rows and many columns. It visits
+   some columns at a time, so that they stay in the cache. */
+SEXP xtx_transpose(SEXP x)
+{
+    int p = nrows(x), G = ncols(x);
+    SEXP ans = PROTECT(allocMatrix(REALSXP,G,p));
+    const double *from = REAL_RO(x);
+    double *to = REAL(ans);
+    for (int at = 0; at < G; at += 64) {
+        int end = G-at < 64 ? G : at+64;
+        for (int j = 0; j < p; j++) for (int g = at; g < end; g++)
+            to[g+(R_xlen_t)G*j] = from[j+(R_xlen_t)p*g];
+    }
+    UNPROTECT(1);
+    return ans;
+}
+
+/* anyNA() of a result, which is nearly always finite. A value that is not
+   finite also shows on the diagonal of a Gram matrix, or of one per group. */
+SEXP xtx_missing_cells(SEXP x, SEXP gram)
+{
+    if (!isReal(x)) error("internal error: results are double");
+    const double *v = REAL_RO(x);
+    R_xlen_t n = XLENGTH(x);
+    if (asLogical(gram) == TRUE && n) {
+        R_xlen_t p = nrows(x), at = 0;
+        for (R_xlen_t k = 0; at < n && R_FINITE(v[at]); k++) at = (k+1)/p*p*p+(k+1)%p*(p+1);
+        if (at >= n) return ScalarLogical(0);
+    }
+    if (xtx_core_all_finite(v, n)) return ScalarLogical(0);
+    for (R_xlen_t i = 0; i < n; i++) if (ISNAN(v[i])) return ScalarLogical(1);
+    return ScalarLogical(0);
+}
+
 SEXP xtx_repair_rows(SEXP width)
 {
     return ScalarInteger(xtx_block_rows(asInteger(width), XTX_REPAIR_BLOCK));
@@ -251,22 +286,28 @@ SEXP xtx_core_defaults(void)
     return out;
 }
 
-/* The design of the cells of a scan: parts = list per part of list(col (1-based design columns),
-   S (variables, from 1), strides, M (names of the numeric columns), C (L x ncol)); `res` the data frame of the
-   cells (codes __xtx_c<j>, numeric columns by name). */
-SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
+/* A grouped scan supplies the codes and the ordered numeric columns.
+   Its parts refer to the same assembly terms used by the SQL predictor. */
+SEXP xtx_remote_cell_design(SEXP res, SEXP input, SEXP p_)
 {
+    SEXP parts = VECTOR_ELT(input, 0), units = VECTOR_ELT(input, 1);
     int G = LENGTH(res) ? LENGTH(VECTOR_ELT(res, 0)) : 0, p = asInteger(p_), np = LENGTH(parts);
+    xtx_rdesign D;
+    build_rdesign(&D, VECTOR_ELT(units, 0), p, asInteger(VECTOR_ELT(input, 2)), R_NilValue);
     SEXP nms = PROTECT(getAttrib(res, R_NamesSymbol));
     xtx_cellpart *q = (xtx_cellpart *) R_alloc(np > 0 ? np : 1, sizeof(xtx_cellpart));
-    for (int t = 0; t < np; t++) {
-	SEXP el = VECTOR_ELT(parts, t), col = VECTOR_ELT(el, 0), S = VECTOR_ELT(el, 1), st = VECTOR_ELT(el, 2),
-	     M = VECTOR_ELT(el, 3), C = VECTOR_ELT(el, 4);
+    int used = 0;
+    for (int r = 0; r < np; r++) {
+	int unit = INTEGER(VECTOR_ELT(units, 1))[r]-1, u = INTEGER(VECTOR_ELT(units, 2))[r];
+	if (unit < 0) continue;
+	if (unit >= D.nt || u < 0 || u >= D.t[unit].ns) error("invalid cell unit");
+	int t = used++;
+	q[t].part = (xtx_rpart){&D.t[unit], D.C[unit], u};
+	SEXP el = VECTOR_ELT(parts, r), S = VECTOR_ELT(el, 0), M = VECTOR_ELT(el, 1);
 	int nS = LENGTH(S), nM = LENGTH(M);
-	int *cc = (int *) R_alloc(LENGTH(col) > 0 ? LENGTH(col) : 1, sizeof(int));
+	if (nS != D.t[unit].nf) error("invalid cell codes");
 	const int **code = (const int **) R_alloc(nS > 0 ? nS : 1, sizeof(int *));
 	const double **mv = (const double **) R_alloc(nM > 0 ? nM : 1, sizeof(double *));
-	for (int j = 0; j < LENGTH(col); j++) cc[j] = INTEGER(col)[j] - 1;
 	for (int s = 0; s < nS; s++) {
 	    char nm[32];
 	    snprintf(nm, sizeof nm, "__xtx_c%d", INTEGER(S)[s]);
@@ -284,27 +325,18 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
 		}
 	    if (!mv[m]) error("internal error: the cells have no column %s", CHAR(STRING_ELT(M, m)));
 	}
-	q[t].ncol = LENGTH(col); q[t].col = cc; q[t].nS = nS; q[t].code = code; q[t].strides = REAL(st);
-	q[t].nM = nM; q[t].M = mv; q[t].L = nrows(C); q[t].C = REAL(C); q[t].map = NULL;
+	q[t].code = code; q[t].nM = nM; q[t].M = mv;
     }
     SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
-    xtx_core_cell_design(G, p, np, q, NA_REAL, REAL(out));
+    xtx_core_cell_design(G, p, used, q, NA_REAL, REAL(out));
     UNPROTECT(2);
     return out;
 }
 
-static void read_values(SEXP x, int k, xtx_value *v)
-{
-    const double *d = REAL_RO(x);
-    for (int i = 0; i < k; i++, d += 6)
-	v[i] = (xtx_value) {(int) d[0], (int) d[1], (xtx_len) d[2], (xtx_len) d[3], (int) d[4], (int) d[5]};
-}
-
-/* The numbers of the kinds of operations, of the types of values and of the steps, by name. */
 SEXP xtx_graph_names(void)
 {
-    SEXP out = PROTECT(allocVector(VECSXP, 3));
-    for (int t = 0; t < 3; t++) {
+    SEXP out = PROTECT(allocVector(VECSXP, 2));
+    for (int t = 0; t < 2; t++) {
 	int k, n = 0;
 	for (k = 0; k < 256; k++) n += xtx_plan_name(t, k) != NULL;
 	SEXP x = allocVector(INTSXP, n), nm;
@@ -319,30 +351,84 @@ SEXP xtx_graph_names(void)
     return out;
 }
 
-/* The plan of a block (xtx_plan()): list(stages, steps). `outside` and `value` have one column for each value: type,
-   number of dimensions, rows, columns, and the numbers of the design and of the weights of a scaled design. */
-SEXP xtx_graph_plan(SEXP graph, SEXP state, SEXP outside, SEXP value)
+SEXP xtx_graph_plan(SEXP graph, SEXP types)
 {
-    if (!isInteger(graph) || !isInteger(state) || !isReal(outside) || !isReal(value) || LENGTH(outside) % 6 ||
-	XLENGTH(value) != 6 * XLENGTH(state)) error("Invalid graph");
-    int n = LENGTH(state), k = LENGTH(outside) / 6, size = 0, count = 0;
-    xtx_value *v = (xtx_value *) R_alloc((size_t) n + k + 1, sizeof(xtx_value));
-    read_values(outside, k, v);
-    read_values(value, n, v + k);
-    SEXP out = PROTECT(allocVector(VECSXP, 2)), stage = allocVector(INTSXP, n), steps;
-    SET_VECTOR_ELT(out, 0, stage);
-    int *plan = xtx_plan(n, LENGTH(graph), INTEGER_RO(graph), INTEGER_RO(state), k, v, v + k, 1, INTEGER(stage), &size);
-    if (!plan) error("Invalid graph");
-    int *copy = (int *) R_alloc(size, sizeof(int)); /* (an error in allocVector() frees nothing) */
-    memcpy(copy, plan, (size_t) size * sizeof(int));
-    free(plan);
-    for (int i = 1; i < size; i += copy[i] + 1) count++;
-    SET_VECTOR_ELT(out, 1, steps = allocVector(VECSXP, count));
-    for (int i = 1, j = 0; i < size; i += copy[i] + 1, j++) {
-	SEXP one = allocVector(INTSXP, copy[i]);
-	SET_VECTOR_ELT(steps, j, one);
-	memcpy(INTEGER(one), copy + i + 1, (size_t) copy[i] * sizeof(int));
-    }
+    int code[XTX_PROGRAM_SIZE];
+    if (!isInteger(graph) || !isInteger(types)) error("Invalid graph");
+    SEXP out = PROTECT(allocVector(VECSXP,2));
+    SEXP slots = SET_VECTOR_ELT(out,1,allocVector(INTSXP,xtx_plan_slots(LENGTH(graph))));
+    int size = xtx_plan(LENGTH(graph),INTEGER_RO(graph),LENGTH(types),INTEGER_RO(types),1,code,INTEGER(slots));
+    if (!size) error("Invalid graph");
+    SEXP packet = SET_VECTOR_ELT(out,0,allocVector(INTSXP,size));
+    memcpy(INTEGER(packet),code,(size_t)size*sizeof(int));
     UNPROTECT(1);
     return out;
+}
+
+/* Ask the same dependency walk as the executor before rendering SQL. */
+SEXP xtx_graph_dependencies(SEXP designs, SEXP inputs, SEXP ops, SEXP results)
+{
+    xtx_row_selection use;
+    if (!xtx_row_packet(designs,inputs,ops,results) ||
+        !xtx_row_dependencies(&use,LENGTH(designs),LENGTH(inputs),LENGTH(ops)/3,INTEGER_RO(ops),
+                              LENGTH(results)/XTX_RESULT_WORDS,INTEGER_RO(results)))
+        error("Invalid row program");
+    const char *names[] = {"design", "input", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP,names));
+    SEXP ds = SET_VECTOR_ELT(out,0,allocVector(LGLSXP,LENGTH(designs)));
+    SEXP xs = SET_VECTOR_ELT(out,1,allocVector(LGLSXP,LENGTH(inputs)));
+    for (int j = 0; j < LENGTH(designs); j++) LOGICAL(ds)[j] = use.design[j];
+    for (int j = 0; j < LENGTH(inputs); j++) LOGICAL(xs)[j] = use.input[j];
+    UNPROTECT(1);
+    return out;
+}
+
+/* One vector of checked SQL expressions per design or input. Derive
+   lengths here so the generator never reads past a host vector. */
+static const char **row_sql_parts(SEXP parts, int *lengths)
+{
+    int n = LENGTH(parts), size = 0;
+    for (int i = 0; i < n; i++) {
+        SEXP x = VECTOR_ELT(parts,i);
+        if (TYPEOF(x) != STRSXP || XLENGTH(x) > INT_MAX - size)
+            error("Invalid prepared SQL columns");
+        size += lengths[i] = LENGTH(x);
+    }
+    const char **out = (const char **) R_alloc(size ? size : 1, sizeof(char *));
+    int pos = 0;
+    for (int i = 0; i < n; i++) {
+        SEXP x = VECTOR_ELT(parts,i);
+        for (int j = 0; j < lengths[i]; j++) {
+            SEXP expr = STRING_ELT(x,j);
+            if (expr == NA_STRING) error("Missing SQL column");
+            out[pos++] = translateCharUTF8(expr);
+        }
+    }
+    return out;
+}
+
+static SEXP row_sql_string(void *sql)
+{
+    return ScalarString(mkCharCE((const char *)sql, CE_UTF8));
+}
+
+SEXP xtx_c_rows_sql(SEXP source, SEXP designs, SEXP inputs, SEXP ops, SEXP results,
+                    SEXP key, SEXP pairs)
+{
+    if (TYPEOF(source) != STRSXP || XLENGTH(source) != 1 || STRING_ELT(source,0) == NA_STRING ||
+        !xtx_row_packet(designs,inputs,ops,results) ||
+        (!isNull(key) && (TYPEOF(key) != STRSXP || XLENGTH(key) != 1 || STRING_ELT(key,0) == NA_STRING)) ||
+        (!isNull(pairs) && (!isInteger(pairs) || isArray(pairs) ||
+                            XLENGTH(pairs)%2 || XLENGTH(pairs)/2 > INT_MAX)))
+        error("Invalid prepared SQL arguments");
+    const char *group = isNull(key) ? NULL : translateCharUTF8(STRING_ELT(key,0));
+    int widths[XTX_EXPR_MAX], lengths[XTX_EXPR_MAX];
+    const char **cols = row_sql_parts(designs,widths);
+    const char **values = row_sql_parts(inputs,lengths);
+    char *sql = xtx_rows_sql(translateCharUTF8(STRING_ELT(source,0)), LENGTH(designs), widths, cols,
+                             LENGTH(inputs), lengths, values, LENGTH(ops)/3, INTEGER_RO(ops),
+                             LENGTH(results)/XTX_RESULT_WORDS, INTEGER_RO(results), group,
+                             isNull(pairs) ? 0 : (int)(XLENGTH(pairs)/2),
+                             isNull(pairs) ? NULL : INTEGER_RO(pairs));
+    return sql ? R_ExecWithCleanup(row_sql_string,sql,free,sql) : R_NilValue;
 }

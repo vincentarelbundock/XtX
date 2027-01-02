@@ -1,8 +1,8 @@
 #import "/.calepin/calepin.typ" as calepin
 #show: calepin.document
 
-#set document(title: [XtX in Python])
-#metadata((title: "Guide for Python")) <website-metadata>
+#set document(title: [Python])
+#metadata((title: "Python")) <website-metadata>
 
 #calepin.setup(echo: true, eval: true, results: "verbatim", warning: false, message: false)
 
@@ -27,6 +27,7 @@ import pandas as pd
 import XtX
 from formulaic import model_matrix
 
+_ = XtX.options(threads=1)
 rng = np.random.default_rng(1)
 n = 2000
 d = pd.DataFrame({
@@ -78,15 +79,9 @@ Rows with a missing value are left out of new data too, so there can be fewer pr
 
 If the formula calls functions of your own, pass them again: `get_model_matrix(new, context={"f": f})`.
 
-*Without a formula.* #link("reference/python/XtX.from_array.html")[`XtX.from_array(X)`] makes a design from a numeric matrix, which has the same operations but saves nothing. It returns a design as it is, so a function can call it on any input. #link("reference/python/XtX.from_blocks.html")[`XtX.from_blocks()`] makes one from the codes of factors and numeric columns:
+*Without a formula.* #link("reference/python/XtX.from_array.html")[`XtX.from_array(X)`] wraps a dense numeric matrix and returns an existing design unchanged. If you have group codes and numeric columns, #link("reference/python/XtX.from_blocks.html")[`XtX.from_blocks()`] can build a compact design. See #link("#columns-from-groups")[Columns from groups].
 
-```python
-levels, codes = np.unique(d["educ"].to_numpy(dtype=str), return_inverse=True)
-XtX.from_blocks([
-    {"names": ["Intercept"]},
-    {"names": ["graduate", "school"], "positions": [1, 2], "codes": codes},
-], n=n)
-```
+*Sharing data.* Formula designs store their own numeric columns. `from_array()` can borrow a column-major `float64` matrix, and `from_blocks()` can borrow contiguous `float64` vectors. Changes to borrowed values can affect later products. Leave the arrays unchanged during a calculation. To share a stable snapshot across prepared functions, use #link("reference/python/XtX.design_own.html")[`XtX.design_own()`].
 
 == Data frames
 
@@ -112,7 +107,7 @@ With a lazy frame, name the other columns that `D.column()` will need in `materi
 
 = Products
 
-`@`, `.T` and the methods below work on a design as on the matrix. Results agree with those of the dense matrix up to rounding. `weights` holds one number per row, and always goes by name.
+`@`, `.T` and the methods below work on a design as on the matrix. Local products check for rounding error and can recover small values lost to cancellation in a dense product. `weights` holds one number per row, and always goes by name.
 
 #table(
   columns: (1fr, 1fr),
@@ -148,7 +143,7 @@ pd.Series(beta, index=D.columns).round(3)
 
 A redundant column has the coefficient `nan`, and then all of `D @ beta` is `nan`: use `q.fitted(y)`, or `D @ np.nan_to_num(beta)`. `Q()` and `qty()` return the first `rank` columns or rows, and `pivot` counts from 0. For weighted least squares, scale the rows of both sides by the square root of the weights: `XtX.qr(np.sqrt(w) * D).coef(np.sqrt(w) * y)`.
 
-When no column is redundant, `np.linalg.solve(D.crossprod(), D.T @ y)` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes/least_squares.html")[Least squares].
+When no column is redundant, `np.linalg.solve(D.crossprod(), D.T @ y)` gives the same coefficients. Prefer `qr()` when columns are nearly collinear. See #link("recipes.html#estimation")[Estimation] for weights, missing values and wide factors.
 
 = Predictions and standard errors
 
@@ -172,7 +167,7 @@ se = np.sqrt(XtX.quadratic_diagonal(effect, V))
 pd.DataFrame({"b": b, "se": se}).head(3)
 ```
 
-See #link("recipes/prediction.html")[Predictions] for average effects.
+See #link("recipes.html#average-effects")[Average effects] for the average over the rows.
 
 = Sums by group
 
@@ -207,13 +202,51 @@ The key names one variable of the data or several, as `["firm", "educ"]`, or hol
   [`g.T @ (w * D)`], [weighted sums],
   [`g @ values`], [the value of its group for each row],
   [`g1.T @ g2`], [the number of rows of each pair of groups, sparse],
+  [`g1.T @ (w * g2)`], [the sum of weights for each pair of groups, sparse],
   [`g.counts`], [the number of rows of each group],
   [`g.levels`, `g.codes`, `g.G`], [the groups, the number of the group of each row (from 1), how many groups],
 )
 
-Groups are sorted: numbers by value, and text with upper case before lower case. `design_groups()` keeps the order of the categories of a categorical, while a categorical given as `by` is sorted by value. A missing key is an error, in a grouping and in `by`.
+By default, XtX sorts numeric keys by value and text with upper case before lower case. `design_groups()` keeps the category order of a categorical, while a categorical passed directly to `by` is sorted by value. Supply keys in the same row order as the design. Labeled indexes must agree.
 
-To subtract the means of the groups, write `y - g @ (g.T @ y / g.counts)`. See #link("recipes/demeaning.html")[Demeaning] for fixed effects.
+Missing keys normally raise an error. To match new observations to an existing grouping, supply `levels=g.levels` to `design_groups()`. Missing and unknown keys then get code 0. Looking up group values gives `NaN` for those rows. Exclude them before computing group sums.
+
+To subtract the means of the groups, write `y - g @ (g.T @ y / g.counts)`. See #link("recipes.html#fixed-effects")[Fixed effects].
+
+== Columns from groups
+
+Suppose the college group's slope for hours is the average of the graduate and school slopes. Each group has its own intercept. We can fit that model with one grouping and two encodings. The groups, in order, are college, graduate and school.
+
+```python
+edu = XtX.design_groups(d, "educ")
+h = d["hours"].to_numpy()
+edu.T @ np.column_stack([np.ones(n), h, h**2])
+```
+
+The same grouping that gave the counts and sums now supplies two indicators and a contrast. `positions` selects the indicators. `encoding` gives the multiplier of `h` in each group. Python counts positions and raw codes from 0. Pass the grouping itself as `codes=edu` because `edu.codes` counts from 1.
+
+```python
+B = XtX.from_blocks([
+    dict(names=["intercept"]),
+    dict(names=["graduate", "school"], codes=edu, positions=[1, 2]),
+    dict(names=["hours:contrast"], codes=edu, values=[h], encoding=[[0], [1], [-1]]),
+], n=n)
+B = XtX.column_stack([B, d["hours"]])
+```
+
+Here is a check against ordinary columns. Signed weights subtract the contribution of workers below 38 hours from the cross-product. The QR fit gives every worker equal weight.
+
+```python
+grad = (d["educ"] == "graduate").to_numpy(dtype=float)
+school = (d["educ"] == "school").to_numpy(dtype=float)
+X = np.column_stack([np.ones(n), grad, school, h * (grad - school), h])
+s = np.where(h < 38, -1.0, 1.0)
+est = XtX.qr(B).coef(y)
+np.testing.assert_array_equal(np.asarray(B), X)
+np.testing.assert_allclose(B.T @ (s[:, None] * B), X.T @ (s[:, None] * X))
+np.testing.assert_allclose(est, np.linalg.lstsq(X, y, rcond=None)[0])
+pd.Series(est, index=B.columns).round(3)
+```
 
 = Rows, columns and scales
 
@@ -231,7 +264,9 @@ Each of these gives a design:
 
 They have the operations of this page, with two exceptions. A selection of columns or a combination has no `column()`, `to_sparse()` or `to_formulaic()`, and its groupings are made from `D`. A scaled design has no `to_formulaic()`.
 
-A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. A polars Series of weights goes on the right, `D * d["w"]`; other weights go on either side. A combination holds at most two designs. Two functions return a dense matrix: #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column, and `XtX.column_stack([D, y])` adds columns.
+A selection always has two dimensions. Write `D[i][:, j]` for two arrays at once. A polars Series of weights goes on the right, `D * d["w"]`. Other weights go on either side. A combination holds at most two designs.
+
+#link("reference/python/XtX.column_stack.html")[`XtX.column_stack([D, y])`] adds numeric columns to a local design while keeping its factor codes. Keep the original `model_spec` for new data. Use `np.column_stack([D, y])` for a dense matrix. #link("reference/python/XtX.design_sweep.html")[`XtX.design_sweep(D, stats)`] subtracts one number per column and also returns a dense matrix.
 
 = In your own functions
 
@@ -260,28 +295,17 @@ A design is a matrix for linear algebra, and not an array. `@`, `np.dot()`, `np.
 
 = Several results at once
 
-#link("reference/python/XtX.design_fuse.html")[`XtX.design_fuse()`] runs a block of ordinary code, and computes its products together. In memory this avoids storing intermediate vectors. In a database it saves queries.
+Ordinary operations compute the residuals and robust standard errors directly.
 
 ```python
-with XtX.design_fuse() as z:
-    e = y - D @ beta
-    z.output(rss=(e ** 2).sum(), meat=D.crossprod(weights=e ** 2))
-np.sqrt(np.diag(bread @ z["meat"] @ bread)).round(4)   # robust standard errors
+e = y - D @ beta
+meat = D.T @ ((e * e)[:, None] * D)
+np.sqrt(np.diag(bread @ meat @ bread)).round(4)
 ```
 
-`z.output()` names the results to keep, and they are ready after the block. The results can also be functions, whose arguments name earlier results:
+For repeated calls, bind a function to data with `XtX.design_prepare()` or reuse a plan across datasets with `XtX.design_compile()`. See #link("fused-operations.html")[Fused operations].
 
-```python
-z = XtX.design_fuse(
-    xtx=lambda: D.crossprod(),
-    xty=lambda: D.T @ y,
-    b=lambda xtx, xty: np.linalg.solve(xtx, xty))
-np.allclose(z["b"], beta)
-```
-
-See #link("fused-operations.html")[Fused operations].
-
-#link("reference/python/XtX.design_reduce.html")[`XtX.design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that `design_fuse()` cannot follow. #link("reference/python/XtX.from_batches.html")[`XtX.from_batches()`] describes the pieces. Here `read(i)` returns piece `i`, counted from 0, and `D` gives the coding:
+#link("reference/python/XtX.design_reduce.html")[`XtX.design_reduce()`] calls a function on batches of rows and adds the results. Use it when the data arrive in pieces, or for a function that needs ordinary Python control flow. #link("reference/python/XtX.from_batches.html")[`XtX.from_batches()`] describes the pieces. Here `read(i)` returns piece `i`, counted from 0, and `D` gives the coding:
 
 ```python
 s = XtX.from_batches(D, lambda i: d[500 * i:500 * (i + 1)], n_chunks=4)
@@ -314,9 +338,7 @@ Database rows have no order, so an array cannot be matched with them. Give the n
 ```python
 e = R.column("wage") - R @ beta
 e
-with XtX.design_fuse() as z:
-    z.output(rss=(e ** 2).sum(), meat=R.crossprod(weights=e ** 2))
-z["rss"].round(3)
+round((e ** 2).sum(), 3)
 XtX.design_statistic(R, "mean", by="educ", weights="w")
 ```
 
@@ -366,8 +388,8 @@ con.close()
   columns: (auto, auto, 1fr),
   align: (left, left, left),
   [*Option*], [*Default*], [*Meaning*],
-  [`threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. See #link("performance.html#threads")[Threads].],
-  [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_fuse(compress=True)` and `design_reduce(compress=True)` may have.],
+  [`threads`], [half of the threads], [The number of threads: a count, `0` for all, or a fraction. The default is lower in a container with a smaller CPU limit. #link("explorer/index.html")[Performance] compares one and four threads.],
+  [`remote_compress_max`], [`1e6`], [The most distinct rows that `design_reduce(compress=True)` may have.],
 )
 
 = What the Python package does not have

@@ -35,6 +35,26 @@ d$o <- factor(sample(c("lo", "mid", "hi"), n, TRUE), levels = c("lo", "mid", "hi
 DBI::dbWriteTable(con, "d", d)
 m <- DBI::dbReadTable(con, "d")
 
+## Expand only in the test, using the actual grouped cell reader with
+## a full grid of levels and one numeric product set to one at a time.
+expanded <- function(D) {
+    parts <- D$sql_terms
+    for (r in seq_along(parts)) {
+        t <- parts[[r]]
+        if (length(t$S)) keys <- setNames(lapply(t$L, seq_len), paste0("__xtx_c", t$S))
+        res <- if (length(t$S)) expand.grid(keys) else data.frame(dummy = 1)
+        for (p in parts) {
+            for (v in p$S) {
+                key <- paste0("__xtx_c", v)
+                if (is.null(res[[key]])) res[[key]] <- 1L
+            }
+            for (m in p$M) res[[m]] <- as.double(m %in% t$M)
+        }
+        parts[[r]]$C <- unname(ns$xtx_sql_cell_design(D, res)[, t$cols, drop = FALSE])
+    }
+    parts
+}
+
 ## the layout of D from the set-up is the layout from the grid, and D is
 ## the design `X` (a model matrix of the rows of `m`, in their order)
 n_checked <- 0L
@@ -43,9 +63,10 @@ check_layout <- function(D, X, info) {
     old <- ns$xtx_sql_prepare(D, NULL)
     expect_identical(old$sql_layout, "grid", info = info)
     expect_identical(length(D$sql_terms), length(old$sql_terms), info = paste(info, ": parts"))
+    actual <- expanded(D)
     for (field in c("term", "S", "L", "Lt", "M", "strides", "cols", "C")) {
         expect_identical(
-            lapply(D$sql_terms, `[[`, field),
+            lapply(actual, `[[`, field),
             lapply(old$sql_terms, `[[`, field),
             info = paste(info, ":", field)
         )
@@ -53,7 +74,7 @@ check_layout <- function(D, X, info) {
     ## every column of the design belongs to the parts of its term
     cols <- lapply(D$sql_terms, function(t) t$cols)
     expect_identical(sort(unique(as.integer(unlist(cols)))), seq_len(ncol(D)), info = paste(info, ": columns"))
-    for (t in D$sql_terms) {
+    for (t in actual) {
         expect_identical(dim(t$C), c(t$Lt, length(t$cols)), info = paste(info, ": dim of C"))
     }
     ## assignment, labels and values against the dense reference
@@ -185,7 +206,7 @@ DBI::dbWriteTable(con, "d2", d2)
 Da <- suppressMessages(design_matrix(y ~ x * f + poly(z, 2):g, con, table = "d"))
 Db <- suppressMessages(design_matrix(Da, con, table = "d2"))
 expect_identical(Db$sql_layout, "setup")
-expect_identical(Db$sql_terms, ns$xtx_sql_prepare(Db, NULL)$sql_terms)
+expect_identical(expanded(Db), ns$xtx_sql_prepare(Db, NULL)$sql_terms)
 ## (the variables are numbered as the plan has them, the rest is the same)
 for (field in c("term", "L", "Lt", "strides", "cols", "C")) {
     expect_identical(lapply(Db$sql_terms, `[[`, field), lapply(Da$sql_terms, `[[`, field), info = field)
@@ -202,7 +223,7 @@ fk <- stats::as.formula(paste("y ~ f +", paste(c("f", paste0("v", seq_len(k))), 
 D <- suppressMessages(design_matrix(fk, con, table = "dk"))
 mk <- DBI::dbReadTable(con, "dk")
 expect_identical(D$sql_layout, "setup")
-expect_identical(D$sql_terms, ns$xtx_sql_prepare(D, NULL)$sql_terms)
+expect_identical(expanded(D), ns$xtx_sql_prepare(D, NULL)$sql_terms)
 expect_equal(unname(crossprod(D)), unname(crossprod(model.matrix(fk, mk))))
 
 ## FALLBACK: when this version of R's model.matrix.default() is not
@@ -215,7 +236,7 @@ D <- tryCatch(remote(y ~ f * x + poly(z, 2):g, contrasts.arg = list(f = "contr.s
 expect_identical(D$sql_layout, "grid")
 Dn <- remote(y ~ f * x + poly(z, 2):g, contrasts.arg = list(f = "contr.sum"))
 expect_identical(Dn$sql_layout, "setup")
-expect_identical(D$sql_terms, Dn$sql_terms)
+expect_identical(D$sql_terms, expanded(Dn))
 expect_identical(colnames(D), colnames(Dn))
 expect_equal(crossprod(D), crossprod(Dn))
 

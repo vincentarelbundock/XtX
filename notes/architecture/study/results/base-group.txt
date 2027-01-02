@@ -1,0 +1,7 @@
+ 50.25% 1696 _multiarray_umath.cpython-315-x86_64-linux-gnu.so [.] DOUBLE_add_X86_V3 - -
+ 14.44% 490 _multiarray_umath.cpython-315-x86_64-linux-gnu.so [.] DOUBLE_pairwise_sum - -
+ 14.17% 477 _multiarray_umath.cpython-315-x86_64-linux-gnu.so [.] PyArray_MapIterNext - -
+ 5.57% 188 _multiarray_umath.cpython-315-x86_64-linux-gnu.so [.] ufunc_at - -
+ 2.85% 99 _multiarray_umath.cpython-315-x86_64-linux-gnu.so [.] call_cached_loop - -
+ 1.28% 58 python3.15 [.] gc_collect_main - -
+ 1.00% 44 python3.15 [.] visit_decref - -

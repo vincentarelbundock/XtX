@@ -16,13 +16,12 @@ import numpy as np
 from ._numpy import floats, unwrap
 from . import _core
 from ._algebra import DesignCombination, _bounded, _jspec
-from ._design import Design, design_finite, from_array, _vector
+from ._design import Design, design_finite, from_array, _check_labels, _vector
 from ._diagonals import gram_diagonal
-from ._graph import eager
 from ._options import n_threads
+from ._storage import freeze_design
 
 
-@eager
 def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool = True, rhs: Any = None) -> GramOperator:
     """Multiply by a weighted Gram matrix without forming it.
 
@@ -64,7 +63,8 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
 
     The sums by levels need an intercept, factors with treatment contrasts, and a main effect for every factor and
     numeric variable. They are used when they save work. For new weights, make another operator from the same
-    design, which keeps the layout of the sums.
+    design, which keeps the layout of the sums. The operator retains the values
+    used to build its diagonal, even if the caller later changes a borrowed array.
 
     Examples
     --------
@@ -91,11 +91,13 @@ def gram_operator(x: Any, *, weights: Any = None, ridge: Any = 0, blocks: bool =
     if not (x.n and x.p and design_finite(x)):
         raise ValueError("`x` must be a finite design with rows and columns.")
     if weights is not None:
+        _check_labels(x, weights)
         weights = np.array(_vector(weights, x.n, "weights"))  # (a copy: the products read them later)
     ridge = np.array(_vector(np.full(x.p, ridge) if np.ndim(ridge) == 0 else ridge, x.p, "ridge"))
     if np.any(ridge < 0):
         raise ValueError("`ridge` must be non-negative.")
     if rhs is not None:
+        _check_labels(x, rhs)
         rhs = _operand(rhs, x.n, "rhs")
     return GramOperator(x, weights, ridge, bool(blocks), rhs)
 
@@ -114,7 +116,6 @@ class GramOperator:
     """The operator X'WX + diag(ridge): see :func:`gram_operator`."""
 
     def __init__(self, x: Any, weights: np.ndarray | None, ridge: np.ndarray, blocks: bool, rhs: np.ndarray | None):
-        self._x, self._weights, self._ridge = x, weights, ridge
         self.shape = (x.p, x.p)
         solver = 0 if weights is not None and weights.min() < 0 else 2 if blocks else 1
         Y = None if rhs is None else rhs.reshape(x.n, -1, order="F")
@@ -123,7 +124,7 @@ class GramOperator:
         for moments in (2, 0):  # (without sums by levels when one overflows)
             self._plan = _plan(x, core, moments)
             kind = self._plan[0]
-            d = gram_diagonal.__wrapped__(x, weights=weights) if kind == 0 else None
+            d = gram_diagonal(x, weights=weights) if kind == 0 else None
             state = _core.gop_build(core, self._plan, solver, weights, ridge, Y, d)
             if state is not None:
                 break
@@ -132,11 +133,13 @@ class GramOperator:
         if not np.all(np.isfinite(self.diagonal)):
             raise ValueError("The diagonal of the Gram matrix is not finite.")
         self.compact = bool(kind)
+        if not self.compact:
+            # Only operators without sufficient moments read rows again.
+            self._x, self._weights, self._ridge = freeze_design(x), weights, ridge
         self.cells = int(self._plan[1]) if kind == 1 else None
         self.transpose = None if rhs is None else x.T @ rhs if product is None else product.reshape(
             (x.p, *rhs.shape[1:]), order="F")
 
-    @eager
     def mult(self, v: Any) -> np.ndarray:
         """The product (X'WX + diag(ridge)) v, for a vector or a matrix."""
         v = _operand(v, self.shape[0], "v")
@@ -151,7 +154,6 @@ class GramOperator:
     dtype = np.dtype(np.float64)
     matvec = rmatvec = __matmul__ = mult
 
-    @eager
     def precondition(self, r: Any) -> np.ndarray:
         """An approximate solution v of (X'WX + diag(ridge)) v = r, for a vector or a matrix."""
         r = _operand(r, self.shape[0], "r")
@@ -171,8 +173,17 @@ def _row_product(x: Any, w: np.ndarray | None, B: np.ndarray) -> np.ndarray:
         isinstance(x, DesignCombination) and x._outer is None)
     if whole and _bounded(x):
         return _core.gram_many(_jspec(x, None), w, B, n_threads())
-    z = x @ B
-    return x.T @ np.asfortranarray(z if w is None else w[:, None] * z)
+    # Keep at most one bounded panel of projected columns (or one
+    # response), even for a long scale chain and many directions.
+    width = _core.block_rows(x.n)
+    result = np.empty_like(B, order="F")
+    for j in range(0, B.shape[1], width):
+        panel = slice(j, j + width)
+        z = x @ B[:, panel]
+        if w is not None:
+            z *= w[:, None]
+        result[:, panel] = x.T @ z
+    return result
 
 
 def _core_design(x: Any) -> Any:
@@ -185,7 +196,4 @@ def _plan(x: Any, core: Any, moments: int) -> np.ndarray:
         return _core.gop_plan(None, x.p, 0)
     if x._scale is not None or not x._verdict():
         moments = 0
-    key = f"gram_plan{moments}"
-    if key not in x._cache:
-        x._cache[key] = _core.gop_plan(core, x.p, moments)
-    return x._cache[key]
+    return x._owned_cache(f"gram_plan{moments}", _core.gop_plan, core, x.p, moments)

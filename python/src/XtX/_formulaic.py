@@ -18,11 +18,10 @@ scoped term to the C core instead of multiplying:
   instead, the column of each level's single 1, so that a factor of L
   levels takes O(L) memory rather than an L x (L - 1) table.
 
-The dense matrix that the core fills from this description multiplies a
-term's factors in the same order as formulaic, so it is identical to
-formulaic's, bit for bit. Anything this module does not describe (a scaled
-term, a factor with an encoder of its own) gives formulaic's dense matrix
-instead, its numeric factors converted to float64 first.
+The core fills the dense matrix by multiplying a term's factors in
+formulaic's order. For terms this module cannot describe, such as a
+scaled term or a factor with its own encoder, formulaic builds the dense
+matrix. Both paths widen numeric factors to float64 before multiplication.
 
 All this is a materializer, formulaic's way to add an output: a subclass of
 its own class for the data (pandas or narwhals), whose last step builds a
@@ -44,6 +43,7 @@ import itertools
 import re
 from collections.abc import Iterator, Mapping
 from typing import Any
+from uuid import uuid4
 
 import formulaic
 import numpy as np
@@ -71,7 +71,7 @@ from ._remote import is_connection, remote_design
 from ._remote_dialects import is_database
 from ._remote_source import (column_names, database_design, is_parquet_source, is_relation, parquet_design,
                              relation_design)
-from ._structure import Builder, Structure
+from ._structure import Builder, Structure, _immutable
 from ._structure import Term as Term  # resolve terms in designs pickled before the move
 
 # Treatment and SAS contrasts as index maps (False: dense tables, for tests)
@@ -144,7 +144,7 @@ def _codes(expr: str, codes: np.ndarray, values: Any, levels: Any) -> np.ndarray
     return out
 
 
-def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
+def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None, partition=None):
     """The codes and the levels of a categorical factor, formulaic's encoding of no rows and its contrasts; None for
     an encoder other than formulaic's contrasts."""
     encoder = ev.metadata.encoder
@@ -163,10 +163,13 @@ def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray
             if "categories" in state.get(key, {}):
                 _codes(f"{ev.expr}[{key}]", *distinct(column), state[key]["categories"])
         return None
-    codes, values = distinct(raw)
+    if partition is None:
+        codes, values = distinct(raw)
     # formulaic's encoder on no rows of a categorical, in a fresh materializer (nothing is taken from the caches of
     # the real one): it finds the levels, records its state and names the columns
-    if "categories" in state:
+    if partition is not None:
+        levels = partition.levels
+    elif "categories" in state:
         levels = state["categories"]
     else:
         levels = values if isinstance(getattr(raw, "dtype", None), pd.CategoricalDtype) else pd.Series(
@@ -181,13 +184,19 @@ def _coded(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray
         del spec.encoder_state[ev.expr]  # (formulaic encodes the whole column instead)
         return None
     levels = list(state["categories"])
-    return _codes(ev.expr, codes, values, levels), levels, encoded, state["contrasts"].contrasts
+    if partition is None:
+        ids = _codes(ev.expr, codes, values, levels)
+    elif levels == partition.levels:
+        ids = partition.codes
+    else:
+        raise FactorEncodingError(f"Factor `{ev.expr}` has inconsistent level orders.")
+    return ids, levels, encoded, state["contrasts"].contrasts
 
 
-def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None):
+def _categorical(spec: ModelSpec, ev: EvaluatedFactor, reduced: bool, kept: np.ndarray | None, partition=None):
     """Codes, levels, contrast table (None with an index map), names, dtypes and index map of a categorical
     factor; None for an encoder other than formulaic's contrasts."""
-    coded = _coded(spec, ev, reduced, kept)
+    coded = _coded(spec, ev, reduced, kept, partition)
     if coded is None:
         return None
     codes, levels, encoded, contrasts = coded
@@ -232,6 +241,14 @@ def _dtypes(m: Any) -> list[np.dtype]:
     return [_dtype(m[c]) for c in m.columns]
 
 
+class _Terms(list):
+    """Formulaic preserves its term list across ModelSpec.update and prediction."""
+
+    def __init__(self, terms, schema):
+        super().__init__(terms)
+        self.schema = schema
+
+
 def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]) -> Structure | None:
     """The structure of formulaic's model matrix, from its materializer (which has evaluated the factors), the spec
     and the rows to drop, or None when it has a term this module does not describe."""
@@ -262,7 +279,9 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
                 if kind is Factor.Kind.CATEGORICAL:
                     component = builder.get(ev.expr, sf.reduced)
                     if component is None:
-                        encoding = _categorical(spec, ev, sf.reduced, mat.kept(drop_rows))
+                        # Both contrasts encode the same evaluated variable on these rows.
+                        partition = builder.get(ev.expr, not sf.reduced)
+                        encoding = _categorical(spec, ev, sf.reduced, mat.kept(drop_rows), partition)
                         if encoding is None:
                             return None
                         codes, levels, table, names, dtypes, cmap = encoding
@@ -280,7 +299,7 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
                             return None
                         component = builder.numeric(ev.expr, columns, variant=tuple(names), names=names,
                                                     expr=ev.expr, dtypes=[_dtype(v) for v in encoded.values()],
-                                                    copy=True)
+                                                    owned=True)
                 else:
                     return None
                 comps.append(component)
@@ -308,8 +327,13 @@ def _structure(mat: FormulaicMaterializer, spec: ModelSpec, drop_rows: list[int]
             ]
         )
 
-    return builder.finish(spec=mat._own(spec), index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
-                          kept=mat.kept(drop_rows), context=mat.kept_context())
+    schema = getattr(spec.structure, "schema", None)
+    result = builder.finish(index=mat.kept_index(drop_rows), backend=mat.backend(), data=mat.source,
+                            kept=mat.kept(drop_rows), context=mat.kept_context(), schema=schema)
+    if result.schema is not schema:
+        spec = spec.update(structure=_Terms(spec.structure, result.schema))
+    result.spec = mat._own(spec)
+    return result
 
 
 class FormulaicMaterializer(FormulaMaterializer):
@@ -334,7 +358,11 @@ class FormulaicMaterializer(FormulaMaterializer):
     With ``materializer_params={"include": ["w", "firm"]}``, rows missing either extra column are
     dropped without adding regressors. A one-sided formula string, such as ``"~ w + firm"``, works too.
     A numeric design can have zero complete rows. Factor levels are read on the first request
-    for a product, column layout or model spec.
+    for a product, column layout or model spec. A categorical column can use
+    Formulaic's built-in contrasts, for example ``C(f, contr.sum)`` or
+    ``C(f, contr.treatment("B"), levels=["A", "B", "C"])``. Remote contrast
+    arguments and levels must be literals. Formulaic constructs the contrast
+    from the level labels while the rows stay in the database.
     Each product reads the rows again, so that they must stay the same. A DuckDB relation or view that draws a sample
     or calls a random function is an error: store its rows in a table first. A product whose scan counts another number
     of rows than an earlier one is an error too, and so is a new level of a factor. Other changes are not seen: rows
@@ -351,12 +379,18 @@ class FormulaicMaterializer(FormulaMaterializer):
     ``m.rhs``). Its ``model_spec`` makes the same design of new data in a data frame, with the levels, contrasts and
     transform state of the first data: ``m.model_spec.get_model_matrix(new)``.
 
-    The matrix is formulaic's, bit for bit, but for two deliberate differences. XtX converts numeric variables to
-    float64 before it multiplies them in an interaction (``a:b``), where formulaic multiplies in their own dtypes:
-    ``int8`` 100 times 100 is 10000 here, and 16 in formulaic. And a new level of a factor, which the first data or
-    ``C(v, levels=...)`` do not have, is an error, as in R: formulaic warns, and gives the row the zeros of the
-    reference level. A category that no row has is not a new level. A missing value of a factor is an error too with
-    ``na_action="ignore"``, for the same reason; those of numeric variables are ``nan`` in the design.
+    In memory, XtX preserves formulaic's retained rows and the names, order and meaning of its columns.
+    Dense finite values match exactly, including signed zeros. Infinities have the same sign and NaNs occur
+    in the same positions. NaN payloads may differ.
+
+    Numeric interactions are an exception. XtX converts numeric variables to float64 before multiplying
+    them in ``a:b``. Formulaic uses the variables' own dtypes, so ``int8`` 100 times 100 gives 16 in formulaic
+    and 10000 in XtX.
+
+    XtX raises ``FactorEncodingError`` for an observed level outside the original or explicitly supplied
+    levels (``C(v, levels=...)``). Formulaic warns and encodes that row with zeros. Unused categories are
+    harmless. With ``na_action="ignore"``, missing factor values also raise an error and missing numeric
+    values become NaNs. Reusing a model specification requires the same factor kinds on new data.
 
     Formulas are Python code, which formulaic evaluates for data in memory: pass them only from sources you trust.
 
@@ -411,6 +445,7 @@ class FormulaicMaterializer(FormulaMaterializer):
 
     @override
     def get_model_matrix(self, spec: Any, drop_rows: Any = None, **spec_overrides: Any) -> Any:
+        self._row_origin = uuid4().bytes
         try:
             return super().get_model_matrix(spec, drop_rows, **spec_overrides)
         finally:  # (formulaic keeps the materializer in a reference cycle: its columns would wait for the collector)
@@ -426,7 +461,7 @@ class FormulaicMaterializer(FormulaMaterializer):
             if len(drop_rows):
                 mask = np.ones(self.nrows, dtype=bool)
                 mask[np.asarray(drop_rows, dtype=np.intp)] = False
-                keep = np.flatnonzero(mask)
+                keep = _immutable(np.flatnonzero(mask))
             self._kept = (drop_rows, keep)
         return self._kept[1]
 
@@ -458,6 +493,7 @@ class FormulaicMaterializer(FormulaMaterializer):
         native = spec.update(materializer=self.NATIVE.REGISTER_NAME, output=self.NATIVE.REGISTER_OUTPUTS[0])
         S = _structure(self, native, drop_rows)
         D = self._dense(native, drop_rows) if S is None else Design(structure=S)
+        D._row_origin = self._row_origin
         return DesignMatrix(D, spec=D.model_spec)
 
     def _own(self, spec: ModelSpec) -> ModelSpec:
@@ -477,11 +513,12 @@ class FormulaicMaterializer(FormulaMaterializer):
                 self.factor_cache[expr] = EvaluatedFactor(factor=e.factor, values=_widen(e.values),
                                                           variables=e.variables)
         mm = super()._build_model_matrix(spec, drop_rows)
-        D = Design(dense=np.asfortranarray(np.asarray(mm.to_numpy(), dtype=np.float64)), names=list(mm.columns),
-                   spec=self._own(mm.model_spec), index=self.kept_index(drop_rows),
-                   dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
-        D._shared = False  # (formulaic's matrix, built from the data)
-        D._src = (self.source, self.kept(drop_rows), self.kept_context())
+        D = Design._owned_dense(np.asarray(mm.to_numpy(), dtype=np.float64), names=list(mm.columns),
+                                spec=self._own(mm.model_spec), index=self.kept_index(drop_rows),
+                                dtypes=_dtypes(mm.__wrapped__), backend=self.backend())
+        D._row_selection = self.kept(drop_rows)
+        D._src = (self.source, D._row_selection, self.kept_context())
+        D._row_source = True
         return D
 
 

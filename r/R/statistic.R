@@ -2,8 +2,8 @@
 ## generic for (within groups, weighted). Without groups it gives the values
 ## of colSums()/colMeans() for a design and of sum()/mean() for columns;
 ## within groups it is the grouped sums of xtx_group_sums() (groups_public.R),
-## divided by the counts for "mean". Weights scale the rows (w * x) for the
-## numerator and are summed with the same groups for the denominator.
+## divided by the counts for "mean". A weighted mean divides the dot
+## product with the weights by their sum over the same rows.
 
 #' Column statistics of a design and grouping diagnostics
 #'
@@ -17,6 +17,11 @@
 #' `"max"` give the extremes, or `NA` without rows. `"nobs"` counts
 #' nonmissing values, excluding both `NA` and `NaN`.
 #'
+#' In memory, sums use the same arithmetic checks with or without groups.
+#' An unweighted mean can remain finite even when the sum overflows.
+#' For example, averaging two copies of `.Machine$double.xmax` gives that
+#' same value.
+#'
 #' `"var"` and `"sd"` give the sample variance and standard deviation.
 #' Both use centered differences and divide the sum of squared deviations
 #' by the sample size minus one. A sample with fewer than two observations
@@ -28,12 +33,20 @@
 #' contains missing values, or if there are no observations.
 #'
 #' @section Weights versus scaling:
-#' Scaling a design changes its data; `weights` weights the statistic. With
-#' `weights = w`, `"sum"` is `sum(w * x)`, the same value as the statistic of
-#' the scaled design `w * D` without `weights`, and `"mean"` is `sum(w * x) /
-#' sum(w)` (within each group; a zero total weight gives `NaN`). So
-#' `design_statistic(w * D, "mean", by = g)` is `sum(w * x) / n_g`, and
-#' `design_statistic(D, "mean", by = g, weights = w)` is `sum(w * x) / sum(w)`.
+#' For `"sum"` and `"mean"`, weights may have either sign. In memory,
+#' `weights = w` computes a dot product of each column with `w`. Writing
+#' `w * D` rounds each product before summation. The totals can differ
+#' when large terms cancel or a product overflows. The means also use
+#' different divisors within each group.
+#'
+#' * `design_statistic(w * D, "mean", by = g)` divides by the group size.
+#' * `design_statistic(D, "mean", by = g, weights = w)` divides by `sum(w)`.
+#'   In memory, a zero divisor gives `NaN` for a zero total and `Inf` or
+#'   `-Inf` for a nonzero finite total.
+#'
+#' In memory, grouped sums and means use the same cancellation checks
+#' as `crossprod(g, x)`. Results can differ from `base::rowsum()` when
+#' large terms nearly cancel. See [design_groups()].
 #'
 #' For `"var"` and `"sd"`, weights are frequencies. They must be finite
 #' nonnegative integers. Zero weights exclude a row, even when its value is
@@ -42,11 +55,10 @@
 #' do not take weights.
 #'
 #' @section Missing values:
-#' Except for `"nobs"`, missing values propagate. A column (of a
-#' group) with a missing value gives `NA`. There is no `na.rm`: replace the
-#' missing values first, with `with(D, ifelse(is.na(v), 0, v))` (see
-#' [design_methods]), and count the values that are present with
-#' `!is.na(v)`. A group without rows has the mean `NaN`.
+#' Missing values can give `NA` or `NaN` in sums and means. A group without
+#' rows has mean `NaN`. Use `"nobs"` to count values that are present.
+#' There is no `na.rm` argument. To replace missing values first, use
+#' `with(D, ifelse(is.na(v), 0, v))` (see [design_methods]).
 #'
 #' @section Grouping diagnostics:
 #' For a grouping `g`, `design_statistic(g, "counts")` gives the number of
@@ -101,8 +113,11 @@
 #'   list with one matrix or vector per grouping.
 #'   With a remote grouping made by [design_groups()] with `lazy = TRUE`,
 #'   the matrix can be a lazy `xtx_group_stat`. Use `as.matrix()` to read it.
+#'   Calling `colSums()` on that result with its default arguments sums the
+#'   groups in SQL and returns just the column totals.
 #'   Later sweeps can share the preceding rows through common table expressions.
 #'   Weighted means outside DuckDB return an ordinary matrix.
+#' @aliases colSums,xtx_group_stat-method
 #' @seealso [design_groups()] for groupings, and the section *Rows, designs
 #'   and backends* there for the columns and groups of each backend.
 #' @examples
@@ -140,9 +155,6 @@
 #' }
 #' @export
 design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("design_statistic", list(x, stat, by, weights), TRUE))
-    }
     if (inherits(x, "xtx_groups")) {
         checkmate::assert_choice(stat, c("counts", "nested", "balanced", "singletons", "min_size",
                                          "max_size", "occupied", "components"))
@@ -158,13 +170,17 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (is.list(by) && is.null(oldClass(by)) && any(vapply(by, function(g) is.list(g) && !is.null(g$weights), NA))) {
         return(lapply(by, function(g) design_statistic(x, stat, g, weights)))
     }
-    if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
-    if (inherits(by, "xtx_groups") && isTRUE(by$lazy)) {
+    if (inherits(by, "xtx_groups") && isTRUE(by$lazy) && stat %in% c("sum", "mean", "sd")) {
         result <- xtx_lazy_stat(x, stat, by, weights)
+        if (inherits(result, "xtx_group_stat") && is.null(weights) && stat != "sum" &&
+            (xtx_is_any_design(x) || xtx_is_column(x))) {
+            result$lookup <- list(stat = stat, x = x, group = by)
+        }
         if (!is.null(result)) return(result)
         by$lazy <- NULL
     }
-    if (xtx_is_sub(x)) {
+    if (!stat %in% c("sum", "mean")) return(xtx_stat_extra(x, stat, by, weights))
+    if (xtx_is_sub(x) && xtx_is_remote(x) && (!is.null(by) || !is.null(weights))) {
         return(xtx_sub_select(design_statistic(xtx_sub_of(x), stat, by, weights), xtx_sub_cols(x)))
     }
     if (xtx_is_group_name(by)) {
@@ -179,7 +195,6 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (is.null(by)) {
         return(xtx_stat_columns(x, stat))
     }
-    ## (bare codes go straight to their kernel, unchecked, from here)
     if (stat == "sum") {
         return(xtx_group_sums(x, by))
     }
@@ -187,8 +202,10 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     if (inherits(x, "xtx_remote") && inherits(by, "xtx_groups")) {
         return(xtx_remote_colsums(x, by, mean = TRUE))
     }
-    ## (a vector of groups in memory: its codes once for the sums and counts)
-    if (is.atomic(by) && !inherits(x, "xtx_remote")) {
+    ## One local partition serves the sums and counts of each grouping.
+    local_group <- function(g) inherits(g, "xtx_groups") && !inherits(g$design, "xtx_remote")
+    if (!inherits(x, "xtx_remote") && (is.atomic(by) || local_group(by) ||
+        (is.list(by) && is.null(oldClass(by)) && all(vapply(by, local_group, NA))))) {
         return(xtx_group_sums(x, by, mean = TRUE))
     }
     ## (remote columns: the counts are the sums of a constant, in the same query)
@@ -199,9 +216,9 @@ design_statistic <- function(x, stat = "sum", by = NULL, weights = NULL) {
     }
     S <- xtx_group_sums(x, by)
     n <- if (is.list(by) && is.null(oldClass(by))) {
-        lapply(by, xtx_groups_counts, x = x)
+        lapply(by, xtx_groups_counts)
     } else {
-        xtx_groups_counts(x, by)
+        xtx_groups_counts(by)
     }
     if (is.list(S) && !is.matrix(S)) Map(`/`, S, n) else S / n
 }
@@ -213,7 +230,7 @@ xtx_stat_grouped_column <- function(x, by) {
         return(NULL)
     }
     g <- if (is.list(by) && is.null(oldClass(by))) Find(function(gi) inherits(gi, "xtx_groups"), by) else by
-    if (inherits(g, "xtx_groups")) {
+    if (inherits(g, "xtx_groups") && inherits(g$design, "xtx_remote")) {
         x <- xtx_groups_col(x, g, "x")
     }
     if (xtx_is_column(x)) x
@@ -235,15 +252,15 @@ xtx_is_group_name <- function(by) (is.character(by) && length(by) == 1L) || inhe
 ## design, of sum()/mean() for columns (remotely one query for all of them).
 xtx_stat_columns <- function(x, stat) {
     mean <- stat == "mean"
-    if (inherits(x, "xtx_remote")) {
-        return(xtx_remote_colsums(x, NULL, mean))
+    if (xtx_is_remote(x)) {
+        out <- xtx_remote_colsums(xtx_unsub(x), NULL, mean)
+        return(if (xtx_is_sub(x)) out[xtx_sub_cols(x)] else out)
     }
-    if (inherits(x, "xtx_matrix")) {
-        s <- xtx_col_sums(x)
-        return(if (mean) s / nrow(x) else s)
+    cn <- NULL
+    if (!xtx_is_any_design(x)) {
+        cn <- xtx_groups_colnames(x)
+        x <- xtx_stat_bind(x)
     }
-    cn <- xtx_groups_colnames(x)
-    x <- xtx_stat_bind(x)
     if (xtx_is_column(x)) {
         ## (NA when a value is NULL, else the sum, NaN with a NaN: as sum();
         ## over the rows for the mean, as mean())
@@ -252,15 +269,8 @@ xtx_stat_columns <- function(x, stat) {
         out[s$null > 0] <- NA_real_
         return(xtx_stat_names(out, cn))
     }
-    s <- if (is.matrix(x)) {
-        (if (mean) colMeans(x) else colSums(x))
-    } else if (mean) {
-        mean(x)
-    } else {
-        sum(x)
-    }
-    out <- as.double(s)
-    names(out) <- names(s)
+    out <- xtx_p_checked_sums(x)
+    if (mean) out <- xtx_checked_mean(x, out, NROW(x))
     xtx_stat_names(out, cn)
 }
 
@@ -312,24 +322,26 @@ xtx_stat_names <- function(S, cn) {
     S
 }
 
-## With weights: the sums of the rows scaled by w, and for "mean" the sums
-## of w within the same groups (same `by`, so the same rows in the same
-## order).
+## Both totals use the same groups and row order.
 xtx_stat_weighted <- function(x, stat, by, w) {
     cn <- NULL
-    if (xtx_is_design(x)) {
-        w <- xtx_stat_design_weights(x, w)
+    if (xtx_is_any_design(x)) {
+        w <- xtx_stat_design_weights(xtx_unsub(x), w)
         if (inherits(x, "xtx_remote") && (is.null(by) || inherits(by, "xtx_groups"))) {
             return(xtx_remote_colsums(x, by, stat == "mean", weights = w))
         }
-        xw <- xtx_p_scale(x, w)
     } else {
-        cn <- xtx_groups_colnames(x)
         g <- if (inherits(by, "xtx_groups")) {
             by
         } else if (is.list(by) && is.null(oldClass(by))) {
             Find(function(gi) inherits(gi, "xtx_groups"), by)
         }
+        ## Local groupings can have different row orders. Resolve the
+        ## columns of each design after removing repeated groupings.
+        if (!is.null(g) && !inherits(g$design, "xtx_remote")) {
+            return(xtx_group_sums(x, by, mean = stat == "mean", weights = w))
+        }
+        cn <- xtx_groups_colnames(x)
         if (!is.null(g)) {
             x <- xtx_groups_col(x, g, "x")
             w <- xtx_groups_col(w, g, "weights")
@@ -340,14 +352,19 @@ xtx_stat_weighted <- function(x, stat, by, w) {
         if (xtx_ncols(w) != 1L) {
             stop("`weights` must be one column.", call. = FALSE)
         }
-        if (is.matrix(w)) {
-            w <- w[, 1L]
+    }
+    if (!inherits(x, "xtx_remote") && !xtx_is_column(x)) {
+        if (!is.null(by)) {
+            out <- xtx_group_sums(x, by, mean = stat == "mean", weights = w)
+        } else {
+            out <- xtx_p_checked_sums(x, weights = w)
+            if (stat == "mean") out <- out / xtx_p_checked_sums(w)
         }
-        ## (a k-column column times a one-column one: each column times w)
-        xw <- x * w
-        if (stat == "mean" && !is.null(by) && xtx_is_column(xw) && xtx_is_column(w)) {
-            return(xtx_stat_ratio(xw, w, by, cn))
-        }
+        return(xtx_stat_names(out, cn))
+    }
+    xw <- if (xtx_is_any_design(x)) xtx_p_scale(x, w) else x * w
+    if (stat == "mean" && !is.null(by) && xtx_is_column(xw) && xtx_is_column(w)) {
+        return(xtx_stat_ratio(xw, w, by, cn))
     }
     num <- xtx_stat_names(design_statistic(xw, "sum", by), cn)
     if (stat == "sum") {
@@ -457,6 +474,7 @@ xtx_rowsum <- function(x, group, reorder = TRUE, na.rm = FALSE, ...) {
     if (!is.atomic(group) || !is.null(dim(group))) {
         stop("`reorder = FALSE` needs `group` as a vector with one value per row.", call. = FALSE)
     }
+    ## Set first-occurrence labels on the completed matrix, never on a graph node.
     ugroup <- unique(group[!is.na(group)])
     out <- design_statistic(x, "sum", by = xtx_match_values(group, ugroup)) # NA stays NA: an error there
     rownames(out) <- as.character(ugroup)

@@ -22,17 +22,18 @@ def test_grouped_gram(kind):
             ref /= np.bincount(i % 7)[:, None]
         for return_scores in (True, False):
             start = len(d._log)
-            with XtX.design_fuse() as out:
-                g = XtX.design_groups(d, "g")
-                if kind == "means":
-                    result = XtX.design_statistic(d, "mean", by=g)
-                    s = result.values
-                else:
-                    result = s = g.T @ (x if kind == "vector" else d)
-                out.output(gram=s.T @ s, G=g.G)
-                if return_scores:
-                    out.output(scores=result)
-            assert len(d._log) == start + 1
+            out = {}
+            g = XtX.design_groups(d, "g", lazy=True)
+            if kind == "means":
+                result = XtX.design_statistic(d, "mean", by=g)
+                s = result.values
+            else:
+                result = s = g.T @ (x if kind == "vector" else d)
+            out.update(gram=s.T @ s, G=g.G)
+            if return_scores:
+                out.update(scores=np.asarray(s))
+            # Returning the scores requires their own grouped result.
+            assert len(d._log) == start + (2 if return_scores else 1)
             assert out["G"] == 7
             np.testing.assert_allclose(out["gram"], ref.T @ ref)
             if return_scores:

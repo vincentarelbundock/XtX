@@ -6,6 +6,7 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
     if (isTRUE(dots$LAPACK)) {
         stop("`LAPACK = TRUE` is not supported for design matrices.", call. = FALSE)
     }
+    x <- xtx_freeze(x)
     xtx_qr_factor(x, tol, function() if (isTRUE(getOption("xtx.qr_center", TRUE))) xtx_qr_center_design(x)) %||%
         xtx_qr_dense(x, tol)
 }
@@ -22,17 +23,18 @@ qr.xtx_matrix <- function(x, tol = 1e-07, ...) {
 xtx_qr_factor <- function(x, tol, center, Y = NULL) {
     checkmate::assert_number(tol, lower = 0, finite = TRUE)
     remote <- xtx_is_remote(x)
-    moments <- function(D) if (remote) xtx_remote_gram_xty(D, Y) else list(xtx = crossprod(D))
     own <- shifted <- NULL
     ask <- function(what, W) {
         switch(what,
-            gram = (own <<- moments(x))$xtx,
+            gram = if (remote) (own <<- xtx_remote_gram_xty(x, Y))$xtx else crossprod(x),
             products = crossprod(x, xtx_p_mult(x, W)),
             norms = xtx_p_colnorms(xtx_p_mult(x, W)),
             rows = nrow(x),
             smallest = xtx_p_min_nonzero(x),
             shift = (shifted <<- center())$T,
-            `shifted gram` = (shifted <<- c(shifted, moments(shifted$x)))$xtx,
+            `shifted gram` = if (remote) {
+                (shifted <<- c(shifted, xtx_remote_gram_xty(shifted$x, Y)))$xtx
+            } else crossprod(shifted$x),
             `shifted products` = crossprod(shifted$x, xtx_p_mult(shifted$x, W))
         )
     }
@@ -48,25 +50,27 @@ xtx_qr_factor <- function(x, tol, center, Y = NULL) {
         }
         return(NULL)
     }
-    key <- if (!is.null(Y)) xtx_column_key(Y)
-    if (is.null(own$xty) && !is.null(shifted$xty)) {
-        own$xty <- backsolve(shifted$T, shifted$xty, transpose = TRUE)
-    }
     fields <- list(R = out$R, rank = out$rank, pivot = out$pivot, tol = tol)
-    if (remote) {
-        fields <- c(fields, list(G = out$G, xty = own$xty, xty_of = key))
-    }
     if (!is.null(out$Rt)) {
         top <- seq_len(out$rank)
         keep <- out$pivot[top]
         fields$centered <- list(
             design = shifted$x,
             T = shifted$T[keep, keep, drop = FALSE],
-            Rt = out$Rt[top, top, drop = FALSE],
-            G = shifted$xtx,
-            xty = shifted$xty,
-            xty_of = key
+            Rt = out$Rt[top, top, drop = FALSE]
         )
+    }
+    ## Local refinement reads residuals from the rows. Only remote solves
+    ## retain the moments returned by the database scan.
+    if (remote) {
+        key <- if (!is.null(Y)) xtx_column_key(Y)
+        if (is.null(own$xty) && !is.null(shifted$xty)) {
+            own$xty <- backsolve(shifted$T, shifted$xty, transpose = TRUE)
+        }
+        fields <- c(fields, list(G = out$G, xty = own$xty, xty_of = key))
+        if (!is.null(fields$centered)) {
+            fields$centered <- c(fields$centered, list(G = shifted$xtx, xty = shifted$xty, xty_of = key))
+        }
     }
     xtx_new_qr(x, fields)
 }
@@ -89,7 +93,7 @@ xtx_new_qr <- function(x, fields) {
 xtx_qr_center_design <- function(x) {
     sc <- NULL
     if (xtx_is_comb(x)) {
-        if (!is.null(x$design2)) {
+        if (!is.null(x$design2) || is.list(x$scale)) {
             return(NULL)
         }
         sc <- x$scale
@@ -98,17 +102,7 @@ xtx_qr_center_design <- function(x) {
     if (identical(x$path, "dense")) {
         return(xtx_qr_center_dense(x$dense, sc))
     }
-    if (is.null(x$vars) || !is.environment(x$cache)) {
-        return(NULL)
-    }
-    key <- list(x$vars, x$setup, x$contrasts, colnames(x))
-    hit <- x$cache$qr_center
-    if (!is.null(hit) && identical(hit$key, key)) {
-        ctr <- hit$value
-    } else {
-        ctr <- tryCatch(xtx_p_center(x), xtx_core_error = stop, error = function(e) NULL)
-        x$cache$qr_center <- list(key = key, value = ctr)
-    }
+    ctr <- tryCatch(xtx_p_center(x), xtx_core_error = stop, error = function(e) NULL)
     if (is.null(ctr)) {
         return(NULL)
     }
@@ -218,33 +212,27 @@ xtx_center_sample <- function(D) {
     ## The sample chooses constants only. The plan supplies all factor
     ## levels and contrasts, including levels absent from those rows.
     design <- xtx_frame_design(D, mf)
-    if (ncol(design) != D$p) return(NULL)
-    xtx_center_from_terms(design, means$shift)
+    if (is.null(xtx_layout(design)) || ncol(design) != D$p) return(NULL)
+    xtx_center_from_terms(design, means)
 }
 
-## The numeric variables `vars` of a model frame (its "terms": but the
-## response) and, for those whose mean, in the rows `idx` (NULL: all), is
-## large compared with their spread, that mean: list(num, shift (named by
-## variable)), or NULL when no variable is to be shifted. One variable at
-## a time, on its sampled values: no frame of the sample is formed
-## (subsetting a data frame copies every column and checks its row names,
-## which took more time than the least squares of a small design).
-xtx_center_means <- function(frame, idx = NULL, vars = names(frame)) {
-    tt <- attr(frame, "terms")
+## Named shifts of numeric predictors with a large mean relative to
+## their spread. Sample one column at a time to avoid copying the frame.
+xtx_center_means <- function(frame, idx = NULL, vars = names(frame), tt = attr(frame, "terms")) {
     resp <- if (!is.null(tt) && attr(tt, "response") > 0L) xtx_terms_vars(tt)$names[attr(tt, "response")]
-    num <- character(0)
     shift <- numeric(0)
     for (nm in setdiff(vars, resp)) {
-        v <- frame[[nm]]
+        v <- .subset2(frame, nm)
+        if (inherits(v, "factor") || length(attr(v, "dim")) == 2L) next
+        v <- xtx_method_input(v)
         if (!identical(stats::.MFclass(v), "numeric")) {
             next
         }
-        num <- c(num, nm)
         ## only variables whose mean is large compared with their spread
         mu <- .Call(C_xtx_center_shift, as.double(if (is.null(idx)) v else v[idx]))
         if (mu != 0) shift[[nm]] <- mu
     }
-    if (length(shift)) list(num = num, shift = shift)
+    if (length(shift)) shift
 }
 
 xtx_center_key <- function(shift) paste(sort(names(shift)), collapse = "\r")
@@ -276,40 +264,33 @@ xtx_keep_seed <- function(expr) {
     expr
 }
 
-## Centering of the numeric variables of an in-memory design (see
-## xtx_p_center()), from its terms mt and model frame mf: list(shift, T), with
-## the design of the shifted frame X~ = X T and T unit upper triangular, or
-## NULL. As xtx_center() does for remote designs: only variables whose mean
-## is large compared with their spread, and only when such a T exists
-## (derived directly from the terms).
+## A shift may apply to several terms of a design. Its candidates are the
+## active numeric slots of the matrix, even when no formula was involved.
+## The core must prove X(shifted) = X T from the complete term encodings.
 xtx_center_memory <- function(design) {
-    mt <- design$training_terms
-    mf <- design$vars
-    cache <- attr(design$setup, "xtx_shared")
-    ## (a developer switch: xtx.fit turns the centering of its fits off with it)
-    if (!isTRUE(getOption("xtx.fe_center", TRUE))) {
-        return(NULL)
-    }
-    if (attr(mt, "intercept") == 0L) {
-        return(NULL)
-    }
+    layout <- xtx_layout(design)
+    mf <- xtx_vars(design)
+    cache <- xtx_layout_cache(design)
+    ## In 0 + f + f:x, each slope can shift along its own indicator.
+    ## Let the same proof as remote QR decide whether those columns exist.
+    slots <- xtx_key_vars(layout)
+    numeric_slots <- slots[layout$nlevs[slots] == 0L]
+    if (!length(numeric_slots)) return(NULL)
     ## the decision and the shift from a systematic sample of rows (any
     ## shift is exact; a shift near the mean keeps the sums accurate): 1e5
     ## evenly spaced rows, each position rounded to the nearest row (they
     ## are distinct, their step exceeding one, and none is halfway between
     ## two rows: its fractional part is a multiple of 1 / 99999)
-    tv <- xtx_terms_vars(mt)$names
-    nr <- nrow(mf)
-    attr(mf, "terms") <- mt
+    nr <- design$n
     means <- xtx_center_means(
         mf,
         if (nr > 1e5) as.integer(seq.int(1, nr, length.out = 1e5) + 0.5),
-        intersect(tv, names(mf))
+        attr(mf, "names")[numeric_slots], tt = NULL
     )
     if (is.null(means)) {
         return(NULL)
     }
-    xtx_center_from_terms(design, means$shift, cache)
+    xtx_center_from_terms(design, means, cache)
 }
 
 xtx_center_from_terms <- function(design, shift, cache = NULL) {
@@ -319,7 +300,7 @@ xtx_center_from_terms <- function(design, shift, cache = NULL) {
     }
     ## Use only transformations established for all levels by the terms.
     ## Otherwise the QR core can correct the unshifted factor from the rows.
-    terms <- .Call(C_xtx_center_terms, design, match(names(shift), names(design$vars)) - 1L)
+    terms <- .Call(C_xtx_center_terms, design, match(names(shift), attr(xtx_vars(design), "names")) - 1L)
     if (is.null(terms)) return(NULL)
     Tm <- .Call(C_xtx_center_closed, terms[[1L]], terms[[2L]], shift)
     if (is.null(Tm)) return(NULL)

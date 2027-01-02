@@ -9,10 +9,8 @@ setOldClass("xtx_matrix")
 #'   for `*` and `/`.
 #' @export
 Ops.xtx_matrix <- function(e1, e2) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer(.Generic, if (missing(e2)) list(e1) else list(e1, e2)))
-    }
     op <- .Generic
+    if (op == "/" && xtx_matrix_divisor(e1, e2)) return(xtx_design_columns(e1) / e2)
     if (nargs() == 1L) {
         if (op == "+") {
             return(e1)
@@ -46,14 +44,12 @@ Ops.xtx_matrix <- function(e1, e2) {
                 call. = FALSE
             )
         }
-        t2 <- xtx_terms(e2)
-        if (op == "-") {
-            t2 <- lapply(t2, function(t) {
-                t$scale <- xtx_times(t$scale, -1)
-                t
-            })
+        if (!is.null(e1$design2) || !is.null(e2$design2)) {
+            stop("A design matrix can combine at most two designs.", call. = FALSE)
         }
-        return(xtx_from_terms(c(xtx_terms(e1), t2)))
+        right <- if (op == "-") xtx_times(e2$scale, -1) else e2$scale
+        return(xtx_combine(e1[["design"]] %||% e1, e1$scale,
+                           e2[["design"]] %||% e2, right))
     }
     stop(sprintf("`%s` is not supported for design matrices.", op), call. = FALSE)
 }
@@ -64,10 +60,9 @@ Ops.xtx_matrix <- function(e1, e2) {
 chooseOpsMethod.xtx_matrix <- function(x, y, mx, my, cl, reverse) inherits(y, "xtx_column")
 
 ## Is `x` a combination of scaled designs (rather than one plain design)?
-xtx_is_comb <- function(x) !is.null(x[["design"]])
+xtx_is_comb <- function(x) !is.null(.subset2(x, "design"))
 
-## A design matrix as a list of terms, each a plain design and its row scale
-## (NULL for 1).
+## The inputs of a combination, before scaling their sum.
 xtx_terms <- function(x) {
     if (!xtx_is_comb(x)) {
         return(list(list(design = x, scale = NULL)))
@@ -85,10 +80,24 @@ xtx_scale_length_msg <- function(n) {
     sprintf("A design matrix can only be scaled by a number or a numeric vector of length %d (one value per row).", n)
 }
 
-## scale * s, where a NULL scale is 1 and s is a number or a vector of length n
+## One scale fits in a plain vector. Multiple scales stay in application
+## order because each multiplication rounds before the next one starts.
+xtx_scales <- function(s) {
+    if (is.null(s)) list() else if (is.list(s)) s else list(s)
+}
+
+xtx_all_scales <- function(x) c(xtx_scales(x$scale), xtx_scales(x$scale2), xtx_scales(x$outer))
+
 xtx_times <- function(scale, s) {
     s <- as.double(s)
-    if (is.null(scale)) s else scale * s
+    if (is.null(scale)) s else c(xtx_scales(scale), list(s))
+}
+
+xtx_apply_scales <- function(x, scales) {
+    if (is.null(scales)) return(x)
+    if (!is.list(scales)) return(scales * x)
+    for (s in scales) x <- s * x
+    x
 }
 
 ## Row scales or weights (a number, or one value per row; NULL for none) as
@@ -105,28 +114,20 @@ xtx_scale <- function(x, s) {
     if (!is.numeric(s) || !(length(s) %in% c(1L, n)) || !is.null(dim(s))) {
         stop(xtx_scale_length_msg(n), call. = FALSE)
     }
-    terms <- lapply(xtx_terms(x), function(t) {
-        t$scale <- xtx_times(t$scale, s)
-        t
-    })
-    xtx_from_terms(terms)
+    if (!xtx_is_comb(x)) return(xtx_combine(x, as.double(s)))
+    if (is.null(x$design2)) {
+        x$scale <- xtx_times(x$scale, s)
+    } else {
+        ## Scaling the summands separately may overflow before cancellation.
+        x$outer <- xtx_times(x$outer, s)
+    }
+    x$cache <- new.env(parent = emptyenv())
+    x
 }
 
-xtx_from_terms <- function(terms) {
-    if (length(terms) > 2L) {
-        stop("A design matrix can combine at most two designs.", call. = FALSE)
-    }
-    t1 <- terms[[1L]]
-    if (length(terms) == 1L && is.null(t1$scale)) {
-        return(t1$design)
-    }
-    t2 <- if (length(terms) == 2L) terms[[2L]] else list(design = NULL, scale = NULL)
-    xtx_combine(t1$design, t1$scale, t2$design, t2$scale)
-}
-
-## Row i is scale[i] * x1_i + scale2[i] * x2_i, for plain designs x1 and x2
-## (x2 optional) with the same rows and columns.
-xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL) {
+## Row i finishes each scaled term before adding them, then applies outer.
+xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL,
+                        outer = NULL, cache = new.env(parent = emptyenv())) {
     if (
         !is.null(design2) &&
             (nrow(design2) != nrow(design) || !identical(colnames(design2), colnames(design)))
@@ -134,7 +135,7 @@ xtx_combine <- function(design, scale = NULL, design2 = NULL, scale2 = NULL) {
         stop("The design matrices must have the same rows and columns.", call. = FALSE)
     }
     structure(
-        list(design = design, scale = scale, design2 = design2, scale2 = scale2, cache = new.env(parent = emptyenv())),
+        list(design = design, scale = scale, design2 = design2, scale2 = scale2, outer = outer, cache = cache),
         class = "xtx_matrix"
     )
 }
@@ -150,26 +151,27 @@ xtx_comb_dense <- function(x) {
             return(J)
         }
     }
-    X <- as.matrix(x$design)
-    J <- if (is.null(x$scale)) X else x$scale * X
-    if (!is.null(x$design2)) {
-        X2 <- as.matrix(x$design2)
-        J <- J + (if (is.null(x$scale2)) X2 else x$scale2 * X2)
-    }
-    attributes(J) <- attributes(X)[c("dim", "dimnames")]
+    xtx_comb_values(x, as.matrix)
+}
+
+## Materialization and selected columns use the same host arithmetic.
+xtx_comb_values <- function(x, columns) {
+    X <- columns(x$design)
+    J <- xtx_apply_scales(X, x$scale)
+    if (!is.null(x$design2)) J <- J + xtx_apply_scales(columns(x$design2), x$scale2)
+    J <- xtx_apply_scales(J, x$outer)
+    attributes(J) <- list(dim = dim(X), dimnames = dimnames(X))
     J
 }
 
-## Can the C kernels handle this object? Otherwise use dense algebra.
-kernel_ok <- function(d) {
-    if (is.null(d$setup)) {
-        return(FALSE)
-    }
-    s <- d$setup
-    ## (a property of the set-up: cached where its designs share it)
-    xtx_memo(attr(s, "xtx_shared"), "kernel_ok",
-             s$nterms == 0L || max(colSums((s$factors != 0) & (s$columns != 0))) <= 31L)
+## Eligibility depends on the number of inputs in each compiled term.
+kernel_ok <- function(d, dense = FALSE) {
+    if (dense && !is.null(m <- .subset2(d, "dense"))) return(is.double(m) && !is.object(m))
+    .Call(C_xtx_kernel_ok, .subset2(d, "setup"))
 }
+
+## Classed matrices may implement their own subsetting or arithmetic.
+xtx_classed_dense <- function(d) is.object((d[["design"]] %||% d)$dense) || is.object(d$design2$dense)
 
 ## `value`, evaluated once and kept in the environment `cache` under `key`
 ## (NULL: not kept). For values that are never NULL.
@@ -181,13 +183,14 @@ as_jac <- function(x) {
     if (xtx_is_comb(x)) {
         return(x)
     }
-    J <- xtx_combine(x)
-    J$cache <- x$cache # a design's groups are those of its plain combination
-    J
+    ## A design's groups are those of its plain combination.
+    xtx_combine(x, cache = x$cache)
 }
 
-jac_kernel_ok <- function(J) {
-    kernel_ok(J$design) && (is.null(J$design2) || kernel_ok(J$design2))
+jac_kernel_ok <- function(J, dense = FALSE) {
+    a <- .subset2(J, "design")
+    b <- .subset2(J, "design2")
+    kernel_ok(if (is.null(a)) J else a, dense) && (is.null(b) || kernel_ok(b, dense))
 }
 
 
@@ -197,57 +200,68 @@ xtx_jac_matrix <- function(J) {
     if (is.null(J$design2) && is.null(J$scale) && identical(d$path, "dense") && is.double(d$dense)) d$dense else as.matrix(J)
 }
 
+## A lone numeric matrix term already contains the formula's entire
+## matrix, in column order. Keep the design for names and validation.
+xtx_matrix_term <- function(x) {
+    s <- xtx_layout(x)
+    if (is.null(s) || s$intercept != 0L || s$nterms != 1L ||
+        !isTRUE(getOption("xtx.structured", TRUE))) return(NULL)
+    j <- s$schema$slot + 1L
+    if (length(j) != 1L || s$nlevs[j] != 0L) return(NULL)
+    z <- .subset2(xtx_vars(x), j)
+    if (is.double(z) && !is.object(z) && is.matrix(z) &&
+        nrow(z) == x$n && ncol(z) == length(s$xnames)) z
+}
+
 ## X %*% B for a design matrix: an n x K matrix.
 xtx_mult <- function(x, beta) {
     p <- ncol(x)
     beta <- xtx_as_number(beta)
     if (is.matrix(beta)) {
         checkmate::assert_matrix(beta, mode = "numeric", nrows = p, any.missing = FALSE)
+        checkmate::assert_true(all(is.finite(beta)))
     } else {
-        checkmate::assert_numeric(beta, len = p, any.missing = FALSE)
+        checkmate::assert_numeric(beta, len = p, finite = TRUE, any.missing = FALSE)
     }
-    checkmate::assert_true(all(is.finite(beta)))
-    B <- beta
-    if (!is.matrix(B)) {
-        B <- matrix(B, ncol = 1L)
+    if (!is.double(beta)) storage.mode(beta) <- "double"
+    if (!is.null(dim(beta)) && !is.matrix(beta)) dim(beta) <- c(p, 1L)
+    xtx_project(x, beta)
+}
+
+## Reuse identical full rows for combinations and on explicit request.
+## The grouping keys describe structured designs only. Selections bind
+## just their active terms, so a full-row search could read unused inputs.
+xtx_projection_groups <- function(x, cols, cost) {
+    if (is.null(cols) && (xtx_is_comb(x) || isTRUE(getOption("xtx.dedup"))) && jac_kernel_ok(x)) {
+        g <- xtx_dedup_groups(as_jac(x), cost)
+        ## Keep the cached search result, but skip gathering and expanding
+        ## an identity partition.
+        if (!is.null(g) && length(g$first) < nrow(x)) g
     }
-    storage.mode(B) <- "double"
-    J <- as_jac(x)
-    ## Scale into a small BLAS buffer before multiplying, preserving the
-    ## rounding of each scaled entry even for nearly cancelling columns.
-    if (
-        is.null(J$design2) &&
-            is.double(J$scale) &&
-            identical(J$design$path, "dense") &&
-            is.double(J$design$dense) &&
-            !is.object(J$design$dense) &&
-            !is.object(B) &&
-            identical(getOption("matprod"), "default")
-    ) {
-        out <- .Call(C_xtx_scaled_dense_mult, J$design$dense, J$scale, B)
-        if (!is.null(out)) {
-            if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
-            return(out)
-        }
-    }
-    out <- NULL
-    if (!is.null(st <- xtx_struct_single(J, B))) {
-        ## (the scale is applied after the product: within the bounds no
-        ## order overflows, see xtx_safe_product())
-        out <- xtx_struct_mult(st$design, B)
-        if (!is.null(st$scale)) out <- st$scale * out
-    }
-    if (!is.null(out)) {
-        ## done
-    } else if (!jac_kernel_ok(J)) {
-        out <- xtx_jac_matrix(J) %*% B
-    } else {
-        g <- xtx_dedup_groups(J, cost = xtx_row_cost(J) * ncol(B))
-        out <- .Call(C_xtx_jac_mult, J, B, if (is.null(g)) NULL else g$first, design_threads())
+}
+
+## Full and selected columns use one projection. Keep repeated positions
+## separate and let R resolve the missing payload of exceptional rows.
+xtx_project <- function(x, B) {
+    P <- xtx_unsub(x)
+    cols <- xtx_sub_cols(x)
+    default <- identical(getOption("matprod"), "default")
+    rows <- NULL
+    if ((default || is.null(cols)) && jac_kernel_ok(P, dense = default)) {
+        g <- xtx_projection_groups(P, cols, xtx_row_cost(P) * NCOL(B))
+        out <- .Call(C_xtx_jac_project, P, cols, B, g$first, design_threads())
         if (!is.null(g)) out <- out[g$map, , drop = FALSE]
+        if (.Call(C_xtx_missing_cells, out, FALSE)) rows <- which(rowSums(is.na(out)) > 0)
+    } else if (is.null(cols)) {
+        out <- unname(as.matrix(P) %*% B)
+    } else {
+        out <- matrix(0, nrow(P), NCOL(B))
+        rows <- seq_len(nrow(P))
     }
-    out <- unname(out)
-    if (!is.null(colnames(beta))) colnames(out) <- colnames(beta)
+    if (length(rows)) xtx_sub_blocks(x, rows, function(r, Xc, pos) {
+        out[r, ] <<- Xc %*% B
+    }, output_width = NCOL(B))
+    if (!is.null(colnames(B))) colnames(out) <- colnames(B)
     out
 }
 
@@ -257,8 +271,82 @@ xtx_as_number <- function(x) {
     x
 }
 
+## With mixed NA, NaN and infinities, the surviving NaN payload
+## depends on evaluation order, including which operand comes first.
+## Recompute only missing cells using the host reduction. Keep each
+## group's rows together and expand at most one panel and one right column.
+xtx_missing_reductions <- function(out, x, y, weights = NULL, reverse = FALSE, codes = NULL) {
+    if (!is.null(codes)) {
+        ## The result is p x q x G in the requested group order. Restrict
+        ## the original operands before expanding scales or selecting columns.
+        p <- nrow(out)
+        q <- ncol(out)
+        groups <- which(vapply(seq_len(dim(out)[3L]), function(g) anyNA(out[, , g]), NA))
+        rows <- split(seq_along(codes), factor(xtx_plain_codes(codes), levels = groups))
+        for (k in seq_along(groups)) {
+            g <- groups[k]
+            r <- rows[[k]]
+            A <- x[r, , drop = FALSE]
+            B <- y[r, , drop = FALSE]
+            block <- matrix(out[, , g], p, q)
+            out[, , g] <- xtx_missing_reductions(block, A, B, weights[r])
+        }
+        return(out)
+    }
+    xtx_missing_replay(
+        out, x, list(y, weights),
+        function(out, r) {
+            xtx_replay_products(
+                out,
+                if (is.null(r)) x else x[r, , drop = FALSE],
+                if (is.null(r)) y else y[r, , drop = FALSE],
+                if (is.null(r)) weights else weights[r],
+                reverse
+            )
+        }
+    )
+}
+
+## Only the rows with a missing or infinite value decide whether a cell is
+## NA or NaN. `replay(out, rows)` computes the missing cells of `out` again,
+## from these rows or (NULL) from all. Finite values that overflow against an
+## infinite one need all rows: their cells are not missing in the others.
+xtx_missing_replay <- function(out, x, others, replay) {
+    finite <- function(v) {
+        if (is.null(v)) TRUE
+        else if (xtx_is_any_design(v)) finite_rows(v)
+        else if (is.matrix(v)) rowSums(!is.finite(v)) == 0
+        else is.finite(v)
+    }
+    ok <- finite(x)
+    for (v in others) ok <- ok & finite(v)
+    rows <- which(!ok)
+    if (!length(rows) || 2 * length(rows) > length(ok)) return(replay(out, NULL))
+    part <- replay(out, rows)
+    left <- is.na(out) & !is.na(part)
+    if (any(left)) part[left] <- replay(ifelse(left, NA_real_, 0), NULL)[left]
+    part
+}
+
+## The missing cells of t(x) %*% (weights * y), by base R.
+xtx_replay_products <- function(out, x, y, weights, reverse) {
+    width <- .Call(C_xtx_repair_rows, nrow(x))
+    for (j in seq_len(ncol(out))) {
+        bad <- which(is.na(out[, j]))
+        if (!length(bad)) next
+        Y <- if (is.matrix(y)) y[, j, drop = FALSE] else xtx_p_columns(y, j)
+        if (!is.null(weights)) Y <- weights * Y
+        for (a in seq.int(1L, length(bad), by = width)) {
+            i <- bad[a:min(length(bad), a + width - 1L)]
+            X <- xtx_p_columns(x, i)
+            out[i, j] <- if (reverse) base::crossprod(Y, X) else base::crossprod(X, Y)
+        }
+    }
+    out
+}
+
 ## t(X) %*% W: a p x K matrix.
-xtx_crossprod <- function(x, w) {
+xtx_crossprod <- function(x, w, reverse = FALSE) {
     n <- nrow(x)
     w <- xtx_as_number(w)
     if (is.matrix(w)) {
@@ -266,63 +354,28 @@ xtx_crossprod <- function(x, w) {
     } else {
         checkmate::assert_numeric(w, len = n, .var.name = "y")
     }
-    J <- as_jac(x)
-    W <- w
-    if (!is.double(W)) {
-        storage.mode(W) <- "double"
+    if (!is.double(w)) storage.mode(w) <- "double"
+    if (!is.null(dim(w)) && !is.matrix(w)) dim(w) <- c(n, 1L)
+    default <- identical(getOption("matprod"), "default")
+    operand <- x
+    if (!jac_kernel_ok(xtx_unsub(x), dense = default)) {
+        operand <- as.matrix(x)
+        if (default && is.double(operand) && !is.object(operand)) operand <- list(dense = operand)
     }
-    st <- xtx_struct_single(J, W)
-    out <- NULL
-    if (!is.null(st)) {
-        ## The scale moves to the weights within the existing bounds.
-        ## C accepts a vector directly. Preserve reshaping for classed
-        ## inputs and arrays with non-matrix dimensions.
-        sW <- if (is.null(st$scale)) W else st$scale * W
-        if (!is.matrix(sW) && (is.object(sW) || !is.null(dim(sW)))) {
-            dim(sW) <- c(n, 1L)
-        }
-        out <- xtx_struct_xty(st$design, sW)
+    host <- is.matrix(operand)
+    out <- if (host) base::crossprod(operand, w) else xtx_crossprod_kernel(operand, w)
+    if ((!host || reverse) && .Call(C_xtx_missing_cells, out, FALSE)) {
+        out <- xtx_missing_reductions(out, x, as.matrix(w), reverse = reverse)
     }
-    if (is.null(out) && !is.matrix(W)) {
-        dim(W) <- c(n, 1L)
-    }
-    out <- out %||%
-        if (jac_kernel_ok(J)) {
-            xtx_crossprod_kernel(J, W)
-        } else {
-            crossprod(xtx_jac_matrix(J), W)
-        }
     dimnames(out) <- list(colnames(x), colnames(w))
     out
 }
 
-## With group codes, accumulate each column of W separately for each group.
-xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L) {
-    g <- xtx_dedup_groups(J, codes, cost = xtx_row_cost(J) * ncol(W))
-    first <- NULL
-    if (!is.null(g)) {
-        W <- rowsum(W, g$map, reorder = TRUE)
-        first <- g$first
-        if (!is.null(codes)) codes <- codes[first]
-    }
-    .Call(C_xtx_jac_crossprod, J, W, codes, G, first, design_threads())
-}
-
-## The codes 1..G of a vector of groups, in the order of rowsum(): the
-## sorted values that occur. Integer codes 1..G with every code present are
-## their own codes: no unique(), sort() or match(), and their counts (rows
-## per group) come with them.
-xtx_vector_codes <- function(group) {
-    n <- length(group)
-    if (is.integer(group) && n > 0L) {
-        r <- range(group, na.rm = FALSE)
-        if (!anyNA(r) && r[1L] == 1L && r[2L] <= n) {
-            counts <- tabulate(group, nbins = r[2L])
-            if (all(counts > 0L)) return(list(codes = group, levels = seq_len(r[2L]), counts = counts))
-        }
-    }
-    ugroup <- sort(unique(group), na.last = TRUE, method = "quick")
-    list(codes = xtx_match_values(group, ugroup), levels = ugroup)
+## Keep the selection on the design so every group accumulates only
+## the requested columns. Each response multiplies a completed entry.
+xtx_crossprod_kernel <- function(J, W, codes = NULL, G = 1L, rows = NULL) {
+    cols <- if (xtx_is_sub(J)) xtx_sub_cols(J)
+    .Call(C_xtx_jac_crossprod, xtx_unsub(J), cols, W, codes, G, rows, design_threads())
 }
 
 ## match() compares dates and times by their text, which loses the fraction
@@ -332,93 +385,6 @@ xtx_match_values <- function(x, table) {
     if (identical(class(x), class(table))) match(number(x), number(table)) else match(x, table)
 }
 
-## The G x p sums of the columns of design x (an xtx_matrix: plain, scaled,
-## or a combination of two) within the groups of codes 1..G (no
-## NA), without dimension names; groups without rows are zero.
-xtx_group_sums_codes <- function(x, codes, G) {
-    n <- nrow(x)
-    dense <- xtx_group_sums_dense(x, codes, G)
-    if (!is.null(dense)) {
-        return(unname(dense))
-    }
-    J <- as_jac(x)
-    if (!jac_kernel_ok(J)) {
-        X <- as.matrix(x)
-        if (is.integer(X) || is.logical(X)) {
-            storage.mode(X) <- "double"
-        }
-        out <- matrix(0, G, ncol(X))
-        out[sort(unique(codes)), ] <- base::rowsum(X, codes)
-        return(unname(out))
-    }
-    ## a design with scaled rows: the scale is a weight, so that rows with
-    ## the same inputs but different weights can still be grouped
-    w <- 1
-    if (is.null(J$design2) && !is.null(J$scale)) {
-        w <- J$scale
-        J <- as_jac(J$design)
-    }
-    out <- NULL
-    ## A plain design within the bounds of the structured kernels: the
-    ## sums by column and group in one pass over the columns (the kernel
-    ## of xtx_p_colsums_groups()), whatever the number of entries per row.
-    ## The row kernel below visits each entry of each row, which costs
-    ## several times more when rows are dense (numeric variables).
-    if (is.null(J$design2) && is.null(J$scale) && xtx_colsums_struct_ok(J$design, G) && xtx_safe_scale(w)) {
-        ws <- if (!identical(w, 1)) xtx_row_vector(w, n)
-        out <- xtx_gsums_memory(J$design, ws, list(list(G = G, codes = codes)))[[1L]]
-    }
-    ## A combination of two designs (D1 - D0, the Jacobian of a
-    ## contrast): the sum of its scaled parts, each by the structured
-    ## kernel when the part alone would take it.
-    if (is.null(out) && !is.null(J$design2)) {
-        tx <- xtx_terms(x)
-        part_ok <- function(t) xtx_colsums_struct_ok(t$design, G)
-        if (all(vapply(tx, part_ok, NA)) && xtx_can_fold(J$scale, J$scale2)) {
-            out <- Reduce(
-                `+`,
-                lapply(tx, function(t) {
-                    xtx_gsums_memory(t$design, xtx_row_vector(t$scale, n), list(list(G = G, codes = codes)))[[1L]]
-                })
-            )
-        }
-    }
-    if (is.null(out)) {
-        W <- matrix(w, nrow = n, ncol = 1L)
-        out <- t(xtx_crossprod_kernel(J, W, codes, G))
-    }
-    unname(out)
-}
-
-## Sums by group for dense-backed designs. One thread accumulates a plain
-## matrix in row order, including when large values cancel. For scaled and
-## combined designs, a sparse indicator carries each term's row scales so
-## the product reads the dense matrix without making a scaled copy.
-xtx_group_sums_dense <- function(x, codes, G) {
-    if (!inherits(x, "xtx_matrix")) {
-        return(NULL)
-    }
-    if (identical(x$path, "dense") && is.double(x$dense) && !is.object(x$dense)) {
-        return(.Call(C_xtx_fe_gsum, codes, as.integer(G), x$dense, 1L))
-    }
-    terms <- xtx_terms(x)
-    if (!all(vapply(terms, function(t) identical(t$design$path, "dense"), NA))) {
-        return(NULL)
-    }
-    n <- nrow(x)
-    out <- NULL
-    for (t in terms) {
-        X <- t$design$dense
-        if (!is.double(X)) {
-            storage.mode(X) <- "double"
-        }
-        W <- Matrix::sparseMatrix(i = seq_len(n), j = codes, x = xtx_row_vector(t$scale %||% 1, n), dims = c(n, G))
-        S <- as.matrix(Matrix::crossprod(W, X))
-        out <- if (is.null(out)) S else out + S
-    }
-    out
-}
-
 xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
     if (!isFALSE(na.rm)) {
         stop("`na.rm = TRUE` is not supported for design matrices.", call. = FALSE)
@@ -426,27 +392,6 @@ xtx_defaults_only <- function(na.rm = FALSE, dims = 1) {
     if (!identical(dims, 1) && !identical(dims, 1L)) {
         stop("Only `dims = 1` is supported for design matrices.", call. = FALSE)
     }
-}
-
-xtx_col_sums <- function(x) {
-    ## a structured design sums its columns in place (one pass over each
-    ## variable): unscaled, without a vector of ones to read; scaled, with
-    ## its scale as the other operand (s * x, as t(s * X) %*% 1 has it)
-    st <- xtx_struct_single(as_jac(x))
-    if (!is.null(st)) {
-        out <- xtx_struct_xty(st$design, xtx_row_vector(st$scale, nrow(x)))[, 1L]
-        names(out) <- colnames(x)
-        return(out)
-    }
-    out <- xtx_crossprod(x, rep(1, nrow(x)))[, 1L]
-    names(out) <- colnames(x)
-    out
-}
-
-xtx_row_sums <- function(x) {
-    out <- xtx_mult(x, rep(1, ncol(x)))[, 1L]
-    names(out) <- rownames(x)
-    out
 }
 
 ## Extra arguments to colSums() and friends of a design are an error, never
@@ -470,94 +415,75 @@ xtx_no_extra_args <- function(fun, ...) {
     stop(sprintf("unused argument: `%s`.", bad), call. = FALSE)
 }
 
+## Column reductions are the ungrouped statistics. Local row means
+## share the checked sum and division used for column means.
+xtx_summary_method <- function(op) {
+    columns <- startsWith(op, "col")
+    average <- endsWith(op, "Means")
+    function(x, na.rm = FALSE, dims = 1, ...) {
+        xtx_no_extra_args(op, ...)
+        xtx_defaults_only(na.rm, dims)
+        if (columns) return(xtx_stat_columns(x, if (average) "mean" else "sum"))
+        if (xtx_is_column(x)) {
+            out <- xtx_c_rowsums(x)
+            return(if (average) out / xtx_ncols(x) else out)
+        }
+        p <- if (inherits(x, "xtx_remote")) x$p else ncol(x)
+        if (xtx_is_remote(x)) {
+            out <- xtx_p_mult(x, rep(if (average) 1 / p else 1, p))
+            return(xtx_column_label(out, if (average) ".rowmean" else ".rowsum"))
+        }
+        out <- as.vector(xtx_p_mult(x, rep(1, p)))
+        if (average) out <- xtx_checked_mean(x, out, p, rows = TRUE)
+        names(out) <- rownames(x)
+        out
+    }
+}
+
 #' @rdname design_methods
 #' @importFrom methods setMethod
 #' @export
-setMethod("colSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colSums", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_col_sums(x)
-})
+setMethod("colSums", "xtx_matrix", xtx_summary_method("colSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("colMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("colMeans", list(x, na.rm = na.rm, dims = dims, ...), TRUE))
-    xtx_no_extra_args("colMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_col_sums(x) / nrow(x)
-})
+setMethod("colMeans", "xtx_matrix", xtx_summary_method("colMeans"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowSums", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowSums", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_row_sums(x)
-})
+setMethod("rowSums", "xtx_matrix", xtx_summary_method("rowSums"))
 
 #' @rdname design_methods
 #' @export
-setMethod("rowMeans", "xtx_matrix", function(x, na.rm = FALSE, dims = 1, ...) {
-    xtx_no_extra_args("rowMeans", ...)
-    xtx_defaults_only(na.rm, dims)
-    xtx_row_sums(x) / ncol(x)
-})
+setMethod("rowMeans", "xtx_matrix", xtx_summary_method("rowMeans"))
 
-## V is finite and need not be symmetric. The dense
-## columns go through a triangular matrix product by blocks of rows, and the
-## factors through tables of their levels: the dense computation up to
-## rounding, with NA and NaN in the same places. A row's last bits can
-## depend on its place in a block, and on the threads of the BLAS. For a
-## remote design, a lazy column.
 #' Diagonal of a row-wise quadratic form
 #'
 #' Compute the diagonal of X V X' without constructing the square result.
-#' Use this with `x %*% b` inside [design_fuse()] to share prediction work.
 #' @param x A design or numeric matrix.
 #' @param V A finite square numeric matrix with one row per column of `x`.
+#'   It need not be symmetric.
 #' @return A numeric vector, or a lazy column for a remote design.
 #' @examples
 #' X <- design_matrix(~ wt, mtcars)
 #' quadratic_diagonal(X, diag(2))
 #' @export
 quadratic_diagonal <- function(x, V) {
-    if (!is.null(xtx_graph_context$current)) return(xtx_defer("quadratic_diagonal", list(x, V)))
-    if (xtx_is_sub(x)) {
-        checkmate::assert_matrix(V, mode = "numeric", nrows = ncol(x), ncols = ncol(x), any.missing = FALSE)
-        checkmate::assert_true(all(is.finite(V)))
-        return(xtx_sub_quad(x, V))
-    }
-    if (!inherits(x, c("xtx_matrix", "xtx_remote"))) {
+    if (!xtx_is_any_design(x)) {
         checkmate::assert_matrix(x, mode = "numeric")
     }
     p <- ncol(x)
     checkmate::assert_matrix(V, mode = "numeric", nrows = p, ncols = p, any.missing = FALSE)
     checkmate::assert_true(all(is.finite(V)))
-    ## a plain matrix: the dense computation, without wrapping
-    if (is.matrix(x)) {
-        storage.mode(V) <- "double"
-        return(xtx_dense_quad(x, V))
-    }
-    ## a vector in memory, a remote column (design_column) remotely
-    if (inherits(x, "xtx_remote")) {
-        return(xtx_column_label(xtx_p_quad(x, V), ".quad"))
-    }
-    xtx_p_output(x, list(.quad = xtx_p_quad(x, V)), memory = function(d) d$.quad)
-}
-
-## diag(x V x') of a matrix: the core's product by blocks of rows, or, for
-## values out of its bounds, the products as written.
-xtx_dense_quad <- function(x, V) {
-    .Call(C_xtx_dense_quad, x, V, design_threads()) %||% unname(rowSums((x %*% V) * x))
+    q <- xtx_p_quad(x, V)
+    if (xtx_is_remote(x)) xtx_column_label(q, ".quad") else as.vector(q)
 }
 
 ## Groups of identical rows (same bits in every input of the row), or NULL.
 ##
 ## Option `xtx.dedup`: FALSE (never), TRUE (always) or "auto".
-## Groups are computed once per object and cached (the object's inputs never
-## change). In "auto" mode the search is made only when it pays for itself:
+## Cache groups only for designs that own every parent and scale.
+## In "auto" mode the search is made only when it pays for itself:
 ## with `cost` the work of the kernel per row (in the units of
 ## xtx_row_cost()), U distinct rows save (n - U) * cost and the search costs
 ## n * xtx_dedup_hash_cost(U) (see there), so it pays when U is below
@@ -570,13 +496,13 @@ xtx_dense_quad <- function(x, V) {
 ## without groups, only slower. Groups derived from those of the designs
 ## (xtx_groups_from_designs(), no search) are used when they are below the
 ## limit.
-xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
+xtx_dedup_groups <- function(J, cost = Inf) {
     mode <- getOption("xtx.dedup", "auto")
     if (isFALSE(mode)) {
         return(NULL)
     }
     always <- isTRUE(mode)
-    cache <- J$cache
+    cache <- xtx_data_cache(J)
     g <- cache$groups
     if (is.null(g)) {
         limit <- if (always) Inf else xtx_dedup_limit(nrow(J), cost)
@@ -593,11 +519,6 @@ xtx_dedup_groups <- function(J, group = NULL, cost = Inf) {
             names(g) <- c("map", "first")
         }
         if (!is.null(cache)) cache$groups <- g
-    }
-    if (!is.null(group)) {
-        ## patterns within groups: combine the cached ids with the group codes
-        if (anyNA(group)) group[is.na(group)] <- 0L
-        g <- xtx_regroup(g$map, length(g$first), as.integer(group), max(1L, group))
     }
     g
 }
@@ -618,18 +539,18 @@ xtx_groups_from_designs <- function(J) {
     if (!xtx_is_comb(J) || identical(J$cache, J$design$cache)) {
         return(NULL)
     }
-    g1 <- J$design$cache$groups
+    g1 <- xtx_data_cache(J$design)$groups
     if (is.null(g1)) {
         return(NULL)
     }
     if (!is.null(J$design2)) {
-        g2 <- J$design2$cache$groups
+        g2 <- xtx_data_cache(J$design2)$groups
         if (is.null(g2)) {
             return(NULL)
         }
         g1 <- xtx_regroup(g1$map, length(g1$first), g2$map, length(g2$first))
     }
-    for (s in list(J$scale, J$scale2)) {
+    for (s in xtx_all_scales(J)) {
         if (
             length(s) > 1L &&
                 !identical(s, s[g1$first][g1$map], num.eq = FALSE, single.NA = FALSE)
@@ -644,11 +565,11 @@ xtx_groups_from_designs <- function(J) {
 ## confirming the match, and expanding the results by the map) when U rows
 ## are distinct, in units of the `cost` that callers of xtx_dedup_groups()
 ## give: the entries of the row kernels (xtx_row_cost()), squared for
-## quadratic_diagonal() and the Gram product. It grows with the hash table
+## quadratic_diagonal(). It grows with the hash table
 ## (U) as it leaves the caches. Measured in December 2026 on one core of
 ## an x86-64 machine (taskset, one thread, little other load), with 1e6
 ## rows and U from 50 to 1e6, against the quadratic row kernel
-## (C_xtx_jac_predict), in ns per row for the search and per unit of `cost`
+## (C_xtx_jac_quad), in ns per row for the search and per unit of `cost`
 ## for the kernel:
 ##   U                 1e3   3e3   1e4   2e4   5e4   1e5   2e5  4.3e5  1e6
 ##   ~ x1 * f, search    8    11    10    13    16    19    25    39    31
@@ -720,10 +641,10 @@ xtx_dedup_bound_below <- function(J, limit) {
     numeric <- list()
     seen <- list()
     for (d in designs) {
-        s <- d$setup
-        memo <- attr(s, "xtx_shared") %||% d$cache
+        s <- xtx_layout(d)
+        memo <- xtx_data_cache(d)
         for (i in xtx_key_vars(s)) {
-            v <- .subset2(d$vars, i)
+            v <- .subset2(xtx_vars(d), i)
             if (any(vapply(seen, xtx_same_bits, NA, v))) {
                 next
             }
@@ -738,13 +659,13 @@ xtx_dedup_bound_below <- function(J, limit) {
     if (P >= limit) {
         return(FALSE)
     }
-    ## the scales of a combination last: their counts are not shared with
-    ## other objects, and the counts of the variables may already reach the
-    ## limit
+    ## A combination borrows its scales. Count them only if the other
+    ## variables have not reached the limit.
     if (xtx_is_comb(J)) {
-        for (k in 1:2) {
-            sc <- J[[c("scale", "scale2")[k]]]
-            if (length(sc) > 1L) numeric[[length(numeric) + 1L]] <- list(v = sc, memo = J$cache, key = -k)
+        scales <- xtx_all_scales(J)
+        for (k in seq_along(scales)) {
+            sc <- scales[[k]]
+            if (length(sc) > 1L) numeric[[length(numeric) + 1L]] <- list(v = sc, key = -k)
         }
     }
     for (x in numeric) {
@@ -758,8 +679,9 @@ xtx_dedup_bound_below <- function(J, limit) {
 ## term with columns, as design_keys() in src/groups.c. Cached with the set-up.
 xtx_key_vars <- function(s) {
     xtx_memo(attr(s, "xtx_shared"), "key_vars", {
-        on <- (seq_len(s$nterms) - 1L) != s$rhs_response & s$count > 0L
-        if (any(on)) which(rowSums(s$factors[, on, drop = FALSE] != 0L) > 0L & s$columns != 0L) else integer()
+        schema <- s$schema
+        on <- rep.int(s$count > 0L, diff(schema$offset))
+        which(tabulate(schema$slot[on] + 1L, nbins = s$nVar) > 0L)
     })
 }
 
@@ -768,18 +690,12 @@ xtx_same_bits <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALS
 
 ## The distinct values (rows, for a matrix) of the input v, or `limit` + 1
 ## when there are more than `limit`. A factor has its levels (`nlevs`),
-## and one more for NA. Cached in the environment `memo` under `key`: the
-## environment of the set-up (shared by designs made from it, such as those
-## of design_replace(), whose unchanged variables are the same vectors),
-## or the object's own cache (scales). An entry keeps the vector it counted
-## and is used only for one with the same bits (identical() compares the
-## pointers first, so this costs nothing for the same vector), as the
-## centered design of xtx_center_memory() is; a count stopped at a limit is
-## used only for a limit no larger.
+## and one more for NA. Keep only the count on its storage owner.
+## A lower bound is useful only for a limit smaller than that bound.
 xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
     slot <- if (!is.null(memo)) paste0("distinct", key)
     hit <- if (!is.null(slot)) memo[[slot]]
-    if (!is.null(hit) && xtx_same_bits(hit$v, v) && (hit$exact || hit$count > limit)) {
+    if (!is.null(hit) && (hit$exact || hit$count > limit)) {
         return(hit$count)
     }
     if (nlevs > 0L) {
@@ -791,7 +707,7 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
         if (!exact) count <- limit + 1
     }
     if (!is.null(slot)) {
-        memo[[slot]] <- list(v = v, count = count, exact = exact)
+        memo[[slot]] <- list(count = count, exact = exact)
     }
     count
 }
@@ -799,15 +715,12 @@ xtx_distinct_count <- function(v, limit, memo = NULL, key = NULL, nlevs = 0L) {
 ## Average number of entries per row over the first rows (a cost estimate),
 ## cached.
 xtx_row_cost <- function(J) {
-    xtx_memo(J$cache, "entries", .Call(C_xtx_jac_entries_mean, J, 256L))
+    xtx_memo(xtx_data_cache(J), "entries", .Call(C_xtx_jac_entries_mean, J, 256L))
 }
 
 #' @rdname design_methods
 #' @export
 `%*%.xtx_matrix` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     if (!inherits(x, "xtx_matrix")) {
         return(xtx_left_mult(x, y))
     }
@@ -835,31 +748,46 @@ xtx_left_mult <- function(M, x) {
     crossprod(W, x)
 }
 
-#' @rdname design_methods
-#' @method crossprod xtx_matrix
-#' @export
-crossprod.xtx_matrix <- function(x, y = NULL, ...) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer_cross(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame()))
+## Resolve argument names in the dispatched frame. R drops these names
+## for primitives, even when the second argument is a weight or grouping.
+xtx_crossprod_method <- function(product, columns = FALSE) {
+    force(product)
+    function(x, y = NULL, ...) {
+        ## A forwarded ... can supply names even when the call has none.
+        cl <- sys.call()
+        if (is.null(names(cl)) && ...length() == 0L &&
+            !identical(cl[[2L]], quote(...)) && (length(cl) < 3L || !identical(cl[[3L]], quote(...)))) {
+            return(product(x, y))
+        }
+        args <- c(list(x), if (!missing(y)) list(y), list(...))
+        a <- xtx_product_args(cl, args, parent.frame())
+        if (is.null(a)) return(product(x, y))
+        if (!columns) return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
+        if (!is.null(a$weights) || !is.null(a$by)) {
+            stop("`crossprod()` of remote columns takes only `x` and `y`: for weights, `crossprod(x, w * y)`.",
+                 call. = FALSE)
+        }
+        product(a$x, a$y)
     }
-    a <- xtx_crossprod_args(sys.call(), c(list(x), if (!missing(y)) list(y), list(...)), parent.frame())
-    if (!is.null(a)) {
-        return(xtx_crossprod_by(a$x, a$y, a$by, a$groups, a$max_size, a$weights))
-    }
-    if (!inherits(x, "xtx_matrix")) {
+}
+
+## Full and selected designs have the same products. Keep the original
+## operands until the row reader binds their ordered column selections.
+xtx_local_crossprod <- function(x, y) {
+    if (!inherits(xtx_unsub(x), "xtx_matrix")) {
         ## t(W) %*% X, a K x p matrix: the transpose of crossprod(X, W). This
         ## is the form of a Jacobian pulled back through a linear map (a
         ## contrast matrix W with one row per row of the design).
         x <- xtx_as_number(x)
-        if (!inherits(y, "xtx_matrix") || !is.numeric(x)) {
+        if (!inherits(xtx_unsub(y), "xtx_matrix") || !is.numeric(x)) {
             stop(
                 "Only `crossprod(design, w)`, `crossprod(w, design)` and `crossprod(design, design)` are supported.",
                 call. = FALSE
             )
         }
-        return(t(xtx_crossprod(y, x)))
+        return(t(xtx_crossprod(y, x, reverse = TRUE)))
     }
-    if (is.null(y) || inherits(y, "xtx_matrix")) {
+    if (is.null(y) || inherits(xtx_unsub(y), "xtx_matrix")) {
         return(xtx_gram(x, y))
     }
     if (is.character(y) || xtx_is_column(y)) {
@@ -871,14 +799,15 @@ crossprod.xtx_matrix <- function(x, y = NULL, ...) {
     xtx_crossprod(x, y)
 }
 
-## The arguments of a call crossprod(x, y, weights =, by =, groups =,
-## max_size =) of a design, or NULL for a call without named arguments.
-## crossprod() is a primitive whose dispatch drops the names of the
-## arguments (they all arrive as x, y, ...): they are read from the call,
-## and those of arguments forwarded through `...` (lapply(designs,
-## crossprod, weights = w)) from the dots of the caller, in `env`. `args`:
-## the values, in the order of the call.
-xtx_crossprod_args <- function(call, args, env = NULL) {
+#' @rdname design_methods
+#' @method crossprod xtx_matrix
+#' @export
+crossprod.xtx_matrix <- xtx_crossprod_method(xtx_local_crossprod)
+
+## R dispatches both product primitives positionally. Recover argument
+## names from the call and the caller's dots without constructing a new
+## call that could force a grouped result or re-evaluate an argument.
+xtx_product_names <- function(call, env) {
     cl <- as.list(call)[-1L]
     nm <- names(cl) %||% character(length(cl))
     dots <- vapply(cl, identical, NA, quote(...))
@@ -886,103 +815,98 @@ xtx_crossprod_args <- function(call, args, env = NULL) {
         dn <- tryCatch(eval(quote(...names() %||% character(...length())), env), error = function(e) NULL)
         nm <- unlist(lapply(seq_along(cl), function(k) if (dots[k]) dn else nm[k])) %||% character()
     }
-    if (all(nm == "")) {
-        ## (a third argument was once ignored)
-        if (length(args) > 2L) {
-            stop(
-                "`crossprod()` takes at most two unnamed arguments, `x` and `y`: give `weights`, `by`, `groups` and `max_size` by name.",
-                call. = FALSE
-            )
-        }
-        return(NULL)
-    }
-    if (length(nm) != length(args)) {
-        stop("Call `crossprod(x, y, by = g)` with its arguments written out (not through `...`).", call. = FALSE)
-    }
-    known <- c("x", "y", "weights", "by", "groups", "max_size")
-    bad <- setdiff(nm[nm != ""], known)
-    if (length(bad)) {
-        stop(
-            sprintf(
-                "`crossprod()` of a design takes `x`, `y`, `weights`, `by`, `groups` and `max_size`, not `%s`.",
-                bad[1L]
-            ),
-            call. = FALSE
-        )
-    }
-    if (anyDuplicated(nm[nm != ""])) {
-        stop("An argument of `crossprod()` is given twice.", call. = FALSE)
-    }
-    out <- list(x = NULL, y = NULL, weights = NULL, by = NULL, groups = NULL, max_size = the$group_max)
-    named <- nm != ""
-    out[nm[named]] <- args[named]
-    free <- setdiff(c("x", "y"), nm[named])
-    if (sum(!named) > length(free)) {
-        stop("`crossprod()` takes at most two unnamed arguments, `x` and `y`.", call. = FALSE)
-    }
-    out[free[seq_len(sum(!named))]] <- args[!named]
-    if (is.null(out$by)) {
-        if (!is.null(out$groups) || "max_size" %in% nm) {
-            stop("`groups` and `max_size` go with `by`: `crossprod(x, y, by = g, groups = 1:10)`.", call. = FALSE)
-        }
-        if (is.null(out$x)) {
-            stop("`crossprod()` needs `x`.", call. = FALSE)
-        }
-        ## (no grouping: the call as without names, but for the weights)
-        return(list(x = out$x, y = out$y, weights = out$weights, by = NULL))
-    }
-    out
+    nm
 }
 
-## crossprod(x, y, by = g): the Gram matrices t(X_g) %*% Y_g of the groups
-## of g, from one pass over the rows (see the topic design_methods); with
-## `weights`, t(X_g) %*% diag(w_g) %*% Y_g. A call without `by` (names
-## only) is the ordinary product, or the weighted one.
-xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, weights = NULL) {
-    if (is.null(by)) {
-        if (!is.null(weights)) {
-            return(xtx_crossprod_weights(x, y, weights))
-        }
-        return(if (is.null(y)) crossprod(x) else crossprod(x, y))
+xtx_product_args <- function(call, args, env, method = "crossprod") {
+    nm <- xtx_product_names(call, env)
+    if (length(nm) != length(args)) {
+        stop("Write out the arguments of the product instead of forwarding them through `...`.", call. = FALSE)
     }
-    is_mem <- function(d) inherits(d, c("xtx_matrix", "xtx_sub")) && !xtx_is_remote(d)
-    if (
-        xtx_is_remote(x) || (!is.null(y) && xtx_is_remote(y)) || inherits(by, "xtx_groups") && xtx_is_column(by$codes)
-    ) {
+    named <- nm != ""
+    if (!any(named) && method == "crossprod" && length(args) <= 2L) return(NULL)
+    extra <- switch(method,
+        crossprod = c("weights", "by", "groups", "max_size"),
+        grouped = c("columns", "normalize"),
+        tcrossprod = character()
+    )
+    bad <- setdiff(nm[named], c("x", "y", extra))
+    if (length(bad)) {
+        msg <- switch(method,
+            crossprod = "`crossprod()` of a design takes `x`, `y`, `weights`, `by`, `groups` and `max_size`",
+            grouped = "Grouped `crossprod()` takes only `x`, `y`, `columns` and `normalize`",
+            tcrossprod = "`tcrossprod()` takes only `x` and `y`"
+        )
+        stop(sprintf("%s, not `%s`.", msg, bad[1L]), call. = FALSE)
+    }
+    if (anyDuplicated(nm[named])) {
+        stop("An argument of the product is given twice.", call. = FALSE)
+    }
+    free <- setdiff(c("x", "y"), nm[named])
+    if (sum(!named) > length(free)) {
+        stop("A product takes at most two unnamed arguments, `x` and `y`.", call. = FALSE)
+    }
+    nm[!named] <- free[seq_len(sum(!named))]
+    names(args) <- nm
+    if (is.null(args$x)) stop("The product needs `x`.", call. = FALSE)
+    if (method != "crossprod") return(args)
+    if (is.null(args$by) && (!is.null(args$groups) || "max_size" %in% nm)) {
+        stop("`groups` and `max_size` go with `by`: `crossprod(x, y, by = g, groups = 1:10)`.", call. = FALSE)
+    }
+    if (!"max_size" %in% nm) args$max_size <- the$group_max
+    args
+}
+
+## Only Gram products accept weights or a grouping. Bind the local weights
+## before resolving group membership.
+xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, weights = NULL) {
+    ## Resolving names may change which operand supplies the method,
+    ## e.g. crossprod(y = D[, j], x = g) belongs to the grouping.
+    if (is.null(by) && is.null(weights)) return(if (is.null(y)) crossprod(x) else crossprod(x, y))
+    rhs <- y %||% x
+    left_remote <- xtx_is_remote(x)
+    right_remote <- xtx_is_remote(rhs)
+    if (!is.null(by) && (left_remote || right_remote ||
+        inherits(by, "xtx_groups") && xtx_is_column(xtx_membership(by, native = TRUE)))) {
         stop(
             "`crossprod(x, y, by = g)` is not available for remote designs: compute the Gram matrix of each group's rows, `crossprod(D[DBI::SQL(\"g = 1\"), ])`.",
             call. = FALSE
         )
     }
-    if (!is_mem(x) || !(is.null(y) || is_mem(y))) {
-        stop("With `by`, `x` and `y` must be designs in memory (or columns of them, `D[, j]`).", call. = FALSE)
+    if (!xtx_is_any_design(x) || !xtx_is_any_design(rhs)) {
+        if (!is.null(by)) {
+            stop("With `by`, `x` and `y` must be designs in memory (or columns of them, `D[, j]`).", call. = FALSE)
+        }
+        if (inherits(x, "xtx_groups")) {
+            stop("`weights` goes with designs; a grouping carries its own weights: `crossprod(w * g, x)`.", call. = FALSE)
+        }
+        stop(
+            "`weights` goes with the Gram matrix of designs, `crossprod(D, weights = w)` or `crossprod(D, D2, weights = w)`; in another product, scale the rows of the design: `crossprod(w * D, y)`.",
+            call. = FALSE
+        )
     }
+    if (left_remote != right_remote) {
+        stop("`crossprod(x, y)` needs two designs in memory, or one remote design.", call. = FALSE)
+    }
+    if (left_remote) return(crossprod(x, xtx_remote_weighted(rhs, weights)))
     n <- nrow(x)
-    if (!is.null(y) && nrow(y) != n) {
+    if (nrow(rhs) != n) {
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     }
-    if (!is.null(weights)) {
-        weights <- xtx_crossprod_weights_memory(weights, n)
-    }
+    if (!is.null(weights)) weights <- xtx_crossprod_weights_memory(weights, n)
+    if (is.null(by)) return(xtx_gram(x, y, weights))
+
     checkmate::assert_number(max_size, lower = 0)
     w <- NULL
     if (inherits(by, "xtx_groups")) {
         xtx_groups_check(by, "by")
-        if (by$n != n) {
-            stop(sprintf("`by` groups %d rows, and `x` has %d.", by$n, n), call. = FALSE)
-        }
-        codes <- by$codes
+        xtx_groups_design(xtx_unsub(x), by, xtx_unsub(y))
+        codes <- xtx_membership(by, native = TRUE)
         G <- by$G
         w <- by$weights
         lv <- if (ncol(by$levels) == 1L) as.character(by$levels[[1L]])
     } else if (is.atomic(by) && is.null(dim(by))) {
-        if (length(by) != n) {
-            stop(sprintf("`by` must have one value per row of `x`: %d, not %d.", n, length(by)), call. = FALSE)
-        }
-        if (anyNA(by)) {
-            stop(xtx_groups_na_msg("by"), call. = FALSE)
-        }
-        gc <- xtx_vector_codes(by)
+        gc <- xtx_vector_groups(x, by, y)
         codes <- gc$codes
         G <- length(gc$levels)
         lv <- as.character(gc$levels)
@@ -996,7 +920,9 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
                 call. = FALSE
             )
         }
-        y <- w * (y %||% x)
+        ## A grouping weight and an explicit product weight form one
+        ## weight. Neither is a multiplier on an individual summand.
+        weights <- if (is.null(weights)) as.double(w) else as.double(w) * weights
     }
     if (is.null(groups)) {
         groups <- seq_len(G)
@@ -1006,7 +932,7 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
     }
     m <- length(groups)
     p <- ncol(x)
-    q <- ncol(y %||% x)
+    q <- ncol(rhs)
     size <- .Call(C_xtx_group_values, m, p, q)
     if (size > max_size) {
         stop(
@@ -1023,36 +949,14 @@ xtx_crossprod_by <- function(x, y, by, groups = NULL, max_size = the$group_max, 
             call. = FALSE
         )
     }
-    cg <- if (identical(groups, seq_len(G))) as.integer(codes) else match(codes, groups, nomatch = 0L)
-    s <- xtx_gram_sides(x, y)
-    out <- xtx_gram_groups_loop(s$X, s$Y, s$cx, s$cy, cg, m, weights) %||%
-        xtx_gram_sel(s$X, s$Y, s$cx, s$cy, codes = cg, G = m, weights = weights)
-    dimnames(out) <- list(colnames(x), colnames(y %||% x), if (!is.null(lv)) lv[groups])
+    if (!m) {
+        out <- array(0, c(p, q, 0L))
+    } else {
+        cg <- if (identical(groups, seq_len(G))) codes else match(xtx_plain_codes(codes), groups, nomatch = 0L)
+        out <- xtx_gram(x, y, weights, cg, m)
+    }
+    dimnames(out) <- list(colnames(x), colnames(rhs), if (!is.null(lv)) lv[groups])
     out
-}
-
-## crossprod(x, y, weights = w): the Gram matrix t(X) %*% diag(w) %*% Y of
-## designs (y NULL: x), as Python's D.crossprod(other, weights=). The
-## other products of crossprod() take no weights (nor do Python's
-## D.T @ y and g.T @ D): the rows of the design are scaled instead.
-xtx_crossprod_weights <- function(x, y, weights) {
-    is_design <- function(d) inherits(d, c("xtx_matrix", "xtx_sub", "xtx_remote"))
-    if (inherits(x, "xtx_groups")) {
-        stop("`weights` goes with designs; a grouping carries its own weights: `crossprod(w * g, x)`.", call. = FALSE)
-    }
-    if (!is_design(x) || !(is.null(y) || is_design(y))) {
-        stop(
-            "`weights` goes with the Gram matrix of designs, `crossprod(D, weights = w)` or `crossprod(D, D2, weights = w)`; in another product, scale the rows of the design: `crossprod(w * D, y)`.",
-            call. = FALSE
-        )
-    }
-    if (!is.null(y) && xtx_is_remote(x) != xtx_is_remote(y)) {
-        stop("`crossprod(x, y)` needs two designs in memory, or one remote design.", call. = FALSE)
-    }
-    if (xtx_is_remote(x)) {
-        return(crossprod(x, xtx_remote_weighted(y %||% x, weights)))
-    }
-    xtx_gram_block(x, y, xtx_crossprod_weights_memory(weights, nrow(x)))
 }
 
 ## The weights of crossprod(x, y, weights = w) of designs in memory: one
@@ -1072,78 +976,6 @@ xtx_crossprod_weights_memory <- function(w, n) {
         stop(sprintf("`weights` must have one value per row of `x`: %d, not %d.", n, length(w)), call. = FALSE)
     }
     as.double(w)
-}
-
-## The sides of a product of designs in memory, or of columns of them (y
-## NULL: x), as the designs X and Y and their columns cx and cy (NULL: all).
-## Y is NULL when both sides are columns of the same design.
-xtx_gram_sides <- function(x, y) {
-    X <- xtx_unsub(x)
-    Y <- if (!is.null(y)) xtx_unsub(y)
-    cx <- if (xtx_is_sub(x)) xtx_sub_cols(x)
-    cy <- if (is.null(y)) cx else if (xtx_is_sub(y)) xtx_sub_cols(y)
-    if (!is.null(Y) && nrow(Y) != nrow(X)) {
-        stop("The design matrices must have the same number of rows.", call. = FALSE)
-    }
-    if (!is.null(Y) && identical(X, Y)) {
-        Y <- NULL
-        ## (all the columns of the same design: not the symmetric product)
-        if (is.null(cy) && !is.null(cx)) cy <- seq_len(ncol(X))
-    }
-    list(X = X, Y = Y, cx = cx, cy = cy)
-}
-
-## t(X) %*% diag(w) %*% Y of designs in memory or columns of them (y NULL:
-## x), w one value per row (NULL: 1): a block from the selected columns when
-## that pays (xtx_sel_pays()), else the columns of the full product, as
-## crossprod(X, w * Y) computes it.
-xtx_gram_block <- function(x, y, w = NULL) {
-    s <- xtx_gram_sides(x, y)
-    px <- s$cx %||% seq_len(ncol(s$X))
-    py <- s$cy %||% seq_len(ncol(s$Y %||% s$X))
-    block <- !is.null(s$cx) || !is.null(s$cy)
-    if (block && xtx_sel_pays(s$X, s$Y, length(px), length(py), w)) {
-        out <- xtx_gram_sel(s$X, s$Y, s$cx, s$cy, weights = w)
-        dimnames(out) <- list(colnames(x), colnames(y %||% x))
-        return(out)
-    }
-    xtx_gram(s$X, if (!is.null(y)) xtx_unsub(y), w)[px, py, drop = FALSE]
-}
-
-## A grouped structured product uses a stable row partition from the
-## core. NULL delegates the product to the selected-column row kernel.
-xtx_gram_groups_loop <- function(x, y, cx, cy, codes, G, weights = NULL) {
-    if (!.Call(C_xtx_large_groups, codes, G)) {
-        return(NULL)
-    }
-    n <- nrow(x)
-    xw <- xtx_gram_weights(x, y, weights)
-    if (!is.null(xw$y) || !xtx_struct_ok(xw$x)) {
-        return(NULL)
-    }
-    w <- xtx_row_vector(xw$w, n)
-    if (is.null(cx)) {
-        cx <- seq_len(ncol(x))
-    }
-    if (is.null(cy)) {
-        cy <- if (is.null(y)) cx else seq_len(ncol(x))
-    }
-    plan <- .Call(C_xtx_gram_partition, ncol(x), length(cx), length(cy), as.integer(codes), G, w)
-    if (is.null(plan)) {
-        return(NULL)
-    }
-    rows <- plan[[1L]]
-    cuts <- plan[[2L]]
-    out <- array(0, c(length(cx), length(cy), G))
-    for (k in seq_len(G)) {
-        if (cuts[k] == cuts[k + 1L]) {
-            next
-        }
-        r <- rows[seq.int(cuts[k] + 1L, cuts[k + 1L])]
-        Gk <- xtx_struct_gram(xw$x[r, ], w[r])
-        out[,, k] <- Gk[cx, cy, drop = FALSE]
-    }
-    out
 }
 
 ## t(): the transpose of a design, kept lazy (class "xtx_t"), so that code
@@ -1181,9 +1013,6 @@ print.xtx_t <- function(x, ...) {
 
 #' @export
 `%*%.xtx_t` <- function(x, y) {
-    if (!is.null(xtx_graph_context$current)) {
-        return(xtx_defer("%*%", list(x, y)))
-    }
     tx <- inherits(x, "xtx_t")
     ty <- inherits(y, "xtx_t")
     if (tx && !ty) {
@@ -1225,14 +1054,17 @@ chooseOpsMethod.xtx_t <- function(x, y, mx, my, cl, reverse) TRUE
 #' @method tcrossprod xtx_matrix
 #' @export
 tcrossprod.xtx_matrix <- function(x, y = NULL, ...) {
-    is_design <- function(e) inherits(e, c("xtx_matrix", "xtx_remote", "xtx_sub"))
+    args <- c(list(x), if (!missing(y)) list(y), list(...))
+    a <- xtx_product_args(sys.call(), args, parent.frame(), "tcrossprod")
+    x <- a$x
+    y <- a$y
     if (is.null(y)) {
         if (inherits(x, "xtx_t")) {
             return(crossprod(x$design))
         }
         stop("`tcrossprod(design)` would be an n x n matrix: `crossprod(design)` is t(X) %*% X.", call. = FALSE)
     }
-    if (is_design(x) && is_design(y)) {
+    if (xtx_is_any_design(x) && xtx_is_any_design(y)) {
         stop("`tcrossprod(design, design)` would be an n x n matrix.", call. = FALSE)
     }
     if (is.numeric(x) && !is.matrix(x)) {
@@ -1275,382 +1107,121 @@ xtx_crossprod_sparse_only <- function(...) {
     }
 }
 
-## t(W) %*% X for a sparse W (n x m, from the Matrix package), as dense
-## m x p matrix: aggregation with weights, where a row of the design can
-## feed several results (W with several entries in a row). The k-th entry
-## of each row of W (its "layer") assigns that row to at most one column of
-## W: a weighted grouping of the rows of the design, whose grouped sums
-## come from the kernels of xtx_p_colsums_groups(), without the dense n x p
-## matrix. Rows without a k-th entry go to a group of their own, with
-## weight 0, which is dropped. Each layer is a pass over all the rows, at
-## the design's cost per row (the products the structured kernel adds per
-## row, else p); a row with more entries than the layers (such as a
-## reference row compared with every other row) is made dense instead (p)
-## and multiplied by its entries (p each). The number of layers is the one
-## with the least of that work in all. A design
-## that combines two designs (D1 - D0) is the sum of its scaled parts. As
-## for sparse products, an entry of W that is not stored contributes
-## nothing (not 0 * NA).
+## Each stored entry of W selects a design row, a weight and an output
+## group (its column). A row may feed several groups. Sum each complete
+## dot product once, without expanding W or copying the selected rows.
 xtx_crossprod_sparse <- function(W, X) {
-    n <- nrow(X)
-    if (nrow(W) != n) {
-        stop("non-conformable arguments", call. = FALSE)
-    }
+    if (nrow(W) != nrow(X)) stop("non-conformable arguments", call. = FALSE)
+    W <- methods::as(methods::as(methods::as(W, "dMatrix"), "generalMatrix"), "CsparseMatrix")
     G <- ncol(W)
-    W <- methods::as(methods::as(methods::as(W, "dMatrix"), "generalMatrix"), "RsparseMatrix")
-    nz <- diff(W@p)
-    S <- matrix(0, G, ncol(X))
-    if (length(W@x)) {
-        p <- ncol(X)
-        tx <- xtx_terms(X)
-        per_row <- sum(vapply(
-            tx,
-            function(t) {
-                if (xtx_struct_ok(t$design)) 1 + xtx_struct_info(t$design)$width else p
-            },
-            1
-        ))
-        ## (rows with exactly l entries, l = 1..max; work with L layers:
-        ## L n per_row, plus (1 + nz) p for each row with nz > L)
-        rows <- tabulate(nz, max(nz))
-        dense <- rev(cumsum(rev(rows * (1 + seq_along(rows)) * p)))
-        work <- seq_along(rows) * (n * per_row) + c(dense[-1L], 0)
-        L <- which.min(work)
-        heavy <- nz > L
-        if (any(heavy)) {
-            h <- which(heavy)
-            S <- S + as.matrix(Matrix::crossprod(W[h, , drop = FALSE], as.matrix(X[h, , drop = FALSE])))
-        }
-        j <- W@j + 1L
-        one <- L == 1L && !any(heavy)
-        if (one) {
-            ## (at most one entry per row: the entries are the one layer)
-            i <- which(nz > 0L)
-        } else {
-            i <- rep.int(seq_len(n), nz)
-            layer <- seq_along(i) - rep.int(W@p[-(n + 1L)], nz)
-            if (any(heavy)) layer[heavy[i]] <- 0L
-        }
-        for (l in seq_len(L)) {
-            k <- if (one) seq_along(i) else which(layer == l)
-            codes <- rep.int(G + 1L, n)
-            codes[i[k]] <- j[k]
-            w <- numeric(n)
-            w[i[k]] <- W@x[k]
-            ## (the design with the layer's weights as row scales, each part
-            ## scaled: xtx_group_sums_codes() takes each part's own path)
-            Xw <- xtx_from_terms(lapply(tx, function(t) {
-                list(design = t$design, scale = if (is.null(t$scale)) w else t$scale * w)
-            }))
-            S <- S + xtx_group_sums_codes(Xw, codes, G + 1L)[seq_len(G), , drop = FALSE]
+    p <- ncol(X)
+    counts <- diff(W@p)
+    if (length(counts) != G || W@p[1L] != 0L || any(counts < 0L) ||
+        W@p[G + 1L] != length(W@x) || length(W@i) != length(W@x)) {
+        stop("Invalid sparse matrix dimensions.", call. = FALSE)
+    }
+    if (!length(W@x) || !p) {
+        S <- matrix(0, G, p)
+    } else if (jac_kernel_ok(xtx_unsub(X), dense = TRUE)) {
+        codes <- rep.int(seq_len(G), counts)
+        S <- .Call(C_xtx_transpose, xtx_crossprod_kernel(X, W@x, codes, G, W@i))
+        S <- xtx_replay_sums(X, S, codes, W@x, W@i)
+    } else {
+        ## A host-only design needs at most one source column at a time.
+        rows <- W@i + 1L
+        if (any(rows < 1L | rows > nrow(X))) stop("Row index out of range.", call. = FALSE)
+        by <- xtx_c_codes(rep.int(seq_len(G), counts), G)
+        S <- matrix(0, G, p)
+        for (j in seq_len(p)) {
+            column <- xtx_p_columns(X, j)
+            S[, j] <- xtx_p_checked_sums(column[rows], by, W@x)
         }
     }
     dimnames(S) <- list(colnames(W), colnames(X))
     S
 }
 
-## The scales of x and y as weights of one plain design, when both are
-## (scaled) rows of it, within xtx_safe_scale(): list(x, y, w), y NULL and w
-## the product of the scales (NULL for none); else x, y unchanged.
-## `weights` (crossprod(x, y, weights = w): one double per row) are one
-## more row scale of y, so that the product is that of crossprod(x, w * y),
-## except for a combination of two designs with itself, which has no
-## single scale to fold: they are the weights of its symmetric product (as
-## in Python; half the products of the two-design kernel, and its
-## identical rows group), within xtx_safe_scale().
-xtx_gram_weights <- function(x, y, weights = NULL) {
-    w <- NULL
-    tx <- xtx_terms(x)
-    if (!is.null(weights)) {
-        if (length(tx) == 2L && (is.null(y) || identical(x, y)) && xtx_safe_scale(weights)) {
-            return(list(x = x, y = NULL, w = weights))
-        }
-        y <- xtx_scale(y %||% x, weights)
-    }
-    if (is.null(y)) {
-        if (length(tx) == 1L && !is.null(tx[[1L]]$scale) && xtx_safe_scale(tx[[1L]]$scale)) {
-            w <- xtx_scale_product(tx[[1L]]$scale, tx[[1L]]$scale)
-            x <- tx[[1L]]$design
-        }
-    } else {
-        ty <- xtx_terms(y)
-        if (
-            length(tx) == 1L &&
-                length(ty) == 1L &&
-                identical(tx[[1L]]$design, ty[[1L]]$design) &&
-                xtx_can_fold(tx[[1L]]$scale, ty[[1L]]$scale)
-        ) {
-            w <- if (is.null(tx[[1L]]$scale)) {
-                ty[[1L]]$scale %||% 1
-            } else {
-                xtx_scale_product(tx[[1L]]$scale, ty[[1L]]$scale %||% 1)
-            }
-            x <- tx[[1L]]$design
-            y <- NULL
-        }
-    }
-    list(x = x, y = y, w = w)
+## Preserve both operands and their selections. The core handles symmetry,
+## ordered scales, weights and the choice of numerical implementation.
+xtx_product_native <- function(x, y, cx = NULL, cy = NULL, w = NULL, codes = NULL, G = 1L) {
+    .Call(C_xtx_jac_gram_sel, x, y, cx, cy, w, codes, as.integer(G), design_threads())
 }
 
-## t(X[, cx]) %*% Y[, cy] for designs in memory (y NULL: X), from the row
-## entries of the selected columns only (xtx_rows_gram_sel()): cx, cy
-## columns in any order, repeats allowed (NULL: all). With `codes` (one per
-## row, 1..G; 0 for a row left out) the G blocks, an array, from one pass
-## over the rows. Identical rows (of the same group) are grouped when both
-## sides are rows of one design. Unnamed.
 xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L, weights = NULL) {
     n <- nrow(x)
     if (!is.null(y) && nrow(y) != n) {
         stop("The design matrices must have the same number of rows.", call. = FALSE)
     }
-    xw <- xtx_gram_weights(x, y, weights)
-    x <- xw$x
-    y <- xw$y
-    w <- xtx_row_vector(xw$w, n)
-    na <- if (is.null(cx)) ncol(x) else length(cx)
-    nb <- if (is.null(cy)) ncol(y %||% x) else length(cy)
-    ## the symmetric product: one selection of one design
-    sym <- is.null(y) && identical(cx, cy)
-    if (is.null(y) && !sym && is.null(cy)) {
-        cy <- seq_len(ncol(x))
-    }
-    A <- as_jac(x)
-    B <- if (is.null(y)) NULL else as_jac(y)
-    if (!jac_kernel_ok(A) || (!is.null(B) && !jac_kernel_ok(B))) {
-        XA <- as.matrix(A)
-        XB <- if (is.null(B)) XA else as.matrix(B)
-        if (!is.null(cx)) {
-            XA <- XA[, cx, drop = FALSE]
-        }
-        if (!is.null(cy)) {
-            XB <- XB[, cy, drop = FALSE]
-        }
-        if (!is.null(w)) {
-            XB <- w * XB
-        }
-        if (is.null(codes)) {
-            return(unname(crossprod(XA, XB)))
-        }
-        out <- array(0, c(na, nb, G))
-        for (g in seq_len(G)) {
-            r <- which(codes == g)
-            if (length(r)) out[,, g] <- crossprod(XA[r, , drop = FALSE], XB[r, , drop = FALSE])
-        }
-        return(out)
-    }
-    rows <- NULL
-    ## The direct path reads only the selection. Avoid scanning the whole
-    ## parent for duplicates unless explicitly requested.
-    direct <- is.null(B) && (!is.null(cx) || !is.null(cy)) && xtx_direct_numeric(x) &&
-        !isTRUE(getOption("xtx.dedup"))
-    if (is.null(B) && !direct) {
-        cost <- xtx_row_cost(A)
-        g <- xtx_dedup_groups(A, codes, cost = cost * cost * na * nb / max(1, ncol(x))^2 + cost)
-        if (!is.null(g)) {
-            w <- as.vector(rowsum(w %||% rep(1, n), g$map, reorder = TRUE))
-            rows <- g$first
-            if (!is.null(codes)) codes <- codes[rows]
-        }
-    }
-    ## rows of no group (a batch of groups): left out of the pass
-    if (!is.null(codes) && any(codes == 0L)) {
-        keep <- which(codes != 0L)
-        rows <- if (is.null(rows)) keep else rows[keep]
-        codes <- codes[keep]
-        w <- w[keep]
-    }
-    .Call(C_xtx_jac_gram_sel, A, B, if (is.null(cx)) NULL else as.integer(cx),
-          if (sym || is.null(cy)) NULL else as.integer(cy), w, rows, codes, as.integer(G), design_threads())
-}
+    w <- xtx_row_vector(weights, n)
+    if (!is.null(cx)) cx <- as.integer(cx)
+    if (!is.null(cy)) cy <- as.integer(cy)
+    dense <- identical(getOption("matprod"), "default")
+    left <- jac_kernel_ok(x, dense)
+    right <- if (is.null(y)) left else jac_kernel_ok(y, dense)
+    if (left && right) return(xtx_product_native(x, y %||% x, cx, cy, w, codes, G))
 
-xtx_direct_numeric <- function(x) {
-    !xtx_is_comb(x) && kernel_ok(x) && !any(x$setup$nlevs > 0L) && all(colSums(x$setup$factors != 0L) <= 1L)
-}
-
-## Avoid checking the entire parent when a full product would be oversized.
-xtx_sel_pays <- function(x, y, na, nb, weights = NULL) {
-    pp <- as.double(ncol(x)) * ncol(y %||% x)
-    if (.Call(C_xtx_gram_select_plan, pp, na, nb)) return(TRUE)
-    xw <- xtx_gram_weights(x, y, weights)
-    if (is.null(xw$y)) return(!xtx_struct_ok(xw$x))
-    xtx_is_comb(xw$x) || xtx_is_comb(xw$y) ||
-        any(xw$x$setup$nlevs > 0L) || any(xw$y$setup$nlevs > 0L) ||
-        !xtx_struct_ok(xw$x) || !xtx_struct_ok(xw$y)
-}
-
-## t(X) %*% Y of two (scaled) designs from the core's sums by cell, unnamed;
-## NULL for a combination of designs, a value or a scale out of the bounds of
-## xtx_struct_ok(), or when the core prefers the row entries.
-xtx_cross <- function(x, y) {
-    tx <- xtx_terms(x)
-    ty <- xtx_terms(y)
-    if (length(tx) != 1L || length(ty) != 1L) {
-        return(NULL)
-    }
-    tx <- tx[[1L]]
-    ty <- ty[[1L]]
-    if (!xtx_struct_ok(tx$design) || !xtx_struct_ok(ty$design) || !xtx_can_fold(tx$scale, ty$scale)) {
-        return(NULL)
-    }
-    w <- if (!is.null(tx$scale) || !is.null(ty$scale)) {
-        xtx_row_vector(xtx_scale_product(tx$scale %||% 1, ty$scale %||% 1), nrow(x))
-    }
-    .Call(C_xtx_cross, tx$design, ty$design, w, the$table_cap, design_threads())
-}
-
-## t(X) %*% Y for two design matrices (Y = X when `y` is NULL): a base
-## matrix. When both are scaled rows of the same plain design, the scales
-## become weights of a symmetric product, so that identical rows of the
-## design can be grouped.
-xtx_gram <- function(x, y = NULL, weights = NULL) {
-    n <- nrow(x)
-    if (!is.null(y) && nrow(y) != n) {
-        stop("The design matrices must have the same number of rows.", call. = FALSE)
-    }
-    nm <- list(colnames(x), colnames(y %||% x))
-    xw <- xtx_gram_weights(x, y, weights)
-    x <- xw$x
-    y <- xw$y
-    w <- xtx_row_vector(xw$w, n)
-    ## With only numeric terms BLAS multiplies the actual columns. Check the
-    ## result for overflow or missing data instead of scanning X.
-    if (is.null(y) && is.null(w) && !xtx_is_comb(x) && is.null(x$cache$struct_ok) &&
-        isTRUE(getOption("xtx.structured", TRUE)) && kernel_ok(x) && !any(x$setup$nlevs > 0L) &&
-        ncol(x) * (ncol(x) + 1) <= the$table_cap) {
-        out <- xtx_struct_gram(x)
-        if (all(is.finite(out))) {
-            dimnames(out) <- nm
-            return(out)
+    columns <- function(d, j) if (is.null(j)) as.matrix(d) else xtx_p_columns(d, j)
+    if (dense && !xtx_classed_dense(x) && !xtx_classed_dense(y %||% x)) {
+        ## A term too wide for the row reader can still be expanded. Keep
+        ## the scales on the original sides, including those outside a sum.
+        A <- as_jac(x)
+        B <- as_jac(y %||% x)
+        for (field in c("design", "design2")) {
+            a <- A[[field]]
+            b <- B[[field]]
+            if (!left && !is.null(a)) A[[field]] <- list(dense = columns(a, cx))
+            if (!right && !is.null(b)) {
+                B[[field]] <- if (!left && identical(cx, cy) && .Call(C_xtx_same_storage, list(a), list(b))) {
+                    A[[field]]
+                } else list(dense = columns(b, cy))
+            }
         }
+        return(xtx_product_native(A, B, if (left) cx, if (right) cy, w, codes, G))
     }
-    ## (w: a product of scales within xtx_safe_scale(), hence finite. With
-    ## the bounds of xtx_struct_ok() every term of the structured sums is
-    ## within 1e+-300, see xtx_safe_product(): the sums are finite unless 1.8e8
-    ## rows or more are all at the bounds, where the diagonal of the dense
-    ## product overflows as well.)
-    if (is.null(y) && xtx_struct_ok(x)) {
-        out <- xtx_struct_gram(x, w)
-        dimnames(out) <- nm
-        return(out)
+    ## A classed matrix or a nondefault matprod uses R's implementation.
+    X <- columns(x, cx)
+    if (is.null(y) && is.null(cx) && is.null(cy) && is.null(w) && is.null(codes)) {
+        return(unname(base::crossprod(X)))
     }
-    out <- if (!is.null(y)) xtx_cross(x, y)
-    if (!is.null(out)) {
-        dimnames(out) <- nm
-        return(out)
+    Y <- columns(y %||% x, cy)
+    if (!is.null(w)) Y <- w * Y
+    if (is.null(codes)) return(unname(base::crossprod(X, Y)))
+    codes <- xtx_plain_codes(codes)
+    out <- array(0, c(ncol(X), ncol(Y), G))
+    for (g in seq_len(G)) {
+        r <- which(codes == g)
+        if (length(r)) out[,, g] <- base::crossprod(X[r, , drop = FALSE], Y[r, , drop = FALSE])
     }
-    A <- as_jac(x)
-    B <- if (is.null(y)) NULL else as_jac(y)
-    if (!jac_kernel_ok(A) || (!is.null(B) && !jac_kernel_ok(B))) {
-        XA <- as.matrix(A)
-        out <- if (is.null(B)) {
-            if (is.null(w)) crossprod(XA) else crossprod(XA, w * XA)
-        } else {
-            crossprod(XA, as.matrix(B))
-        }
-        dimnames(out) <- nm
-        return(out)
-    }
-    first <- NULL
-    if (is.null(B)) {
-        g <- xtx_dedup_groups(A, cost = xtx_row_cost(A)^2)
-        if (!is.null(g)) {
-            w <- as.vector(rowsum(w %||% rep(1, n), g$map, reorder = TRUE))
-            first <- g$first
-        }
-    }
-    out <- .Call(C_xtx_jac_gram_sel, A, B, NULL, NULL, w, first, NULL, 1L, design_threads())
-    dimnames(out) <- nm
     out
 }
 
-## Share the design moments for X'WX and X'Wz. Dense products and
-## per-cell sums may round differently in the last bits. On decline keep
-## the original order since (w * X)'z and X'(w * z) may overflow differently.
-xtx_gram_xty <- function(x, z, w = NULL, response_gram = FALSE) {
-    n <- nrow(x)
-    if (xtx_is_comb(x) || !xtx_struct_ok(x) || !is.double(z) ||
-        (if (is.matrix(z)) nrow(z) != n else length(z) != n) ||
-        (!is.null(w) && (!is.numeric(w) || length(w) != n)) || !xtx_can_fold(z, w)) {
-        return(NULL)
-    }
-    w <- xtx_row_vector(w, n)
-    cn <- colnames(x)
-    yn <- colnames(z)
-    if (!is.matrix(z) && !is.null(attributes(z))) z <- as.vector(z)
-    if (!response_gram) {
-        dn <- list(list(cn, cn), list(cn, yn))
-        out <- .Call(C_xtx_struct_pair, x, w, z, design_threads(), dn)
-        if (!is.null(out)) names(out) <- c("xtx", "xty")
-        return(out)
-    }
-    G <- xtx_struct_gram(x, w, z)
-    ix <- seq_len(ncol(x))
-    iy <- ncol(x) + seq_len(NCOL(z))
-    xx <- G[ix, ix, drop = FALSE]
-    xy <- G[ix, iy, drop = FALSE]
-    yy <- G[iy, iy, drop = FALSE]
-    dimnames(xx) <- list(cn, cn)
-    dimnames(xy) <- list(cn, yn)
-    if (!is.null(yn)) dimnames(yy) <- list(yn, yn)
-    list(xtx = xx, xty = xy, yty = yy)
+## Two sides that differ at most by the scale of their rows
+xtx_same_columns <- function(x, y) {
+    if (is.null(y)) return(TRUE)
+    a <- .subset2(x, "design") %||% x
+    b <- .subset2(y, "design") %||% y
+    .Call(C_xtx_same_storage, list(a), list(b)) && is.null(.subset2(x, "design2")) && is.null(.subset2(y, "design2"))
 }
 
-## A plain design with row scales that the structured kernels can handle
-## (moving the scale outside the product is safe), as list(design, scale),
-## or NULL.
-xtx_struct_single <- function(J, operand = NULL) {
-    if (!is.null(J$design2) || !xtx_struct_ok(J$design, sums = TRUE)) {
-        return(NULL)
-    }
-    if (!xtx_can_fold(J$scale, operand = operand)) {
-        return(NULL)
-    }
-    list(design = J$design, scale = J$scale)
+## A product uses the same row selection and missing-value replay with
+## or without groups. The grouped caller supplies the presentation labels.
+xtx_gram <- function(x, y = NULL, weights = NULL, codes = NULL, G = 1L) {
+    a <- xtx_unsub(x)
+    b <- xtx_unsub(y)
+    cx <- xtx_sub_cols(x)
+    cy <- if (is.null(y)) cx else xtx_sub_cols(y)
+    out <- xtx_gram_sel(a, b, cx, cy, codes, G, weights)
+    if (.Call(C_xtx_missing_cells, out, xtx_same_columns(a, b) && identical(cx, cy))) out <- xtx_missing_reductions(out, x, y %||% x, weights, codes = codes)
+    if (is.null(codes)) dimnames(out) <- list(colnames(x), colnames(y %||% x))
+    out
 }
 
-## The core checks the two parts together with the optional operand.
-## A combination in R has already distributed its outer scale to the parts.
-xtx_can_fold <- function(left, right = NULL, operand = NULL) {
-    if (!is.null(left) && !is.double(left)) {
-        left <- as.double(left)
-    }
-    if (!is.null(right) && !is.double(right)) {
-        right <- as.double(right)
-    }
-    if (!is.null(operand) && !is.double(operand)) {
-        storage.mode(operand) <- "double"
-    }
-    .Call(C_xtx_can_fold, left, right, operand)
-}
-
-## The inputs have already passed the fold check.
-xtx_scale_product <- function(left, right, w = NULL) {
-    .Call(C_xtx_scale_product, as.double(left), as.double(right), if (!is.null(w)) as.double(w))
-}
-
-## Can row scales be combined or moved to the other factor of a product
-## (s^2 * x * x for (s * x) * (s * x), say) without overflow or underflow
-## that the product in its original order would not have? NULL is 1.
+## A magnitude check for a single scale. It does not permit reordering.
 xtx_safe_scale <- function(s) {
     if (is.null(s)) {
         return(TRUE)
     }
-    .Call(C_xtx_safe_scale, as.double(s))
-}
-
-## The structured kernels regroup products; with inputs within the bounds
-## that xtx_struct_ok() enforces (1e-50 to 1e50 per factor), row scales
-## within xtx_safe_scale() and the other operand of a product within
-## [1e-100, 1e100], no intermediate leaves 1e+-300, so regrouping cannot
-## overflow or underflow.
-xtx_safe_product <- function(x, scales = NULL) {
-    if (!is.null(scales)) {
-        scales <- as.double(scales)
-    }
-    if (!is.double(x)) {
-        storage.mode(x) <- "double"
-    }
-    .Call(C_xtx_safe_product, x, scales)
+    !is.list(s) && .Call(C_xtx_safe_scale, as.double(s))
 }
 
 ## Are all values of a numeric vector or matrix finite? (No allocation.)
@@ -1663,14 +1234,9 @@ xtx_all_finite <- function(x) {
 
 #' Are all entries of a design matrix finite?
 #'
-#' Checks without forming the matrix and, in the usual case, without any
-#' product over its columns. Each column of a design is a product of the
-#' variables of its term (a factor contributes a contrast value), so its
-#' entries are bounded by the product of the largest absolute values of
-#' those variables. When every variable used is finite and every bound is
-#' far from overflow, all entries are finite. Otherwise (a missing value, a
-#' value so large that a product could overflow) the matrix is checked
-#' exactly.
+#' Checks the bounds on the variables and scales used by the structured
+#' kernels. If those bounds do not establish finiteness, XtX checks the
+#' actual entries in each row. A plain dense matrix is scanned directly.
 #'
 #' @param x A design matrix (also a scaled combination of designs, or a
 #'   design backed by a dense matrix) or a numeric matrix.
@@ -1682,114 +1248,26 @@ xtx_all_finite <- function(x) {
 #' design_finite(2 * X - X)
 #' @export
 design_finite <- function(x) {
-    if (xtx_is_sub(x)) {
-        if (xtx_is_remote(x)) {
-            return(design_finite(xtx_sub_of(x)))
-        }
-        return(xtx_design_bounded(xtx_sub_of(x)) || all(xtx_sub_finite_rows(x)))
-    }
-    if (inherits(x, "xtx_remote")) {
+    if (xtx_is_remote(x)) {
         stop(
             "design_finite() is not available for a remote design, whose rows stay in the database (rows with a missing variable are left out).",
             call. = FALSE
         )
     }
-    if (!inherits(x, "xtx_matrix")) {
+    if (!inherits(x, c("xtx_matrix", "xtx_sub"))) {
         checkmate::assert_matrix(x, mode = "numeric")
         return(xtx_all_finite(x))
     }
-    if (nrow(x) == 0L || ncol(x) == 0L) {
-        return(TRUE)
-    }
-    if (xtx_design_bounded(x)) {
-        return(TRUE)
-    }
-    ## the bound over all terms, scales included; NULL if none can be given
-    bound <- 0
-    for (t in xtx_terms(x)) {
-        b <- xtx_design_bound(t$design)
-        if (is.null(b)) {
-            return(xtx_all_finite_exact(x))
-        }
-        if (!is.null(t$scale)) {
-            if (!xtx_all_finite(t$scale)) {
-                return(xtx_all_finite_exact(x))
-            }
-            b <- b * max(abs(t$scale))
-        }
-        bound <- bound + b
-    }
-    if (is.finite(bound) && bound <= 1e300) {
-        return(TRUE)
-    }
-    xtx_all_finite_exact(x)
+    if (nrow(x) == 0L || ncol(x) == 0L) return(TRUE)
+    if (!is.null(x$dense)) return(xtx_all_finite(x$dense))
+    ## A sum can overflow even if every individual entry is finite.
+    xtx_design_bounded(xtx_unsub(x)) || all(finite_rows(x))
 }
 
 ## Are the variables and the row scales of a design within the bounds of the
 ## structured kernels? Its entries are then finite. (The check of the
 ## variables is cached.)
 xtx_design_bounded <- function(x) {
+    if (!is.null(x$outer)) return(FALSE)
     all(vapply(xtx_terms(x), function(t) xtx_struct_ok(t$design) && xtx_safe_scale(t$scale), NA))
-}
-
-## The largest absolute value any entry of a plain design can take, from the
-## variables and contrasts; NULL when a variable used is not finite or of an
-## unknown kind.
-xtx_design_bound <- function(d) {
-    ## (cached: a design is checked again in every combination built from it)
-    cache <- d$cache
-    if (is.environment(cache) && exists("finite_bound", envir = cache, inherits = FALSE)) {
-        return(cache$finite_bound)
-    }
-    b <- xtx_design_bound_compute(d)
-    if (is.environment(cache)) {
-        assign("finite_bound", b, envir = cache)
-    }
-    b
-}
-
-xtx_design_bound_compute <- function(d) {
-    if (identical(d$path, "dense")) {
-        X <- d$dense
-        if (!xtx_all_finite(X)) {
-            return(NULL)
-        }
-        return(if (length(X)) max(abs(X)) else 0)
-    }
-    s <- d$setup
-    fac <- s$factors
-    bounds <- rep(1, max(nrow(fac), 0L))
-    used <- if (length(fac)) which(rowSums(fac != 0) > 0) else integer()
-    nm <- rownames(fac)
-    for (i in used) {
-        v <- if (!is.null(nm) && nm[i] %in% names(d$vars)) d$vars[[nm[i]]] else d$vars[[i]]
-        if (is.factor(v) || s$nlevs[i] > 0L) {
-            if (anyNA(v)) {
-                return(NULL)
-            }
-            ## (an index map's entries are 0 and 1)
-            ent <- function(m) if (inherits(m, "xtx_cmap")) 1 else unlist(m)
-            cm <- c(ent(s$contr1[[i]]), ent(s$contr2[[i]]), 1)
-            if (!is.numeric(cm) || !xtx_all_finite(cm)) {
-                return(NULL)
-            }
-            bounds[i] <- max(abs(cm))
-        } else if (is.numeric(v) || is.logical(v)) {
-            if (!xtx_all_finite(v)) {
-                return(NULL)
-            }
-            bounds[i] <- if (length(v)) max(1, abs(range(v))) else 1
-        } else {
-            return(NULL)
-        }
-    }
-    ## each term's entries: the product of its variables' bounds
-    term_bound <- if (ncol(fac)) apply(fac != 0, 2L, function(z) prod(bounds[z])) else numeric()
-    max(c(1, term_bound)) # (1: the intercept)
-}
-
-## The exact check: the column sums of the matrix itself, a non-finite
-## entry making its column's sum non-finite (as marginaleffects did).
-xtx_all_finite_exact <- function(x) {
-    is.finite(sum(crossprod(x, rep(1, nrow(x)))))
 }

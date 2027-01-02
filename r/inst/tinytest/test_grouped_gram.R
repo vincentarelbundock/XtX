@@ -8,12 +8,13 @@ D <- design_matrix(~ wt + am, con, table = "cars")
 ref <- rowsum(model.matrix(~ wt + am, mtcars), mtcars$cyl)
 log <- new.env()
 old <- options(xtx.sql_log = log)
-z <- design_fuse({
-    g <- design_groups(D, "cyl")
+z <- local({
+    g <- design_groups(D, "cyl", lazy = TRUE)
     s <- crossprod(g, D)
-    list(scores = s, gram = crossprod(s), again = crossprod(s, s), G = g$G)
+    list(scores = as.matrix(s), gram = crossprod(s), again = crossprod(s, s), G = g$G)
 })
-expect_equal(length(log$sql), 1L)
+## Each of the three reductions now sends its own statement.
+expect_equal(length(log$sql), 3L)
 expect_equal(z$scores, ref)
 expect_equal(z$gram, crossprod(ref))
 expect_equal(z$again, z$gram)
@@ -21,8 +22,8 @@ expect_equal(z$G, nrow(ref))
 
 ## Without a request for the scores, the database returns only the Gram.
 log$sql <- NULL
-q <- design_fuse({
-    s <- crossprod(design_groups(D, "cyl"), D)
+q <- local({
+    s <- crossprod(design_groups(D, "cyl", lazy = TRUE), D)
     crossprod(s, s)
 })
 expect_equal(length(log$sql), 1L)

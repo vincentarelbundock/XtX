@@ -1,0 +1,61 @@
+--- a/c/src/tiles.c
++++ b/c/src/tiles.c
+@@ -940,7 +940,19 @@
+    a mapped term. The complete partition supplies its own diagonal.
+    The other binary diagonals are copied from their intercept products. */
++static inline int matched_levels(const row_column *a, const row_column *b)
++{
++    if (!a->index || !b->index || (!a->value) == (!b->value) || a->shift < 0 || a->shift != b->shift)
++        return 0;
++    return a->term->code[0] == b->term->code[0] &&
++           a->term->adj[0] == b->term->adj[0] && a->term->nrc[0] == b->term->nrc[0];
++}
++
+ static inline xtx_len pair_size(const row_column *a, const row_column *b, int intercept)
+ {
+     if (a == b && a->index) return !a->full && !a->value && intercept >= 0 ? 0 : cell_width(a);
++    if (matched_levels(a,b)) {
++        /* Remove m*(m-1) cells in either layout so the retry fits. */
++        return (xtx_len)a->term->count * (1 + a->full + b->full);
++    }
+     return (xtx_len)cell_width(a)*cell_width(b);
+ }
+@@ -1053,5 +1065,5 @@
+     if (!a->index && !b->index)
+         return packed_score(x,w,m,dst,error-dst,pass,last);
+-    if (a->index && b->index) {
++    if (a->index && b->index && !matched_levels(a,b)) {
+         xtx_len rows = cell_width(a);
+         for (int i = 0; i < m; i++) {
+@@ -1062,5 +1074,5 @@
+         }
+     } else {
+-        const int *idx = a->index ? a->index : b->index;
++        const int *idx = a->index && (!b->index || !a->full) ? a->index : b->index;
+         for (int i = 0; i < m; i++) if (idx[i] >= 0)
+             add_dot(s+idx[i],c+idx[i],w[i],x[i],pass->min_term,pass->max_term);
+@@ -1132,4 +1144,15 @@
+             if (out && size) {
+                 int paired = totals->paired && numeric_dot(a,b);
++                if (matched_levels(a,b)) {
++                    for (int i = 0; i < a->term->count; i++) {
++                        int r = a->col+i, c = b->col+i;
++                        double z = merge_cells(totals,pos+i,paired,1,1);
++                        out[r+(xtx_len)width*c] = z;
++                        if (a->full) out[(xtx_len)width*c] = z;
++                        if (b->full) out[x == y ? (xtx_len)width*r : r] = z;
++                    }
++                    pos += size;
++                    continue;
++                }
+                 int rows = cell_width(a);
+                 for (xtx_len i = 0; i < size; i++) {
+@@ -1199,6 +1222,6 @@
+                 }
+             } else {
+-                if (a == b || !a->index || !b->index) {
+-                    const int *idx = a->index ? a->index : b->index;
++                if (a == b || !a->index || !b->index || matched_levels(a,b)) {
++                    const int *idx = a->index && (!b->index || !a->full) ? a->index : b->index;
+                     if (simple) {
+                         for (int i = 0; i < m; i++) if (idx[i] >= 0) add_weight(dst+idx[i],w[i]);

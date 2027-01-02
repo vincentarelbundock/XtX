@@ -35,6 +35,9 @@ expect_equal(kernel(numeric(), integer(), 0L, "nobs"), matrix(0, 0L, 1L))
 expect_error(kernel(1:2, c(1L, NA_integer_), 1L, "max"), "group index")
 expect_error(kernel(1:2, 1:2, 1L, "sd"), "group index")
 expect_error(kernel(1:2, NULL, 1L, "sd", 1), "weight dimensions")
+## Finite individual frequencies can overflow the denominator together.
+expect_error(kernel(c(0, 1), NULL, 1L, "var", rep(2^1023, 2)), "frequency")
+expect_identical(kernel(c(0, 1), 1:2, 2L, "var", rep(2^1023, 2)), matrix(c(0, 0)))
 
 ## Values from rational arithmetic, rounded once: a large offset, a first value
 ## far from the others, squares out of the range of a double, weights.

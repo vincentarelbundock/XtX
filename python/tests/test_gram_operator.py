@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from _roundoff import assert_within_roundoff
 
 import XtX
 
@@ -145,21 +146,23 @@ def test_sums_that_overflow():
     assert XtX.gram_operator(D, weights=1e300 * s).compact
 
 
-def test_weights_keep_the_layout(data):
+def test_reweighting_preserves_existing_operators(data):
     D, w = design_matrix("~ a*b*x", data), data["w"].to_numpy()
     A = XtX.gram_operator(D, weights=w)
     v = np.arange(float(D.p))
     before = A.mult(v)
-    plan = D._cache["gram_plan2"]
     B = XtX.gram_operator(D, weights=2 * w)
-    assert D._cache["gram_plan2"] is plan
-    np.testing.assert_allclose(B.mult(v), 2 * before)
+    M = np.asarray(D)
+    expected = M.T @ (w * (M @ v))
+    magnitude = abs(M).T @ (abs(w) * (abs(M) @ abs(v)))
+    assert_within_roundoff(before, expected, magnitude, sum(M.shape))
+    assert_within_roundoff(B.mult(v), 2 * expected, 2 * magnitude, sum(M.shape))
     np.testing.assert_array_equal(A.mult(v), before)
     # the operator has its own copy of the weights
     s = w.copy()
     C = XtX.gram_operator(np.asarray(D), weights=s)
     s[:] = 0
-    np.testing.assert_allclose(C.mult(v), before)
+    assert_within_roundoff(C.mult(v), expected, magnitude, sum(M.shape))
 
 
 def _wide(formula="~ a + b", n=30_000, na=300, nb=200, seed=5):
@@ -258,13 +261,12 @@ def test_arguments(data):
         XtX.gram_operator(np.array([[1.0, np.nan]]))
 
 
-def test_within_a_fused_block(data):
+def test_alongside_other_products(data):
     D = design_matrix("~ x + a", data)[:, [0, 1, 2]]
     v = np.arange(3.0)
     want = XtX.gram_operator(D, ridge=1.0)
-    with XtX.design_fuse() as out:
-        A = XtX.gram_operator(D, ridge=1.0)
-        out.output(a=A.mult(v), b=A.precondition(v))
+    A = XtX.gram_operator(D, ridge=1.0)
+    out = dict(a=A.mult(v), b=A.precondition(v))
     np.testing.assert_array_equal(out["a"], want.mult(v))
     np.testing.assert_array_equal(out["b"], want.precondition(v))
 

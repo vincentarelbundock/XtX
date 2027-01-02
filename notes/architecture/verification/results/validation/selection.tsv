@@ -1,0 +1,9 @@
+build	revision	language	case	threads	n	p	k	reset	rss_before_kib	peak_before_kib	rss_after_kib	peak_after_kib	peak_delta_kib	host_counter	host_peak_bytes
+unify0	694750c2	R	sql_columns	1	2048	2049	2049	1	311632	311632	443248	450048	138416	Vcells	139033328
+candidate	ccaad2db	R	sql_columns	1	2048	2049	2049	1	310976	310976	344712	344712	33736	Vcells	38306880
+unify0	694750c2	Python	sql_columns	1	2048	2049	2049	1	221152	221152	223168	260176	39024	tracemalloc	37785906
+candidate	ccaad2db	Python	sql_columns	1	2048	2049	2049	1	220996	220996	222880	222880	1884	tracemalloc	2366250
+unify0	694750c2	R	gram3	1	100000	256	3	1	284300	284300	482048	482048	197748	Vcells	203123792
+candidate	ccaad2db	R	gram3	1	100000	256	3	1	284120	284120	284208	284208	88	Vcells	865224
+unify0	694750c2	Python	gram3	1	100000	256	3	1	279104	279104	279444	479232	200128	tracemalloc	204801701
+candidate	ccaad2db	Python	gram3	1	100000	256	3	1	278892	278892	279684	281812	2920	tracemalloc	2405284

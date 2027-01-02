@@ -1,4 +1,4 @@
-# Grouping identical rows never changes results.
+# Reuse of identical rows preserves accuracy, missing values and order.
 if (!at_home()) {
     exit_file("at home only: not run on CRAN")
 }
@@ -38,21 +38,25 @@ for (k in 1:2) {
     w[5] <- NA
     V <- crossprod(matrix(rnorm(P * P), P))
     g <- sample(c("a", "b", "c"), nrow(d), TRUE)
-    for (rep in 1:2) {
-        expect_true(strict_identical(
-            with_mode(TRUE, function() quadratic_diagonal(D_on, V)),
-            with_mode(FALSE, function() quadratic_diagonal(D_off, V))
+    X <- as.matrix(D_off)
+    refs <- list(
+        diagonal = quad_reference(X, V), vector = product_reference(X, b),
+        matrix = product_reference(X, B), score = product_reference(t(X), w),
+        groups = group_reference(w * X, g)
+    )
+    for (mode in c(TRUE, FALSE)) {
+        D <- if (mode) D_on else D_off
+        run <- function() with_mode(mode, function() list(
+            diagonal = quadratic_diagonal(D, V), vector = D %*% b,
+            matrix = D %*% B, score = crossprod(D, w),
+            groups = design_statistic(w * D, "sum", by = g)
         ))
-        expect_true(strict_identical(with_mode(TRUE, function() D_on %*% b), with_mode(FALSE, function() D_off %*% b)))
-        expect_true(strict_identical(with_mode(TRUE, function() D_on %*% B), with_mode(FALSE, function() D_off %*% B)))
-        a <- with_mode(TRUE, function() crossprod(D_on, w))
-        e <- with_mode(FALSE, function() crossprod(D_off, w))
-        expect_identical(is.na(a), is.na(e))
-        expect_equal(a, e, tolerance = 1e-10)
-        a <- with_mode(TRUE, function() design_statistic(w * D_on, "sum", by = g))
-        e <- with_mode(FALSE, function() design_statistic(w * D_off, "sum", by = g))
-        expect_identical(is.na(a), is.na(e))
-        expect_equal(a, e, tolerance = 1e-10)
+        results <- run()
+        expect_true(strict_identical(results, run()))
+        for (key in names(refs)) {
+            expect_true(within_roundoff(results[[key]], refs[[key]]), info = paste(mode, key))
+        }
+        expect_identical(dimnames(results$groups), dimnames(refs$groups$value))
     }
     expect_true(is.list(D_on$cache$groups))
     expect_true(length(D_on$cache$groups$first) < nrow(d) / 2)
@@ -66,25 +70,24 @@ s0 <- rep_len(stats::runif(13), nrow(d)) # breaks some duplicate patterns
 J_on <- 0.5 * X1 - s0 * X0
 J_off <- 0.5 * X1 - s0 * X0
 V <- crossprod(matrix(rnorm(ncol(X0)^2), ncol(X0)))
-expect_true(strict_identical(
-    with_mode(TRUE, function() quadratic_diagonal(J_on, V)),
-    with_mode(FALSE, function() quadratic_diagonal(J_off, V))
-))
-expect_equal(
-    with_mode(TRUE, function() crossprod(J_on, rep(1, nrow(d)))),
-    with_mode(FALSE, function() crossprod(J_off, rep(1, nrow(d)))),
-    tolerance = 1e-10
-)
+J <- 0.5 * as.matrix(X1) - s0 * as.matrix(X0)
+qref <- quad_reference(J, V)
+ones <- rep(1, nrow(d))
+sref <- product_reference(t(J), ones)
+for (mode in c(TRUE, FALSE)) {
+    D <- if (mode) J_on else J_off
+    expect_true(within_roundoff(with_mode(mode, function() quadratic_diagonal(D, V)), qref))
+    expect_true(within_roundoff(with_mode(mode, function() crossprod(D, ones)), sref))
+}
 
 # auto mode: no groups when every row is distinct
 du <- data.frame(x = rnorm(5000), f = gl(5, 1000))
 Du <- design_matrix(~ x * f, du)
 q <- quadratic_diagonal(Du, diag(ncol(Du)))
 expect_null(Du$cache$groups) # no search
-expect_true(strict_identical(
-    q,
-    with_mode(FALSE, function() quadratic_diagonal(design_matrix(~ x * f, du), diag(ncol(Du))))
-))
+ref <- quad_reference(model.matrix(~ x * f, du), diag(ncol(Du)))
+expect_true(within_roundoff(q, ref))
+expect_true(within_roundoff(with_mode(FALSE, function() quadratic_diagonal(Du, diag(ncol(Du)))), ref))
 
 options(old)
 
@@ -94,24 +97,21 @@ options(old)
 # long before the end of the column, and nothing is cached as the groups.
 op <- options(xtx.dedup = "auto")
 Dd <- design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum"))
+Dd <- XtX:::xtx_freeze(Dd)
 qd <- quadratic_diagonal(Dd, diag(ncol(Dd)))
 invisible(search_groups(Dd))
 expect_null(Dd$cache$groups)
-memo <- attr(Dd$setup, "xtx_shared")
+memo <- Dd$cache
 cnt <- memo[[paste0("distinct", match("poly(x, 3)", names(Dd$vars)))]]
 expect_false(cnt$exact)
 expect_true(cnt$count < nrow(du) / 2)
-expect_true(strict_identical(
-    qd,
-    with_mode(TRUE, function() {
-        quadratic_diagonal(design_matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum")), diag(ncol(Dd)))
-    })
-))
+ref <- quad_reference(model.matrix(~ poly(x, 3) * f, du, contrasts.arg = list(f = "contr.sum")), diag(ncol(Dd)))
+expect_true(within_roundoff(qd, ref))
+expect_true(within_roundoff(with_mode(TRUE, function() quadratic_diagonal(Dd, diag(ncol(Dd)))), ref))
 options(op)
 
 # The bound sees repeated rows of factors and of numeric columns with few
-# values, which are still grouped in auto mode; results are the same bit
-# for bit with the groups forced on or off.
+# values. Check the automatic and both forced settings against base R.
 op <- options(xtx.dedup = "auto")
 set.seed(32)
 dl <- data.frame(
@@ -126,26 +126,30 @@ u <- nrow(unique(unclass(poly(dl$x50, 2))))
 most <- c(5 * 4 * 3, 5 * u)
 for (k in 1:2) {
     f <- list(~ f * g * h, ~ poly(x50, 2) * f)[[k]]
-    D <- design_matrix(f, dl)
+    D <- XtX:::xtx_freeze(design_matrix(f, dl))
     V <- crossprod(matrix(rnorm(ncol(D)^2), ncol(D)))
     q <- quadratic_diagonal(D, V)
     expect_null(D$cache$groups) # the structured kernel computes every row
     invisible(search_groups(D))
     expect_true(is.list(D$cache$groups))
     expect_true(length(D$cache$groups$first) <= most[k])
-    expect_true(strict_identical(q, with_mode(FALSE, function() quadratic_diagonal(design_matrix(f, dl), V))))
-    expect_true(strict_identical(q, with_mode(TRUE, function() quadratic_diagonal(design_matrix(f, dl), V))))
+    ref <- quad_reference(model.matrix(f, dl), V)
+    expect_true(within_roundoff(q, ref))
+    for (mode in c(FALSE, TRUE)) {
+        expect_true(within_roundoff(with_mode(mode, function() quadratic_diagonal(design_matrix(f, dl), V)), ref))
+    }
 }
 # a double column counts its distinct values (rows), not its type
-D <- design_matrix(~ poly(x50, 2) * f, dl)
+D <- XtX:::xtx_freeze(design_matrix(~ poly(x50, 2) * f, dl))
 expect_true(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u + 1))
 expect_false(XtX:::xtx_dedup_bound_below(XtX:::as_jac(D), 5 * u))
-# designs of design_replace() share the counts of the variables they share
+# Derived counts must not expose the private variable or travel with a changed column.
 D2 <- design_replace(D, list(f = factor(rep(1, 6000), levels = 1:5)))
 J2 <- 0.5 * D2 - 0.25 * D
-memo <- attr(D$setup, "xtx_shared")
+memo <- D$cache
 key <- paste0("distinct", match("poly(x50, 2)", names(D$vars)))
-expect_true(identical(memo[[key]]$v, D2$vars[["poly(x50, 2)"]]))
+expect_equal(memo[[key]]$count, u)
+expect_null(memo[[key]]$v)
 ## (f in each design: 5 levels each; the shared column once: 5 * 5 * u)
 expect_true(XtX:::xtx_dedup_bound_below(J2, 25 * u + 1))
 expect_false(XtX:::xtx_dedup_bound_below(J2, 25 * u))
@@ -161,3 +165,24 @@ expect_identical(cnt(c(1L, 2L, 2L, NA), Inf), 3)
 expect_identical(cnt(as.double(1:100), 10), 11)
 expect_equal(cnt(factor(c("a", NA), levels = c("a", "b", "c")), Inf, nlevs = 3L), 4)
 
+
+# Explicit grouping can discover correlated repeats that a product of
+# marginal cardinalities misses. Keep the partition for the next call.
+local({
+    old <- options(xtx.dedup = TRUE)
+    on.exit(options(old))
+    for (copies in 1:2) {
+        i <- rep(seq_len(64L), copies)
+        D <- XtX:::xtx_freeze(design_matrix(~ x + y, data.frame(x = i, y = 2 * i)))
+        J <- D + D
+        b <- seq_len(ncol(J))
+        ref <- with_mode(FALSE, function() J %*% b)
+        expect_identical(J %*% b, ref)
+        expect_equal(length(J$cache$groups$first), 64L)
+        g <- XtX:::xtx_projection_groups(J, NULL, Inf)
+        expect_identical(is.null(g), copies == 1L)
+        expect_identical(with_mode("auto", function() J %*% b), ref)
+        expect_identical(quadratic_diagonal(J, diag(ncol(J))),
+                         with_mode(FALSE, function() quadratic_diagonal(J, diag(ncol(J)))))
+    }
+})

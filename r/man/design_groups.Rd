@@ -7,7 +7,7 @@
 \alias{\%*\%.xtx_groups}
 \alias{crossprod.xtx_groups}
 \alias{Ops.xtx_groups}
-\title{Groupings of the rows of a design}
+\title{Group rows of a design, matrix or data frame}
 \usage{
 design_groups(x, key, levels = NULL, lazy = NULL)
 
@@ -22,15 +22,15 @@ design_groups(x, key, levels = NULL, lazy = NULL)
 \method{Ops}{xtx_groups}(e1, e2)
 }
 \arguments{
-\item{x}{For \code{design_groups()}, a design: a \code{design_matrix} or a remote
-design (a row scale, \code{s * D}, is ignored). For \code{format()} and
+\item{x}{For \code{design_groups()}, a local matrix, data frame or design, or a
+remote design. Row scaling is ignored. For \code{format()} and
 \code{print()}, a grouping.}
 
 \item{key}{The key: one or more variables whose combinations of values
 are the groups. A character vector is a vector of variable \emph{names}: of
 the remote data for a remote design (columns of any type); in memory,
-of the variables of the model frame of the design (the response and the
-variables of the formula), the only data a design in memory keeps. In
+of the columns of a matrix or data frame, or the variables of a
+design's model frame (the response and formula variables). In
 memory, a key can also be given by its values: a vector (numeric,
 logical, factor) with one value per row of \code{x}, or a data frame (such as
 \code{d["firm"]}) or a list of such vectors (strings as values must be in a
@@ -44,17 +44,22 @@ variable). A list combines several of these.}
 \code{x} are then coded against those levels, as new data against the levels
 of a fit, instead of the levels that occur in \code{x}. A missing value or a
 repeated row in \code{levels} is an error. Rows whose key is
-missing or not among \code{levels} get the code \code{NA} (no error): such a
-grouping works with \code{g \%*\% values} (\code{NA} for those rows), not with
-\code{\link[=design_statistic]{design_statistic()}} or \code{crossprod()}.}
+missing or not among \code{levels} get the code \code{NA}. With missing codes,
+only lookups such as \code{g \%*\% values} are available. In memory, when
+all rows match, reductions keep the supplied order and give zero
+sums for empty groups.}
 
 \item{lazy}{With \code{TRUE}, keep grouped sums and means of remote columns or
 designs in the database until needed. For example, with
 \code{g <- design_groups(D, "firm", lazy = TRUE)}, both
 \code{g \%*\% design_statistic(Z, "mean", by = g)} and
-\code{crossprod(crossprod(g, Z))} use a grouped subquery. The default
-(\code{NULL}) defers level discovery and returns ordinary statistics outside
-a block. Use \code{FALSE} to read and validate levels immediately.
+\code{crossprod(crossprod(g, Z))} use a grouped subquery. For a lazy
+matrix \code{S <- crossprod(g, Z)}, \code{colSums(S)} returns just the totals.
+\code{crossprod(S, columns = 2:3, normalize = 1)} takes the self-product of
+columns 2 and 3 after dividing by the square root of column 1.
+Invalid divisors cause the calculation to finish in R. The default
+(\code{NULL}) defers level discovery and returns ordinary statistics.
+Use \code{FALSE} to read and validate levels immediately.
 Printing, indexing and arithmetic read the matrix. Use \code{as.matrix()}
 for other matrix functions. In memory the result stays a matrix.}
 
@@ -73,15 +78,15 @@ A \emph{grouping} gives each row of a design the number of its group, from the
 values of one or more key variables: integer codes \verb{1..G}, one per level
 of the key. Grouped sums, lookups of a value per group and crosstabs then
 work from the codes, in memory and on a remote design (see
-\code{\link[=design_matrix]{design_matrix()}}) with the same code and the same results. A grouping is
-the \verb{n x G} indicator matrix of its groups, and the operators of base R
-work on it as on that matrix, without forming it (see the section on algebra with groupings):
+\code{\link[=design_matrix]{design_matrix()}}). A grouping acts like the \verb{n x G} matrix of indicators
+for its groups. The operators of base R work directly on the codes.
 }
 \details{
 \itemize{
 \item \code{design_statistic(x, "sum", by = g)}, or \code{crossprod(g, x)}: the sums of
 the columns of \code{x} (a design, without forming it, or columns) within
-each group, a \verb{G x k} matrix (one query remotely); \code{"mean"} for means.
+each group, a \verb{G x k} matrix. Both calls use the same accuracy
+checks on local sums. Use \code{"mean"} for means.
 \item \code{g \%*\% values}: the value of its group in each row. The within
 (demeaning) transformation of a column is
 \code{y - g \%*\% design_statistic(y, "mean", by = g)}.
@@ -104,9 +109,11 @@ the values of the key in each group, in code order (row \code{l} is group
 \code{l}).}
 \item{\code{n}}{The number of rows of the design (remotely, \code{NULL} when not
 yet known).}
-\item{\code{design}}{The design.}
+\item{\code{design}}{The source design, or \code{NULL} for a plain matrix or data frame.}
 }
-Treat it as read-only.
+Treat it as read-only. To use these groups as predictor columns, pass
+a local grouping as \code{codes} to \code{\link[=design_blocks]{design_blocks()}}. Several blocks can
+share the same grouping and give its levels different encodings.
 }
 
 \section{Levels and their order}{
@@ -127,14 +134,12 @@ session instead, as \code{\link[=rowsum]{rowsum()}} does.
 
 \section{Missing keys}{
 
-Every row of the design must have a group: a key with a missing value
-(\code{NA} or \code{NaN} in memory, SQL \code{NULL} or \code{NaN} remotely) in a row of the
-design is an error, on both backends, also in the products of groupings
-within \code{\link[=design_fuse]{design_fuse()}}. Select the rows first: for a remote
-design, \code{D[DBI::SQL("k IS NOT NULL"), ]}; in memory, make the design from
-the rows with a key. Missing values in the \emph{columns} are kept: as
-\code{\link[=rowsum]{rowsum()}} does, \code{design_statistic(x, "sum", by = g)} gives \code{NA} for a
-group with a missing value.
+By default every row needs a key. Missing keys (\code{NA} or \code{NaN} in memory,
+SQL \code{NULL} or \code{NaN} remotely) are errors. Select the rows with a key
+first, for example \code{D[DBI::SQL("k IS NOT NULL"), ]} on a database.
+With explicit \code{levels}, unmatched or missing keys are allowed for lookups
+only. Missing values in the columns being summed propagate within each
+group, as in \code{\link[=rowsum]{rowsum()}}.
 }
 
 \section{Rows, designs and backends}{
@@ -145,14 +150,20 @@ remote columns of that design (see \link{design_methods}; or, where a
 column is expected, the name of a column of the remote data or a
 \code{DBI::SQL()} expression): remote rows have no order, so a vector in R
 cannot be matched with them, and results with one value per row
-(\code{g \%*\% values}) are columns. A grouping combines only with columns and
-groupings of the design it was made from (a row selection \code{D[i, ]} is
-another design). Results with one row per group are in code order: row
+(\code{g \%*\% values}) are columns. A remote grouping requires its original design.
+In memory, reuse a grouping on other matrices and designs in the same
+row order. Independent inputs align by position. Separate row selections
+of one design count as different views, even if the same index was used
+twice. Group and use the same view, or supply keys in row order.
+For a grouping built from a plain matrix or data frame, supply subsequent
+columns by value. The grouping does not retain the input.
+Results with one row per group are in code order: row
 \code{l} is \code{g$levels[l, ]}. The rows of \code{design_statistic(x, "sum", by = g)}
 are named by the levels for a key of one variable (unnamed for several),
 and its columns by the columns of the design (or of a matrix, or the
-names of a list of columns). Both backends give the same values, up to
-rounding of the sums.
+names of a list of columns). Database engines choose how to add values.
+When large terms cancel, a database can lose a contribution that the
+local checks recover.
 
 Keep the remote source unchanged and its connection open. By default,
 construction records the key. The first request for levels, codes or
@@ -173,45 +184,28 @@ per group for several columns (a matrix or data frame with \code{G} rows),
 in code order. The within (demeaning) transformation of a column \code{y} is
 \code{y - g \%*\% design_statistic(y, "mean", by = g)}.
 \item \code{crossprod(g, x)}: the sums of the columns of \code{x} within each group, a
-\verb{G x k} matrix, as \code{design_statistic(x, "sum", by = g)} (\code{x} a design
-or columns).
+\verb{G x k} matrix (\code{x} a design or columns). This is equivalent to
+\code{design_statistic(x, "sum", by = g)}.
 \item \code{crossprod(g1, g2)}: the number of rows in each pair of groups, a sparse
 \verb{G1 x G2} \link[Matrix:dgCMatrix-class]{Matrix::dgCMatrix} (pairs with no row are not
-stored). \code{g1} is nested in \code{g2} (each group of \code{g1} lies within one
-group of \code{g2}) when it has \code{G1} non-zero entries:
-\code{length(crossprod(g1, g2)@x) == g1$G}.
+stored). To check whether each observed group of \code{g1} lies within one
+group of \code{g2}, use \code{design_statistic(g1, "nested", by = g2)}. This
+ignores empty levels.
 \item \code{w * g} (or \code{g * w}): the grouping with weights \code{w}, one value per row
 (a numeric vector in memory, a remote column remotely), for
 \code{crossprod()}: \code{crossprod(w * g, x)} is the weighted sums
 \code{design_statistic(x, "sum", by = g, weights = w)} and \code{crossprod(g1, w * g2)}
-the sums of the weights in each pair of groups.
+the sums of the weights in each pair of groups. In memory,
+\code{crossprod(w * g, x)} takes dot products with \code{w}, while
+\code{crossprod(g, w * x)} rounds each scaled entry before summation.
 }
 }
 
 \section{Sparse row scaling}{
 
-Inside a \code{\link[=design_fuse]{design_fuse()}} block, the single column \code{d <- crossprod(g, w)}
-can divide each row of \code{N <- crossprod(g, w * h)} or a grouped matrix
-\code{b <- crossprod(g, w * X)} by its group total. Sparse row divisors must
-be finite and nonzero. Signed weights are allowed.
-
-With single-key groupings on DuckDB and a weight column, the following
-expressions can share a query that returns the occupied triangle of the
-product and the right-hand side. The cross-tab stays in the database.
-
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{design_fuse(\{
-    N <- crossprod(g, w * h)
-    d <- crossprod(g, w)
-    b <- crossprod(g, w * X)
-    list(S = crossprod(N, N / d), B = crossprod(N, b / d))
-\})
-}\if{html}{\out{</div>}}
-
-The self-join for \code{S} pairs all levels of \code{h} within each group of \code{g}.
-Its work can grow quadratically in the number of levels per group.
-To compute locally, collect \code{design_compute(list(N = N, d = d, b = b))}
-inside the block and use \code{\link[Matrix:Diagonal]{Matrix::Diagonal()}} with the reciprocals of
-the collected group totals.
+Use \code{d <- as.numeric(as.matrix(crossprod(g, w)))} for group totals.
+For finite nonzero totals, \code{Matrix::Diagonal(x = 1 / d) \%*\% N}
+divides the rows of \code{N <- crossprod(g, w * h)} by their totals.
 }
 
 \examples{
@@ -220,6 +214,9 @@ d <- data.frame(y = rnorm(200), x = rnorm(200),
                 firm = sample(c("a", "b", "c", "d"), 200, TRUE))
 d$region <- ifelse(d$firm \%in\% c("a", "b"), "north", "south")
 D <- design_matrix(y ~ x, d)
+firms <- design_groups(d, "firm")
+M <- as.matrix(d[c("x", "y")])
+firms \%*\% design_statistic(M, "mean", by = firms)
 
 # the same code for both backends: the within (one-way fixed effect)
 # slope of y on x

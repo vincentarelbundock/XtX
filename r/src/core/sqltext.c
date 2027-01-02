@@ -832,7 +832,7 @@ char *xtx_sql_cells(int dialect, const char *source, const char *filter, int na,
 #define X2 "CAST($2 AS DOUBLE)"
 #define PRESENT "NULLIF(" X1 ", " NAN_SQL ")"
 static const struct { const char *name, *sql; } aggregates[] = {
-    /* ("null" and "missing" as in the products of a design with a response, whose check xtx_sql_fuse() shares) */
+    /* ("null" and "missing" as in the products of a design with a response) */
     {"sum", "COALESCE(SUM(" X1 "), 0)"}, {"sum_present", "COALESCE(SUM(" PRESENT "), 0)"},
     {"prod_present", "COALESCE(PRODUCT(" PRESENT "), 1)"},
     {"null", "COALESCE(SUM(CASE WHEN " X1 " IS NULL THEN 1 ELSE 0 END), 0)"}, {"present", "COUNT(" PRESENT ")"},
@@ -929,8 +929,7 @@ char *xtx_sql_gram(const char *source, int p, const int *cols, int scale)
         for (i = 0; i <= j; i++)
             sb_printf(&b, "COALESCE(SUM((s.v%d%s) * (s.v%d%s)), 0) AS p%d, ", cols[i], root, cols[j], root, ++k);
     for (i = 0; i < p; i++) sb_printf(&b, "COUNT(s.v%d) AS n%d, ", cols[i], i + 1);
-    if (scale) sb_printf(&b, "COALESCE(SUM(s.v%d), 0) AS total, COUNT(s.v%d) AS present, "
-                         "COUNT(CASE WHEN %s THEN 1 END) AS valid, ", scale, scale, ok);
+    if (scale) sb_printf(&b, "COUNT(CASE WHEN %s THEN 1 END) AS valid, ", ok);
     sb_printf(&b, "COALESCE(SUM(s.n), 0) AS nr, COUNT(*) AS n FROM (%s) AS s WHERE 1 = 1", source);
     return sb_take(&b);
 }
@@ -982,7 +981,7 @@ static const struct { const char *op, *sig; } builders[] = {
     {"fn", "sS"}, {"fn_once", "sS"}, {"condition", "ssn?sn?n"}, {"reduce", "sssSS?ss?n?n?N"}, {"var_ok", "n?sSS?N"},
     {"all_ok", "S"}, {"filter_ok", "S"}, {"na_terms", "sS"}, {"count", "s?s"}, {"count_missing", "ss"},
     {"key_range", "ss"}, {"copy", "ss?s?S"}, {"distinct", "ssS?s?N"}, {"types", "sS"},
-    {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
+    {"row_source", "sS"}, {"numbers", "sss"}, {"first_type", "ss"}, {"rows", "ssS?S?n"}, {"shift", "sn"}, {"norms", "ssS"},
     {"definitions", "s"}, {"source", "ss?S?S?N?s"}, {"catalog", "S"}, {"date", "s"}, {"where", "ss"}, {"constants", "S?N?s"}, {"items", "?sSS"}, {"parquet", "S"},
     {"join", "sS?N?n"}, {"joined", "S?s?n"}, {"join_values", "SNs?n"},
     {"aggregates", "ssSS?N"}, {"products", "ssSN?n?S?S?S"}, {"cells", "sssS?S?n"}, {"gram", "sN?n"},
@@ -1057,6 +1056,22 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
         *out = xtx_sql_copy(str(a), str(a + 1), str(a + 2), a[3].n, a[3].s);
     }
     else if (!strcmp(op, "numbers")) *out = xtx_sql_numbers(str(a), str(a + 1), str(a + 2));
+    else if (!strcmp(op, "row_source")) {
+        /* Equal counts alone do not establish alignment. */
+        if (!a[1].n) return -2;
+        const char *first = a[1].s[0];
+        sbuf q = {0};
+        sb_printf(&q,"SELECT s.* FROM (%s) AS s WHERE ",str(a));
+        if (a[1].n > 1) {
+            sb_puts(&q,"CASE WHEN ");
+            for (int j = 1; j < a[1].n; j++)
+                sb_printf(&q,"%s((%s) IS TRUE) <> ((%s) IS TRUE)",j > 1 ? " OR " : "",first,a[1].s[j]);
+            sb_puts(&q," THEN error('Prepared designs must have the same rows') ELSE ");
+        }
+        sb_printf(&q,"(%s) IS TRUE",first);
+        if (a[1].n > 1) sb_puts(&q," END");
+        *out = sb_take(&q);
+    }
     else if (!strcmp(op, "rows")) {
         if (a[3].n && a[3].n != a[2].n) return -2;
         *out = xtx_sql_rows(str(a), str(a + 1), a[2].n, a[2].s, a[3].s, a[4].n ? num(a + 4) : -1);
@@ -1146,4 +1161,218 @@ int xtx_sql_text(const char *op, int na, const xtx_sql_arg *args, char **out)
     else *out = xtx_sql_types(str(a), a[1].n, a[1].s);
     return *out ? 0 : !strncmp(op, "fn", 2) || !strcmp(op, "condition") || !strcmp(op, "reduce") || !strcmp(op, "date") ||
            !strcmp(op, "macro") ? -2 : -1;
+}
+
+/* One DuckDB statement for a dependency slice. Assign each expression
+   a name at its dependency depth so that repeated operands never require
+   recursively expanding SQL text. Only the innermost SELECT sees source
+   identifiers. The other levels use generated names exclusively. */
+static int row_operation(sbuf *sql, int op, int left, int right)
+{
+    char a[24], b[24];
+    snprintf(a,sizeof a,"v%d",left);
+    snprintf(b,sizeof b,"v%d",right);
+    const char *args[] = {a,b};
+    switch (op) {
+    case XTX_EXPR_ADD: fill(sql,"($1 + $2)",args); break;
+    case XTX_EXPR_SUB: fill(sql,"($1 - $2)",args); break;
+    case XTX_EXPR_MUL: fill(sql,"($1 * $2)",args); break;
+    case XTX_EXPR_DIV: fill(sql,"($1 / $2)",args); break;
+    case XTX_EXPR_NEG: fill(sql,"(-$1)",args); break;
+    case XTX_EXPR_LT: fill(sql,"CAST(($1 < $2) AS DOUBLE)",args); break;
+    case XTX_EXPR_MAXIMUM: fill(sql,"greatest($1,$2)",args); break;
+    case XTX_EXPR_EXPIT:
+        fill(sql,"CASE WHEN $1 < 0 THEN exp($1)/(1+exp($1)) ELSE 1/(1+exp(-$1)) END",args);
+        break;
+    case XTX_EXPR_EXPM1:
+        fill(sql,"CASE WHEN $1 > 40 THEN exp($1) WHEN exp($1) = 1 THEN $1 "
+                 "WHEN exp($1) - 1 = -1 THEN -1.0 ELSE (exp($1)-1)*$1/ln(exp($1)) END",args);
+        break;
+    default: {
+        const char *name = xtx_plan_name(0,op);
+        if (op == XTX_EXPR_ABS) name = "abs";
+        if (!name) return 0;
+        for (size_t i = 0; i < sizeof functions / sizeof *functions; i++)
+            if (functions[i].name && !strcmp(name,functions[i].name) && functions[i].n == xtx_row_arity(op)) {
+                fill(sql,functions[i].sql,args);
+                return 1;
+            }
+        return 0;
+    }
+    }
+    return 1;
+}
+
+/* A compensated SUM cannot recover a product rounded before the SUM.
+   Split a binary64 operand at 27 bits (Dekker). Name the high parts
+   once per column, including the first product of a weighted triple.
+   Avoid overflow of the splitter for very large finite operands. */
+static void high_part(sbuf *q, const char *x)
+{
+    fill(q,", CASE WHEN abs($1) > 1e300 THEN $1 ELSE "
+           "134217729e0*$1-(134217729e0*$1-$1) END AS h$1",&x);
+}
+
+static void product_error(sbuf *q, const char *x, const char *y)
+{
+    const char *args[] = {x,y};
+    fill(q,"((((h$1*h$2-$1*$2)+h$1*($2-h$2))+($1-h$1)*h$2)+($1-h$1)*($2-h$2))",args);
+}
+
+char *xtx_rows_sql(const char *source, int nd, const int *widths, const char *const *design_columns,
+                   int nc, const int *lengths, const char *const *inputs,
+                   int nodes, const int *ops, int nr, const int *results, const char *key,
+                   int npairs, const int *pairs)
+{
+    xtx_row_selection use;
+    if (!xtx_row_dependencies(&use,nd,nc,nodes,ops,nr,results) ||
+        !source || !widths || (nc && !lengths)) return NULL;
+    if (npairs < 0 || npairs > XTX_EXPR_MAX || (npairs && (!key || !pairs))) return NULL;
+    for (int j = 0; j < 2*npairs; j++) if (pairs[j] < 0 || pairs[j] >= nr) return NULL;
+    for (int j = 0; j < nr; j++) {
+        if (results[XTX_RESULT_WORDS*j+1] == XTX_ROW_OUTPUT || (npairs && results[XTX_RESULT_WORDS*j+2] >= 0)) return NULL;
+    }
+    size_t dx[XTX_EXPR_MAX+1] = {0}, cx[XTX_EXPR_MAX+1] = {0};
+    for (int j = 0; j < nd; j++) {
+        if (widths[j] < 0 || (use.design[j] && (!widths[j] || !design_columns))) return NULL;
+        dx[j+1] = dx[j]+widths[j];
+    }
+    for (int j = 0; j < nc; j++) {
+        if (lengths[j] < 0 || (use.input[j] && (!lengths[j] || !inputs))) return NULL;
+        cx[j+1] = cx[j]+lengths[j];
+    }
+    int depth[XTX_EXPR_MAX] = {0}, last = 0;
+    sbuf q = {0};
+    sb_puts(&q,"WITH xtx_stage0 AS (SELECT 1 AS anchor");
+    if (key) sb_printf(&q,", CASE WHEN (%s) IS NULL OR (typeof(%s) IN ('DOUBLE','FLOAT')"
+                         " AND isnan(try_cast((%s) AS DOUBLE))) THEN error('Missing grouping key')"
+                         " ELSE (%s) END AS group_key",key,key,key,key);
+    for (int j = 0; j < nd; j++) if (use.design[j])
+        for (int k = 0; k < widths[j]; k++)
+            sb_printf(&q,", CAST((%s) AS DOUBLE) AS x%d_%d",design_columns[dx[j]+k],j,k);
+    for (int j = 0; j < nodes; j++) if (use.live[j]) {
+        int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+        if (op == XTX_EXPR_ONE) sb_printf(&q,", 1.0::DOUBLE AS v%d",j);
+        else if (op == XTX_EXPR_INPUT) {
+            if (lengths[a] != 1) goto fail;
+            sb_printf(&q,", CAST((%s) AS DOUBLE) AS v%d",inputs[cx[a]],j);
+        } else if (op == XTX_EXPR_ETA) {
+            if (lengths[b] != widths[a]) goto fail;
+            depth[j] = 1;
+        } else depth[j] = 1 + (b >= 0 && depth[b] > depth[a] ? depth[b] : depth[a]);
+        if (depth[j] > last) last = depth[j];
+    }
+    sb_printf(&q," FROM (%s) AS s)",source);
+    for (int t = 1; t <= last; t++) {
+        sb_printf(&q,", xtx_stage%d AS (SELECT *",t);
+        for (int j = 0; j < nodes; j++) if (use.live[j] && depth[j] == t) {
+            int op = ops[3*j], a = ops[3*j+1], b = ops[3*j+2];
+            sb_puts(&q,", ");
+            if (op == XTX_EXPR_ETA) {
+                for (int k = 0; k < widths[a]; k++)
+                    sb_printf(&q,"%sx%d_%d * CAST((%s) AS DOUBLE)",k ? " + " : "",a,k,inputs[cx[b]+k]);
+            } else if (!row_operation(&q,op,a,b)) goto fail;
+            sb_printf(&q," AS v%d",j);
+        }
+        sb_printf(&q," FROM xtx_stage%d)",t-1);
+    }
+    /* DuckDB can reuse a preceding alias in the same projection.
+       The split operands stay in the query and require no extra scan. */
+    char x[40], y[40], z[40];
+    sb_puts(&q,", xtx_parts AS (SELECT *");
+    for (int j = 0; j < nd; j++) if (use.design[j])
+        for (int k = 0; k < widths[j]; k++) {
+            snprintf(x,sizeof x,"x%d_%d",j,k);
+            high_part(&q,x);
+        }
+    int split[XTX_EXPR_MAX] = {0};
+    for (int j = 0; j < nr; j++) {
+        const int *r = results + XTX_RESULT_WORDS*j;
+        if (r[1] < 0) continue;
+        if (!split[r[3]]) {
+            snprintf(x,sizeof x,"v%d",r[3]);
+            high_part(&q,x);
+            split[r[3]] = 1;
+        }
+        if (r[2] >= 0) for (int k = 0; k < widths[r[1]]; k++) {
+            snprintf(x,sizeof x,"t%d_%d",j,k);
+            sb_printf(&q,", v%d*x%d_%d AS %s",r[3],r[1],k,x);
+            high_part(&q,x);
+        }
+    }
+    sb_printf(&q," FROM xtx_stage%d)",last);
+    /* A SQL aggregate would silently discard NULL rows. Check every live
+       expression, including inputs hidden by a later comparison or mask. */
+    sb_puts(&q,key ? ", xtx_grouped AS (SELECT group_key, " : " SELECT ");
+    sb_puts(&q,"CASE WHEN count(*) = 0 THEN 0.0 WHEN bool_and(coalesce(TRUE");
+    for (int j = 0; j < nodes; j++) if (use.live[j]) sb_printf(&q," AND isfinite(v%d)",j);
+    for (int j = 0; j < nd; j++) if (use.design[j])
+        for (int k = 0; k < widths[j]; k++) sb_printf(&q," AND isfinite(x%d_%d)",j,k);
+    sb_puts(&q,", FALSE)) THEN ");
+    /* Both stages are contractions. In the outer stage the design
+       columns are the results of the grouped query, in result order. */
+    size_t base[XTX_EXPR_MAX];
+    int width[XTX_EXPR_MAX];
+    for (int stage = 0; stage <= (npairs != 0); stage++) {
+        size_t pos = 0;
+        if (stage) {
+            sb_puts(&q,", xtx_outer AS (SELECT *");
+            for (int j = 0; j < nr; j++) for (int k = 0; k < width[j]; k++) {
+                snprintf(x,sizeof x,"r%zu",base[j]+k);
+                high_part(&q,x);
+            }
+            sb_puts(&q," FROM xtx_grouped) SELECT ");
+        }
+        for (int j = 0; j < (stage ? npairs : nr); j++) {
+            int a = stage ? pairs[2*j] : results[XTX_RESULT_WORDS*j+1];
+            int b = stage ? pairs[2*j+1] : results[XTX_RESULT_WORDS*j+2];
+            int rows = stage ? width[a] : a < 0 ? 1 : widths[a];
+            int cols = stage ? width[b] : b < 0 ? 1 : widths[b];
+            if (!stage) { base[j] = pos; width[j] = rows; }
+            for (int col = 0; col < cols; col++) for (int row = 0; row < rows; row++) {
+                int swap = a == b && row > col;
+                int l = swap ? col : row, r = swap ? row : col;
+                if (pos) sb_puts(&q,", ");
+                /* DuckDB versions differ on fsum(1e16,1,-1e16).
+                   Sum integral parts separately from fractional residuals. */
+                char term[96];
+                if (stage) {
+                    snprintf(x,sizeof x,"r%zu",base[a]+l);
+                    snprintf(y,sizeof y,"r%zu",base[b]+r);
+                } else {
+                    snprintf(x,sizeof x,"v%d",results[XTX_RESULT_WORDS*j+3]);
+                    if (a >= 0) snprintf(y,sizeof y,"x%d_%d",a,l);
+                    if (b >= 0) snprintf(z,sizeof z,"x%d_%d",b,r);
+                }
+                if (!stage && b >= 0) snprintf(term,sizeof term,"t%d_%d*%s",j,l,z);
+                else if (stage || a >= 0) snprintf(term,sizeof term,"%s*%s",x,y);
+                else snprintf(term,sizeof term,"%s",x);
+                sb_printf(&q,"coalesce(sum(trunc(%s)::BIGNUM)::DOUBLE + fsum((%s) - trunc(%s))",
+                          term,term,term);
+                if (stage || a >= 0) {
+                    sb_puts(&q," + fsum(");
+                    product_error(&q,x,y);
+                    if (!stage && b >= 0) {
+                        sb_printf(&q,"*%s + ",z);
+                        snprintf(x,sizeof x,"t%d_%d",j,l);
+                        product_error(&q,x,z);
+                    }
+                    sb_puts(&q,")");
+                }
+                sb_puts(&q,",0.0)");
+                if (!stage && !pos) sb_puts(&q," ELSE error('Non-finite prepared row expression') END");
+                sb_printf(&q," AS r%zu",pos++);
+            }
+        }
+        if (stage) sb_puts(&q," FROM xtx_outer");
+        else {
+            sb_puts(&q," FROM xtx_parts");
+            if (key) sb_puts(&q," GROUP BY group_key)");
+            if (key && !npairs) sb_puts(&q," SELECT * FROM xtx_grouped ORDER BY group_key");
+        }
+    }
+    return sb_keep(&q);
+fail:
+    sb_free(&q);
+    return NULL;
 }

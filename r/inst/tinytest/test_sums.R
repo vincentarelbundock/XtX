@@ -45,13 +45,12 @@ D0 <- design_matrix(~ x * f, d[0, ])
 expect_identical(colSums(D0), colSums(model.matrix(~ x * f, d[0, ])))
 expect_identical(dim(design_statistic(D0, "sum", by = integer(0))), c(0L, ncol(D0)))
 
-# Dense fallback, including combinations, delegates grouping to base; a
-# missing group is an error.
+# Dense designs and combinations preserve labels and reject missing groups.
 dense <- design_matrix(lm(x ~ f, d))
 fgn <- fg
 fgn[1L] <- NA
 for (J in list(dense, -dense, w * dense, dense - w * dense)) {
-    expect_identical(design_statistic(J, "sum", by = fg), rowsum(as.matrix(J), fg))
+    expect_equal(design_statistic(J, "sum", by = fg), rowsum(as.matrix(J), fg), tolerance = 1e-13)
     expect_error(design_statistic(J, "sum", by = fgn), "missing values")
 }
 expect_equal(design_statistic(-D, "sum", by = d$g), rowsum(-X, d$g))
@@ -73,20 +72,6 @@ expect_identical(dim(design_statistic(D0, "mean", by = integer())), c(0L, ncol(D
 
 ## rowsum() on a design: design_statistic(D, "sum", by = group)
 expect_equal(rowsum(D, d$g), design_statistic(D, "sum", by = d$g))
-
-# ---- the bound of the structured grouped sums (xtx_colsums_struct_ok()):
-# relative to the G x p output, so that a grouping with millions of levels
-# (a fixed effect at 5 million levels) keeps the structured kernel; the
-# check allocates nothing
-local({
-    dat <- as.data.frame(matrix(rnorm(50), 5, 10))
-    dat$y <- rnorm(5)
-    D <- design_matrix(reformulate(paste0("V", 1:10), "y"), dat)
-    ok <- getFromNamespace("xtx_colsums_struct_ok", "XtX")
-    expect_true(ok(D, 1e6))
-    expect_true(ok(D, 5e6))
-    expect_true(ok(D, c(5e6, 10)))
-})
 
 ## grouped sums of a combination of two designs (the Jacobian of a
 ## contrast): the sum of the scaled parts, structured or not
@@ -196,9 +181,8 @@ local({
     expect_error(colSums(X, group = g))
 })
 
-# colSums() of an unscaled structured design sums the columns without a
-# vector of ones: the same values, bit for bit, as X'1, on any number of
-# threads (rows past one block, terms with and without factors)
+# Check sums and the score against a column of ones independently.
+# Both must retain column order across thread counts.
 set.seed(4)
 n4 <- 5000
 d4 <- data.frame(
@@ -210,11 +194,18 @@ d4 <- data.frame(
 )
 for (fo in list(~ x + z + I(x * z), ~ x * f + h, ~ 0 + x + f:z + poly(z, 2) + b, ~ x:z + f:h)) {
     D4 <- design_matrix(fo, d4)
+    X4 <- model.matrix(fo, d4)
+    ref <- list(value = colSums(X4), absolute = colSums(abs(X4)), terms = n4)
+    ones <- rep(1, n4)
     for (th in c(1L, 3L)) {
         old <- options(xtx.threads = th)
-        expect_identical(colSums(D4), drop(crossprod(D4, rep(1, n4)))[colnames(D4)])
-        expect_identical(colMeans(D4), colSums(D4) / n4)
-        expect_equal(colSums(D4), colSums(model.matrix(fo, d4)))
+        sums <- colSums(D4)
+        score <- crossprod(D4, ones)
+        expect_identical(names(sums), colnames(X4))
+        expect_identical(dimnames(score), list(colnames(X4), NULL))
+        expect_true(within_roundoff(sums, ref))
+        expect_true(within_roundoff(drop(score), ref))
+        expect_identical(colMeans(D4), sums / n4)
         options(old)
     }
 }

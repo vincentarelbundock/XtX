@@ -166,20 +166,31 @@ xtx_sql_request <- function(D, req, guard = FALSE) {
 ## (xtx_sql_base()), written in place. The caller selects the expressions
 ## from `(source) AS s` followed by the joins (xtx_p_mult(): the node of a
 ## product).
-## `select`: B selects columns of the design (xtx_p_columns()): its zeros
-## are not coefficients, so a column is the expression of its own term
-## alone, with no term added for the others (and no product by one).
+## `positions` selects design columns directly, in order and with repeats.
+## For a product of a subset, `select` skips terms padded with zeros in B.
 ##
 ## The statement text comes from the core (xtx_sqlpred_*() in core/sql.c, Kata
 ## h7xr), which Python calls too; the host gives the levels of each factor
 ## (and the values of the ENUM type of its column, whose position is the code
-## in constant time), and for each term its levels per factor, C_t and the
-## rows of B of its columns. Values and names are the core's; the products
-## C_t B_t are the core's too.
-xtx_sql_predict <- function(D, B, select = FALSE) {
+## in constant time), and the same terms and numeric products as assembly.
+## The core computes C_t B_t directly from the component encodings.
+xtx_sql_predict <- function(D, B = NULL, select = FALSE, positions = NULL) {
+    ## The native call takes either a coefficient matrix and logical flag,
+    ## or one-based column positions and the integer width of the design.
+    if (is.null(positions)) {
+        storage.mode(B) <- "double"
+        select <- isTRUE(select)
+    } else {
+        if (!is.null(B) || isTRUE(select) || !is.numeric(positions) || is.object(positions) ||
+            !is.null(dim(positions)) || (is.double(positions) &&
+            any(!is.finite(positions) | positions != trunc(positions) | positions < 1L | positions > D$p))) {
+            stop("Invalid SQL column selector.", call. = FALSE)
+        }
+        B <- as.integer(positions)
+        select <- as.integer(D$p)
+    }
     vars <- D$vars
     types <- D$src$types
-    st <- D$sql_terms
     enum <- vapply(vars, function(v) v$kind == "factor" && identical(types[[v$col]], "factor"), NA)
     levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(v$levels))
     dict <- lapply(seq_along(vars), function(j) {
@@ -189,26 +200,9 @@ xtx_sql_predict <- function(D, B, select = FALSE) {
         d <- levels(D$src$proto[[vars[[j]]$col]])
         if (!is.null(d)) as.character(d)
     })
-    has <- vapply(st, function(t) length(t$cols) > 0L, NA)
-    storage.mode(B) <- "double"
-    .Call(
-        C_xtx_c_sql_predict,
-        xtx_sql_args(D),
-        levs,
-        enum,
-        dict,
-        lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$L)),
-        lapply(seq_along(st), function(k) {
-            if (has[k]) {
-                C <- st[[k]]$C
-                storage.mode(C) <- "double"
-                C
-            }
-        }),
-        lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$cols)),
-        B,
-        isTRUE(select)
-    )
+    units <- xtx_sql_units(D)
+    .Call(C_xtx_c_sql_predict, xtx_sql_args(D), levs, enum, dict,
+          units$desc, units$unit, units$u, B, select)
 }
 
 
@@ -222,8 +216,8 @@ xtx_dialect <- function(D) if (xtx_is_db(xtx_con(D))) xtx_con(D)$dialect else "d
 ## `keys` (SQL expressions over the source of D; xtx_sql_reduce() in
 ## core/xtx_core.h says what its columns are).
 xtx_sql_reduce <- function(D, stat, keys, x, w = NULL, source = sprintf("(%s)", D$src$select),
-                           strict = FALSE, constant = FALSE, text = NULL) {
-    xtx_sql_text(D, "reduce", stat, source, D$filter, keys, x, w, xtx_dialect(D), strict, constant, text)
+                           strict = FALSE, text = NULL) {
+    xtx_sql_text(D, "reduce", stat, source, D$filter, keys, x, w, xtx_dialect(D), strict, FALSE, text)
 }
 
 ## SELECT COUNT(*) of the source, of the rows with `filter` (NULL: all).
@@ -267,9 +261,8 @@ xtx_sql_run <- function(D, p, retry = FALSE) {
              "Store its values in a column first.", call. = FALSE)
     }
     out <- vector("list", nrow(p$items))
-    results <- xtx_queries(D, p$sql, p$base)
     for (k in seq_along(p$sql)) {
-        res <- xtx_sql_decode(D, results[[k]])
+        res <- xtx_sql_decode(D, xtx_query(D, p$sql[[k]]))
         masks <- p$masks[[k]]
         parts <- if (!length(masks)) {
             list(res)
