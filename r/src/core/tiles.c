@@ -28,7 +28,6 @@ struct xtx_tiles {
     const xtx_reductions *fused; /* extra products gathered with the upper triangle */
     const double *V;
     double *quadratic;
-    double vmax;
     const xtx_rows *sparse;
     int *cols;
     double **level;  /* per term with a factor: its coefficient at each level (0 at the reference) */
@@ -241,8 +240,6 @@ void xtx_tiles_quadratic(xtx_tiles *a, const double *V, double *out)
 {
     a->V = V;
     a->quadratic = out;
-    for (xtx_len j = 0; j < (xtx_len)a->p*a->p; j++)
-        if (fabs(V[j]) > a->vmax) a->vmax = fabs(V[j]);
     if (a->group || a->indexed)
         a->sparse = xtx_rows_new(a->design,XTX_ROWS_SEQUENTIAL,NAN);
     size_panel(a);
@@ -340,9 +337,9 @@ static double *quadratic_tile(const plan *a, xtx_len first, int m, double *e,
     double *q = e + (1+a->order+extra_h(a)+(X ? (xtx_len)p : 0))*m;
     double *tmp = q + m;
     if (X) {
-        xtx_quad_panel(X,m,p,a->V,a->vmax,tmp,q);
+        xtx_quad_panel(X,m,p,a->V,tmp,q);
     } else {
-        xtx_rows_quad_block(a->sparse,first,m,a->V,a->vmax,a->cols,tmp,q);
+        xtx_rows_quad_block(a->sparse,first,m,a->V,a->cols,tmp,q);
     }
     if (a->quadratic) memcpy(a->quadratic+first,q,m*sizeof(double));
     return q;

@@ -39,7 +39,7 @@ name of a model or a caller gives no such guarantee.
 ## Numerical results
 
 * Judge each reduction against its mathematical reference. The
-  [arithmetic contract](ARITHMETIC.md) specifies the accuracy target per
+  [arithmetic contract](ARITHMETIC.md) specifies the error bound of each kind of
   output cell, its assumptions, range treatment and scope. Use analytical
   answers, exact sums, or an independent dense calculation with a justified
   error bound. A previous implementation is a useful comparison for speed
@@ -55,7 +55,7 @@ name of a model or a caller gives no such guarantee.
   cannot catch a shared error. Disagreement cannot prove which kernel ran.
 * Apply the relevant stability or backend rules to QR, variance, SQL,
   external BLAS and host callbacks. SQL engines choose their own aggregate
-  order. The local per-cell target does not imply a relative error bound
+  order. The local bound per cell does not imply a relative error bound
   for fitted coefficients.
 
 ## Computational behavior

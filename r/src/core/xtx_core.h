@@ -655,9 +655,8 @@ int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
                        int k, int threads, double *out);
 /* The diagonal of X V X', or 0 if it needs a reader of rows. */
 int xtx_reduce_quadratic(const xtx_row_design *d, const double *V, int threads, double *out);
-/* One row from its entries. vmax is the largest |V|. */
-double xtx_quad_entries(const int *col, const double *x, int count, const double *V, int p, double vmax);
-int xtx_quad_accepted(double z, int d, double norm, double vmax);
+/* One row from its entries. */
+double xtx_quad_entries(const int *col, const double *x, int count, const double *V, int p);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;
@@ -855,12 +854,11 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
 /* out = diag(J V J') for rows first .. first + m - 1 and a finite p x p V. */
 /* Row-wise quadratic forms share a checked projection and a sum
    of rounded products. A panel takes (p+1)*m scratch doubles. */
-void xtx_quad_panel(const double *X, int m, int p, const double *V, double vmax,
-                    double *scratch, double *out);
+void xtx_quad_panel(const double *X, int m, int p, const double *V, double *scratch, double *out);
 int xtx_core_dense_quad(const double *X, xtx_len n, int p, const double *V,
                         int threads, double *out);
 void xtx_rows_quad_block(const xtx_rows *, xtx_len first, int m, const double *V,
-                         double vmax, int *cols, double *vals, double *out);
+                         int *cols, double *vals, double *out);
 /* out = diag(J V J') for a finite k x k V. */
 void xtx_rows_quad(const xtx_jrows *J, const int *cols, int k,
                    const int *rows, xtx_len n, const double *V, int threads, double *out);

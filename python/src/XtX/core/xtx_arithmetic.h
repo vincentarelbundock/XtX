@@ -69,54 +69,38 @@ static inline double xtx_rounded_product(double x, double y)
 #endif
 }
 
-/* One representation from a single term through lanes and workers.
-   The high addition is exact after retaining its TwoSum residual. Charge
-   the two rounded low additions to risk, in units of roundoff. */
-typedef struct {
-    double sum, error, risk;
-} xtx_dot;
+/* A sum in two parts: the rounded sum, and what its additions lost. Every
+   sum of the reducer has this form, from a single term through the lanes of
+   a kernel, levels and workers. Overflow leaves a part that is not finite. */
+typedef struct { double sum, error; } xtx_dot;
 
-static inline void xtx_dot_merge(xtx_dot *s, const xtx_dot *v)
+static inline void xtx_dot_merge(xtx_dot *s, xtx_dot v)
 {
     double residual;
-    s->sum = xtx_two_sum(s->sum,v->sum,&residual);
-    double t = s->error+v->error;
-    s->error = t+residual;
-    s->risk = (s->risk+v->risk)+(fabs(t)+fabs(s->error));
+    s->sum = xtx_two_sum(s->sum,v.sum,&residual);
+    s->error += v.error+residual;
 }
+
+static inline double xtx_dot_value(xtx_dot s) { return s.sum+s.error; }
 
 static inline void xtx_dot_term(xtx_dot *s, double v)
 {
-    /* A single binary64 value has no product error. There is just
-       one rounded low addition to charge in the merge. */
-    double residual;
-    s->sum = xtx_two_sum(s->sum,v,&residual);
-    s->error += residual;
-    s->risk += fabs(s->error);
+    xtx_dot_merge(s,(xtx_dot){v,0});
 }
 
-/* Two binary64 factors have at most 106 significant bits. Above this
-   bound their lowest possible bit is a multiple of the subnormal unit.
-   FMA then supplies the entire residual. Replay smaller products. */
 static inline void xtx_dot_pair(xtx_dot *s, double x, double y)
 {
     double p = xtx_rounded_product(x,y);
-    int lost = (fabs(p) < 4.*DBL_MIN/DBL_EPSILON) & (x != 0) & (y != 0);
-    xtx_dot leaf = {p,fma(x,y,-p),lost ? INFINITY : 0};
-    xtx_dot_merge(s,&leaf);
+    xtx_dot_merge(s,(xtx_dot){p,fma(x,y,-p)});
 }
 
-static inline void xtx_dot_add(xtx_dot *s, double w, double x, double y)
+/* An exchange of the two entries must leave the weighted cell unchanged,
+   including repeated columns on opposite triangles. The weight can bring a
+   product back that would underflow without it. */
+static inline double xtx_weighted_term(double w, double x, double y)
 {
-    /* An exchange of the two entries must leave the weighted cell
-       unchanged, including repeated columns on opposite triangles. */
-    double xy = xtx_rounded_product(x,y), v = xtx_rounded_product(xy,w);
-    /* Include lost nonzero products even if the weight would
-       bring them back in range. Overflow and NaN force a replay. */
-    int lost = ((fabs(xy) < DBL_MIN) | (fabs(v) < DBL_MIN)) &
-               (w != 0) & (x != 0) & (y != 0);
-    xtx_dot leaf = {v,0,lost ? INFINITY : fabs(v)};
-    xtx_dot_merge(s,&leaf);
+    double xy = xtx_rounded_product(x,y);
+    return fabs(xy) < DBL_MIN ? xtx_rounded_product(xtx_rounded_product(w,x),y) : xtx_rounded_product(xy,w);
 }
 
 /* Implicit ones are structural. Remove them before the inner loop,
@@ -124,7 +108,7 @@ static inline void xtx_dot_add(xtx_dot *s, double w, double x, double y)
 static inline void xtx_dot_input(xtx_dot *s, const double *a, const double *b,
                                  const double *c, ptrdiff_t i)
 {
-    if (c) xtx_dot_add(s,a[i],b[i],c[i]);
+    if (c) xtx_dot_term(s,xtx_weighted_term(a[i],b[i],c[i]));
     else if (b) xtx_dot_pair(s,a[i],b[i]);
     else xtx_dot_term(s,a ? a[i] : 1.);
 }
@@ -134,65 +118,6 @@ static inline void xtx_dot_operands(const double **a, const double **b, const do
     if (!*a) { *a = *b; *b = *c; *c = NULL; }
     if (!*b) { *b = *c; *c = NULL; }
     if (!*a) { *a = *b; *b = NULL; }
-}
-
-/* Compare an absolute error bound with the reported value and the
-   remaining room to overflow. Half of sqrt(eps) leaves slack for the
-   distinction between the reported and true magnitudes, and rounding
-   the bound itself. Subnormal candidates go to exact arithmetic. */
-#define XTX_DOT_RELATIVE (0.5*sqrt(DBL_EPSILON))
-/* The same target for a bound without the last rounding of the sum, with
-   room for the rounding of the comparison itself. */
-#define XTX_SURE_RELATIVE (XTX_DOT_RELATIVE-4*DBL_EPSILON)
-/* Values and weights in these ranges cannot underflow or overflow in a product
-   w x y, nor can its rounding error: 2*50+150 decimal digits, and 16 more, out
-   of 307. Outside of them a bound also counts what underflow can lose. */
-#define XTX_VALUE_LEAST 1e-50
-#define XTX_VALUE_MOST 1e50
-#define XTX_WEIGHT_LEAST 1e-150
-#define XTX_WEIGHT_MOST 1e150
-static inline int xtx_dot_accepted(double value, long double bound)
-{
-    double z = fabs(value);
-    return bound <= z-DBL_MIN && bound < DBL_MAX-z && bound < XTX_DOT_RELATIVE*z;
-}
-
-/* A sum of m products, allowing a subnormal rounding at each step.
-   For m > 0 the bound is at least DBL_MIN. The relative test then
-   implies the lower normal-range test in xtx_dot_accepted. Keep these
-   already-binary64 bounds in their working precision for SIMD lanes. */
-static inline double xtx_projection_bound(int m, double magnitude)
-{
-    return (m+2.)*DBL_EPSILON*magnitude + m*DBL_MIN;
-}
-
-static inline int xtx_projection_accepted(double value, double bound)
-{
-    double z = fabs(value);
-    return (bound < XTX_DOT_RELATIVE*z) & (bound < DBL_MAX-z);
-}
-
-/* The risk sum and the high sum follow the same merge tree.
-   See notes/architecture/ARITHMETIC.md for the depth bound. */
-static inline long double xtx_dot_error_scale(ptrdiff_t n)
-{
-#if FLT_EVAL_METHOD == 0
-    long double u = DBL_EPSILON/2, r = n*u;
-    return r < 0.25L ? 8*u : INFINITY;
-#else
-    /* TwoSum assumes a single rounding in the working precision. */
-    (void)n;
-    return INFINITY;
-#endif
-}
-
-/* A NaN here is internal and requests exact evaluation of that cell. */
-static inline double xtx_dot_value(const xtx_dot *s, long double scale)
-{
-    double z = s->sum+s->error;
-    if (s->risk == 0 && isfinite(scale) && isfinite(z) && s->error == 0) return z;
-    long double bound = scale*s->risk + DBL_EPSILON*fabs(z);
-    return xtx_dot_accepted(z,bound) ? z : NAN;
 }
 
 /* A row and a column of coefficients, in the row reader's order.
@@ -216,8 +141,8 @@ static inline double xtx_project_entries(int m, const int *col, const double *va
     xtx_dot sum = {0};
     for (int t = 0; t < m; t++)
         xtx_dot_pair(&sum,value[t],real ? real[col[t]] : integer[col[t]]);
-    double z = xtx_dot_value(&sum,xtx_dot_error_scale(m));
-    return isnan(z) ? xtx_project_exact(m,col,value,1,real,integer) : z;
+    double z = xtx_dot_value(sum);
+    return isfinite(z) ? z : xtx_project_exact(m,col,value,1,real,integer);
 }
 
 static inline double xtx_sum_abs(int n, const double *x)
