@@ -1494,6 +1494,7 @@ static double assemble(const product_plan *q, double *out, xtx_len width, xtx_le
 typedef struct {
     row_panel *panels;
     xtx_dot *part;
+    double *values; /* EXPR_VALUES of them: the calling thread can have a small stack */
     int valid;
     row_scratch scratch;
 } row_worker;
@@ -2203,7 +2204,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
     if (first) worker->valid = 1;
     if (!worker->valid) return;
     row_panel *panels = worker->panels;
-    double tmp[EXPR_VALUES];
+    double *tmp = worker->values;
     const double *v[XTX_EXPR_MAX];
     int block = batch->block;
     for (xtx_len at = start; at < end; ) {
@@ -2266,7 +2267,7 @@ static int scan_strips(row_pass *p, const row_panel *base, int workers, int bloc
 
     /* Rows are read one at a time here, with all of their weights. */
     memset(p->weight,0,sizeof(p->weight));
-    double tmp[EXPR_VALUES], work = 0;
+    double *tmp = xtx_alloc(EXPR_VALUES,sizeof(*tmp)), work = 0;
     const double *v[XTX_EXPR_MAX];
     xtx_len n = p->design->n;
     int replay = mode != STRIP_CHECKED;
@@ -2994,7 +2995,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     for (int t = 0; t < T; t++) {
         row_panel *panels = xtx_alloc(nd,sizeof(*panels));
         memcpy(panels,base,nd*sizeof(*panels));
-        workers[t] = (row_worker){.panels=panels};
+        workers[t] = (row_worker){.panels=panels,.values=xtx_alloc(EXPR_VALUES,sizeof(double))};
         row_scratch *z = &workers[t].scratch;
         if (plans) {
             if (terms) {
