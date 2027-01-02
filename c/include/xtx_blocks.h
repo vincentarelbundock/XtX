@@ -82,6 +82,8 @@ void xtx_join_cells(double *sum, double *error, const double *more, const double
 /* The largest magnitude. A NaN is ignored. */
 double xtx_block_most(const double *x, int m);
 
+void xtx_block_scale(double *out, const double *x, const double *w, int m);
+
 /* z_i += sum_j x_ij (y_ij + b_j), by column. */
 void xtx_block_contract(double *z, const double *x, int ldx, const double *y, int ldy, const double *b, int p, int m);
 /* z_i += u_i sum_j x_ij t_kj for the level k of row i. Both x and t are by

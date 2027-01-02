@@ -176,6 +176,7 @@ void xtx_block_norms(double *norms, const double *x, int ld, int p, const double
 void xtx_wide_merge(xtx_wide *s, const xtx_wide *v)
 {
     double residual;
+    if (v->base > s->base) s->base = v->base;
     s->sum = xtx_two_sum(s->sum,v->sum,&residual);
     s->error += v->error+residual;
     s->bound += v->bound + (v->error != 0 || residual != 0 ? 2*DBL_EPSILON*(fabs(s->error)+fabs(v->error)) : 0);
@@ -388,10 +389,16 @@ void xtx_join_cells(double *restrict sum, double *restrict error, const double *
 }
 
 CLONES
-static void scale_column(double *restrict out, const double *restrict x, const double *restrict w, int m)
+void xtx_block_scale(double *restrict out, const double *restrict x, const double *restrict w, int m)
 {
-    SIMD
-    for (int i = 0; i < m; i++) out[i] = x[i]*w[i];
+    int i = 0;
+    for (; m-i >= LANES; i += LANES) {
+        PREFETCH(x+i+AHEAD);
+        PREFETCH(x+i+AHEAD+LANES/2);
+        SIMD
+        for (int k = i; k < i+LANES; k++) out[k] = x[k]*w[k];
+    }
+    for (; i < m; i++) out[i] = x[i]*w[i];
 }
 
 /* A strip of columns amortizes each BLAS call while bounding the redundant
@@ -416,7 +423,7 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
         int width = q-j < STRIP ? q-j : STRIP, rows = same ? j+width : p;
         const double *right = y+(xtx_len)j*ldy;
         if (w) for (int k = 0; k < width; k++)
-            scale_column(scaled+(xtx_len)k*m,right+(xtx_len)k*ldy,w,m);
+            xtx_block_scale(scaled+(xtx_len)k*m,right+(xtx_len)k*ldy,w,m);
         xtx_dgemm("T","N",rows,width,m,1,x,ldx,w ? scaled : right,w ? m : ldy,0,tile,p);
         for (int k = 0; k < width; k++) {
             xtx_len at = (xtx_len)(j+k)*p;

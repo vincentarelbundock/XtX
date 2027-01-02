@@ -30,6 +30,8 @@ typedef struct encoding {
     const int *map;
     int domain, width, shift;
     int buckets, skip;
+    struct partition *of;
+    int used;       /* a pass reads `indices`, and not the levels alone */
     int *indices;   /* by worker, the bucket of each row of a block */
     struct encoding *next;
 } encoding;
@@ -81,6 +83,8 @@ static const sign_table *signed_levels(const sterm *t, double *budget, int diago
 typedef struct partition {
     xtx_partition rows;
     const sterm *crossed;  /* ordered indicator components, instead of a code buffer */
+    struct partition **part;  /* .. of it, and the bucket of each combination of levels */
+    int *table;               /* .. if there are few enough */
     encoding *maps;
     int *levels;           /* by worker, the codes of a block from zero */
     struct partition *next;
@@ -90,7 +94,7 @@ typedef struct partition {
 /* The plan is independent of tile size, matrix storage and result count.
    One immutable dependency closure feeds every worker. */
 typedef struct {
-    int nd, nc, nodes, threads, status, propagate, diagonal, groups_checked, block;
+    int nd, nc, nodes, threads, status, propagate, diagonal, groups_checked, block, all;
     long double error_scale;
     double sign_bytes;
     const xtx_row_design *design;
@@ -136,6 +140,7 @@ static inline const double *column_values(const row_column *c, xtx_len first)
 typedef struct {
     const sterm *term;
     int at;     /* its first column in the buffer of the panel */
+    int plain;  /* no column with levels uses it */
 } shared_product;
 
 typedef struct {
@@ -149,7 +154,9 @@ typedef struct {
     xtx_len lead, packed;
     const double *matrix;  /* all columns in place, `lead` apart */
     int unchecked;         /* values of any range, or not finite, */
-    int *value_of, values; /* .. and the columns that hold them all */
+    int *value_of, values; /* .. and the columns that hold them all: */
+    int levelled_values;   /* first those that columns with levels use */
+    int late;              /* compute the others one column at a time */
     int score_width;
     double support;  /* largest mean support of a signed column, zero for plain maps */
     const shared_product *products;
@@ -181,25 +188,59 @@ static int same_crossing(const sterm *a, const sterm *b, xtx_len n)
     return 1;
 }
 
-static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n, int design)
+static partition *bind_partition(row_pass *p, xtx_partition rows, int design)
 {
-    int crossed = t->nf > 1;
-    xtx_partition rows = crossed ? (xtx_partition){.n=n} : xtx_membership(t,0,n);
     partition *q = p->partitions;
-    while (q && !(crossed ? same_crossing(q->crossed,t,n) : xtx_same_partition(q->rows,rows)))
-        q = q->next;
+    while (q && (q->crossed || !xtx_same_partition(q->rows,rows))) q = q->next;
     if (!q) {
         q = xtx_alloc(1,sizeof(*q));
         *q = (partition){.rows=rows,.next=p->partitions};
-        if (crossed) {
-            q->crossed = t;
-            q->maps = xtx_alloc(1,sizeof(encoding));
-            *q->maps = (encoding){.axis=q,.width=t->kc,.shift=-1,.buckets=t->kc+1,.skip=1};
-        }
         p->partitions = q;
     }
     q->design[design] = 1;
-    if (crossed) return q->maps;
+    return q;
+}
+
+static const encoding *bind_crossing(row_pass *p, const sterm *t, xtx_len n, int design)
+{
+    partition *q = p->partitions;
+    while (q && !same_crossing(q->crossed,t,n)) q = q->next;
+    if (!q) {
+        q = xtx_alloc(1,sizeof(*q));
+        *q = (partition){.rows={.n=n},.crossed=t,.part=xtx_alloc(t->nf,sizeof(*q->part))};
+        double cells = 1;
+        for (int f = 0; f < t->nf; f++) cells *= t->nrc[f];
+        if (4*cells <= n) {
+            /* The table costs little beside the rows. */
+            q->table = xtx_alloc((size_t)cells,sizeof(int));
+            for (int k = 0; k < cells; k++) {
+                int index = 0, missing = 0, rest = k;
+                for (int f = 0, step = 1; f < t->nf; step *= t->fnc[f++]) {
+                    int j = t->cmap[f][rest%t->nrc[f]];
+                    if (j >= t->fnc[f]) xtx_error("Invalid level map.");
+                    missing |= j < 0;
+                    index += j*step;
+                    rest /= t->nrc[f];
+                }
+                q->table[k] = missing ? 0 : index+1;
+            }
+        }
+        q->maps = xtx_alloc(1,sizeof(encoding));
+        *q->maps = (encoding){.axis=q,.width=t->kc,.shift=-1,.buckets=t->kc+1,.skip=1,.of=q};
+        for (int f = 0; f < t->nf; f++) q->part[f] = bind_partition(p,xtx_membership(t,f,n),design);
+        q->next = p->partitions;
+        p->partitions = q;
+    }
+    q->design[design] = 1;
+    for (int f = 0; f < t->nf; f++) q->part[f]->design[design] = 1;
+    return q->maps;
+}
+
+static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n, int design)
+{
+    if (t->nf > 1) return bind_crossing(p,t,n,design);
+    xtx_partition rows = xtx_membership(t,0,n);
+    partition *q = bind_partition(p,rows,design);
     const int *map = t->cmap[0];
     int width = map ? t->kc : rows.domain;
     int shift = rows.domain-width;
@@ -215,7 +256,7 @@ static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n, int
     encoding *e = xtx_alloc(1,sizeof(*e));
     const void *axis = shift >= 0 ? (const void *)q : e;
     *e = (encoding){.axis=axis,.map=map,.domain=rows.domain,.width=width,.shift=shift,.next=q->maps,
-                    .buckets=shift >= 0 ? rows.domain : width+1,.skip=shift >= 0 ? shift : 1};
+                    .buckets=shift >= 0 ? rows.domain : width+1,.skip=shift >= 0 ? shift : 1,.of=q};
     return q->maps = e;
 }
 
@@ -257,13 +298,16 @@ static void index_columns(row_panel *x)
     for (int k = 0; k < levels; k++) x->slot[x->levelled[k]] = x->dense+k;
     if (!x->unchecked) return;
     x->value_of = xtx_alloc((size_t)x->active,sizeof(int));
-    for (int i = 0; i < x->active; i++) {
-        const double *v = x->columns[i].value;
-        int seen = !v;
-        /* Slopes often repeat the value of another column. */
-        if (x->columns[i].levels || levels) for (int k = 0; k < x->values && !seen; k++)
-            seen = x->columns[x->value_of[k]].value == v;
-        if (!seen) x->value_of[x->values++] = i;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < x->active; i++) {
+            const row_column *c = x->columns+i;
+            int seen = !c->value || (c->levels != NULL) == pass;
+            /* Slopes often repeat the value of another column. */
+            for (int k = 0; k < (pass ? x->levelled_values : x->values) && !seen; k++)
+                seen = x->columns[x->value_of[k]].value == c->value;
+            if (!seen) x->value_of[x->values++] = i;
+        }
+        if (!pass) x->levelled_values = x->values;
     }
 }
 
@@ -321,9 +365,10 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, i
         int k = 0;
         while (k < count && !same_product(products[k].term,t)) k++;
         if (k == count) {
-            products[count++] = (shared_product){t,x->width};
+            products[count++] = (shared_product){t,x->width,1};
             x->width += t->ns;
         }
+        if (t->nf) products[k].plain = 0;
         shared[j] = products[k].at;
     }
     x->products = products;
@@ -353,9 +398,19 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, i
     return 1;
 }
 
-static int decode_levels(const partition *q, xtx_len at, int m, size_t start)
+static int decode_levels(const partition *q, xtx_len at, int m, size_t start, int all)
 {
     int *restrict level = q->levels+start;
+    if (q->table) {
+        /* The levels of the components are already there. */
+        if (!q->maps->used && !all) return 1;
+        int *restrict index = q->maps->indices+start;
+        memcpy(level,q->part[0]->levels+start,(size_t)m*sizeof(int));
+        for (int f = 1, step = q->crossed->nrc[0]; f < q->crossed->nf; step *= q->crossed->nrc[f++])
+            xtx_add_index(level,q->part[f]->levels+start,step,m);
+        for (int i = 0; i < m; i++) index[i] = q->table[level[i]];
+        return 1;
+    }
     if (q->crossed) {
         /* Compute output offsets directly in this worker's panel. No
            table over the Cartesian domain or per-observation joint key.
@@ -377,7 +432,7 @@ static int decode_levels(const partition *q, xtx_len at, int m, size_t start)
     }
     if (!xtx_block_levels(level,q->rows.codes+at,q->rows.origin,q->rows.domain,m)) return 0;
     for (const encoding *e = q->maps; e; e = e->next) {
-        if (e->shift >= 0) continue;   /* its buckets are the levels */
+        if (e->shift >= 0 || (!e->used && !all)) continue;   /* its buckets are the levels */
         int *restrict index = e->indices+start, bad = 0;
         for (int i = 0; i < m; i++) {
             int k = e->map[level[i]];
@@ -411,8 +466,13 @@ typedef struct { int side, column; } operand;
 
 /* Sums of u*v by level: of no factor, one, or two, and by group. */
 typedef struct {
-    enum { UNPLACED, COUNT, SPLIT, TABLE, ROWS } kind;
+    enum { UNPLACED, COUNT, SPLIT, TABLE, ROWS, DERIVED } kind;
     const encoding *axis[2];
+    /* The levels of `parts` factors, where those identify the cells. Such a
+       set has the sums of any set with fewer factors, or of their maps. */
+    partition **part;
+    int parts, source;     /* source: of a DERIVED set */
+    int pair, next;        /* sets with the same values */
     operand value[2];
     xtx_len cells;         /* of one group */
     xtx_len base;          /* in the storage of a worker, in doubles */
@@ -430,7 +490,7 @@ typedef struct {
 } row_job;
 
 typedef struct {
-    int id, margin;        /* margin: the sum of all cells */
+    int id;
     int diagonal;          /* both columns have the levels of one axis */
     xtx_len step[2];       /* between levels of the first and second column */
 } cell_ref;
@@ -468,6 +528,7 @@ typedef struct product_plan {
     /* Numeric columns by numeric columns: tiles for BLAS, or one dot product
        for each pair where they are vectors. */
     enum { NO_BLOCK, TILES, DOTS } block_kind;
+    int lazy;              /* look at the range of a column only if its dot is doubtful */
     int factors;           /* of a product: columns and the weight */
     int width, workers, block, overflow;
     long double error_scale;
@@ -479,7 +540,8 @@ typedef struct product_plan {
     xtx_len tile_base, period, rows, total;  /* rows of a worker, and all of them */
     double size;
     product_state *states;
-    xtx_keyset keys;
+    xtx_keyset keys, pairs;
+    int *last;             /* by pair of values, the last set that others can use */
     /* repair */
     int *slot, tier;       /* slot: of the numeric block */
     int marked[2], limit;  /* cells of sets, and of the numeric block */
@@ -517,6 +579,14 @@ static int cell_key(product_plan *q, const encoding *a, const encoding *b, opera
             .cells=(a ? (xtx_len)a->buckets : 1)*(b ? b->buckets : 1)};
         q->nsets = id+1;
     }
+    return id;
+}
+
+static int value_pair(product_plan *q, operand u, operand v)
+{
+    uintptr_t x = operand_id(q,u), y = operand_id(q,v), key[] = {x < y ? x : y,x < y ? y : x};
+    int seen = q->pairs.n, id = xtx_keyset_id(&q->pairs,key,2);
+    if (id == seen) q->last[id] = -1;
     return id;
 }
 
@@ -570,10 +640,8 @@ static void request_rows(product_plan *q, int side, const encoding *axis, operan
         if (!missing++) first = k;
         last = k;
     }
-    if (missing < XTX_BLOCK_LANES) {
-        for (int k = lo; k < hi; k++) place_cells(q,q->sets+out[(xtx_len)k*step].id);
-        return;
-    }
+    if (missing < XTX_BLOCK_LANES) return;
+    if (axis) ((encoding *)axis)->used = 1;
     int width = last-first+1, stride = xtx_padded(width), buckets = axis ? axis->buckets : 1;
     double rows = (double)buckets*(q->groups+q->excluded);
     int factors = q->weighted+(operand_id(q,scale) != 0);
@@ -593,23 +661,97 @@ static void request_rows(product_plan *q, int side, const encoding *axis, operan
     q->njobs++;
 }
 
-/* The sum over all rows is also the sum of the levels of a partition. */
-static int find_margin(const product_plan *q, operand u, operand v)
+/* The factors whose levels decide the buckets of an encoding. Returns their
+   number with those already in `part`, or -1 if they are too many. */
+static int add_parts(const encoding *e, partition **part, int count)
 {
-    uintptr_t x = operand_id(q,u), y = operand_id(q,v);
-    for (int i = 0; i < q->nsets; i++) {
-        const cell_set *c = q->sets+i;
-        if (!c->axis[0] || c->axis[1] || c->axis[0]->shift < 0 || (c->kind != SPLIT && c->kind != COUNT)) continue;
-        uintptr_t a = operand_id(q,c->value[0]), b = operand_id(q,c->value[1]);
-        if ((a == x && b == y) || (a == y && b == x)) return i;
+    if (!e) return count;
+    partition *q = e->of;
+    if (q->crossed && !q->table) return -1;
+    for (int f = 0; f < (q->crossed ? q->crossed->nf : 1); f++) {
+        partition *one = q->crossed ? q->part[f] : q;
+        int k = 0;
+        while (k < count && part[k] != one) k++;
+        if (k == count) part[count++] = one;
+    }
+    return count;
+}
+
+static int find_source(const product_plan *q, const cell_set *c)
+{
+    for (int id = q->last[c->pair]; id >= 0; id = q->sets[id].next) {
+        const cell_set *s = q->sets+id;
+        int found = 0;
+        for (int i = 0; i < c->parts; i++) for (int k = 0; k < s->parts; k++) found += c->part[i] == s->part[k];
+        if (found == c->parts) return id;
     }
     return -1;
+}
+
+static void publish(product_plan *q, int id)
+{
+    cell_set *c = q->sets+id;
+    c->next = q->last[c->pair];
+    q->last[c->pair] = id;
+}
+
+/* One pass over the rows serves all sets of the same values whose factors
+   are among those of another one. Those with the most factors come first. */
+static void place_sets(product_plan *q)
+{
+    int count = q->nsets, most = 0;
+    for (int i = 0; i < count; i++) {
+        cell_set *c = q->sets+i;
+        if (c->kind != UNPLACED) continue;
+        int room = 0;
+        for (int k = 0; k < 2; k++) if (c->axis[k]) room += c->axis[k]->of->crossed ? c->axis[k]->of->crossed->nf : 1;
+        c->part = xtx_alloc((size_t)room+1,sizeof(*c->part));
+        c->pair = value_pair(q,c->value[0],c->value[1]);
+        c->parts = add_parts(c->axis[0],c->part,0);
+        if (c->parts >= 0) c->parts = add_parts(c->axis[1],c->part,c->parts);
+        if (c->parts > most) most = c->parts;
+    }
+    for (int parts = most; parts >= -1; parts--) for (int i = 0; i < count; i++) {
+        cell_set *c = q->sets+i;
+        if (c->kind != UNPLACED || c->parts != parts) continue;
+        int source = parts < 0 ? -1 : find_source(q,c), raw = parts >= 0, crossed = 0;
+        for (int k = 0; k < 2; k++) if (c->axis[k]) {
+            raw &= c->axis[k]->shift >= 0;
+            crossed |= c->axis[k]->of->crossed != NULL;
+        }
+        if (source < 0 && parts >= 0 && crossed) {
+            double cells = 1;
+            for (int k = 0; k < parts; k++) cells *= c->part[k]->rows.domain;
+            if (4*cells*(q->groups+q->excluded) <= q->rows) {
+                uintptr_t key[] = {(uintptr_t)c,1,0};
+                source = xtx_keyset_id(&q->keys,key,3);
+                q->sets[source] = (cell_set){.value={c->value[0],c->value[1]},.cells=(xtx_len)cells,
+                                             .part=c->part,.parts=parts,.pair=c->pair};
+                q->nsets = source+1;
+                place_cells(q,q->sets+source);
+                publish(q,source);
+            }
+        }
+        if (source >= 0) {
+            c->kind = DERIVED;
+            c->source = source;
+            c->base = (xtx_len)fmin(q->size,(double)PTRDIFF_MAX/2);
+            q->size += 3.*c->cells*(q->groups+q->excluded);
+            continue;
+        }
+        place_cells(q,c);
+        for (int k = 0; k < 2; k++) if (c->axis[k]) ((encoding *)c->axis[k])->used = 1;
+        if (raw) publish(q,i);
+        else c->parts = 0;
+    }
 }
 
 static const row_column *level_column(const row_panel *x, int k)
 {
     return x->columns+x->levelled[k];
 }
+
+enum { FEW = 16 };
 
 /* Blocks of a result and where the sums of each pair of columns are. The
    plan depends on the structure of the operands alone, never on values.
@@ -633,11 +775,14 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
     if (!block) pairs += numeric;
     /* Each pair takes some 200 bytes here. */
     if (pairs*200 > capacity) return NULL;
-    size_t count = (size_t)pairs+1;
-    q->sets = xtx_alloc(count,sizeof(*q->sets));
+    size_t count = (size_t)pairs+(block && numeric <= FEW ? FEW : 0)+1;
+    /* A set can need another one to derive from. */
+    q->sets = xtx_alloc(2*count,sizeof(*q->sets));
     q->terms = xtx_alloc(count,sizeof(*q->terms));
+    q->last = xtx_alloc(count,sizeof(int));
+    q->pairs = xtx_keyset_new((xtx_len)count,2*(xtx_len)count);
     q->jobs = xtx_alloc((size_t)fx+fy+y->dense+1,sizeof(*q->jobs));
-    q->keys = xtx_keyset_new((xtx_len)count,4*(xtx_len)count);
+    q->keys = xtx_keyset_new(2*(xtx_len)count,8*(xtx_len)count);
     int slots = y->dense+fy;
     q->level[0] = xtx_alloc((size_t)fx*slots+1,sizeof(cell_ref));
     q->level[1] = same ? q->level[0] : xtx_alloc((size_t)fy*x->dense+1,sizeof(cell_ref));
@@ -649,17 +794,16 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
             operand u = {0,x->levelled[k]};
             int id = cell_key(q,level_column(x,k)->levels,NULL,u,u);
             q->level[0][k] = (cell_ref){.id=id,.step={1,0}};
-            place_cells(q,q->sets+id);
         }
         if (grouped) for (int k = 0; k < x->dense; k++) {
             operand u = {0,x->plain[k]};
             int id = cell_key(q,NULL,NULL,u,u);
             q->plain[k] = (cell_ref){.id=id};
-            place_cells(q,q->sets+id);
         } else {
             q->plain = NULL;
             place_block(q,DOTS,numeric);
         }
+        place_sets(q);
         return q->size*sizeof(double) > capacity ? NULL : q;
     }
     /* Indicators first: their rows hold the sums of numeric columns that
@@ -679,7 +823,7 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
     for (int i = 0; i < fx; i++) for (int j = same ? i : 0; j < fy; j++) {
         const encoding *a = level_column(x,i)->levels, *b = level_column(y,j)->levels;
         int id = cell_key(q,a,b,(operand){0,x->levelled[i]},(operand){1,y->levelled[j]});
-        cell_set *c = q->sets+id;
+        const cell_set *c = q->sets+id;
         cell_ref r = {.id=id,.diagonal=a->axis == b->axis,.step={1,0}};
         if (!r.diagonal) {
             int swapped = c->axis[0]->axis != a->axis;
@@ -687,17 +831,19 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
             r.step[!swapped] = c->axis[0]->buckets;
         }
         q->level[0][(xtx_len)i*slots+y->dense+j] = r;
-        place_cells(q,c);
-        if (q->size*sizeof(double) > capacity) return NULL;
     }
+    place_sets(q);
+    if (q->size*sizeof(double) > capacity) return NULL;
     if (numeric > 0) {
-        /* A few numeric columns may need no pass of their own. */
-        int found = numeric <= 16;
+        /* A few numeric columns may need no pass of their own: the sum of
+           all rows is also that of any set with their values. */
+        int found = numeric <= FEW;
         if (found || grouped) q->plain = xtx_alloc((size_t)numeric,sizeof(cell_ref));
+        for (int j = 0; j < y->dense && found; j++) for (int i = 0; i < (same ? j+1 : x->dense) && found; i++)
+            found = q->last[value_pair(q,(operand){0,x->plain[i]},(operand){1,y->plain[j]})] >= 0;
         for (int j = 0; j < y->dense && found; j++) for (int i = 0; i < (same ? j+1 : x->dense); i++) {
-            int id = find_margin(q,(operand){0,x->plain[i]},(operand){1,y->plain[j]});
-            q->plain[i+(xtx_len)x->dense*j] = (cell_ref){.id=id,.margin=1};
-            found &= id >= 0;
+            int id = cell_key(q,NULL,NULL,(operand){0,x->plain[i]},(operand){1,y->plain[j]});
+            q->plain[i+(xtx_len)x->dense*j] = (cell_ref){.id=id};
         }
         if (!found && grouped) for (int j = 0; j < y->dense; j++) {
             operand v = {1,y->plain[j]};
@@ -705,7 +851,9 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
         } else if (!found) {
             q->plain = NULL;
             place_block(q,unit || numeric == 1 ? DOTS : TILES,numeric);
+            q->lazy = unit;
         }
+        place_sets(q);
     }
     return q->size*sizeof(double) > capacity ? NULL : q;
 }
@@ -805,6 +953,20 @@ static void group_index(const row_pass *p, xtx_len first, int m, int *group)
 /* Cell of each row in a set, for m rows from row `at` of the block. NULL if
    all rows share the only cell. */
 static const int *cell_index(const row_pass *p, const encoding *a, const encoding *b, xtx_len cells,
+                             size_t start, int at, int m, row_scratch *z);
+
+/* The same for the levels of several factors. */
+static const int *set_index(const row_pass *p, const cell_set *c, size_t start, int m, row_scratch *z)
+{
+    if (c->axis[0] || !c->parts) return cell_index(p,c->axis[0],c->axis[1],c->cells,start,0,m,z);
+    memcpy(z->index,c->part[0]->levels+start,(size_t)m*sizeof(int));
+    for (int k = 1, step = c->part[0]->rows.domain; k < c->parts; step *= c->part[k++]->rows.domain)
+        xtx_add_index(z->index,c->part[k]->levels+start,step,m);
+    if (p->by.codes) xtx_add_index(z->index,z->group,(int)c->cells,m);
+    return z->index;
+}
+
+static const int *cell_index(const row_pass *p, const encoding *a, const encoding *b, xtx_len cells,
                              size_t start, int at, int m, row_scratch *z)
 {
     const int *level = a ? a->indices+start+at : NULL, *group = z->group+at;
@@ -897,6 +1059,24 @@ static void add_tiles(const product_plan *q, product_state *s, row_panel *const 
     }
 }
 
+static const double *compute_values(const xtx_row_design *d, const row_panel *x, int k, int u,
+                                    xtx_len at, int m, double *z);
+
+/* One column of a panel whose products wait for their use. They take turns
+   in the buffer of the first one, which stays in cache. */
+static const double *late_values(const xtx_row_design *d, const row_panel *x, int column,
+                                 xtx_len first, int m, int block)
+{
+    const row_column *c = x->columns+column;
+    if (!c->local) return column_values(c,first);
+    int at = (int)((c->local-x->local)/block), k = 0;
+    while (at >= x->products[k].at+x->products[k].term->ns) k++;
+    if (!x->products[k].plain) return c->local;
+    int shared = 0;
+    while (!x->products[shared].plain) shared++;
+    return compute_values(d,x,k,at-x->products[k].at,first,m,x->local+(size_t)x->products[shared].at*block);
+}
+
 static void add_product(const row_pass *p, const product_plan *q, product_state *s, row_panel *panels,
                         int a, int b, const double *w, xtx_len first, int m, size_t start, row_scratch *z)
 {
@@ -908,7 +1088,8 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
     }
     s->rows += m;
     /* The coordinates of a validated column are within 1e50 of one. */
-    for (int k = 0; k < (q->same || q->unit ? 1 : 2); k++) for (int c = 0; c < side[k]->values; c++)
+    for (int k = 0; k < (q->same || q->unit ? 1 : 2); k++)
+        for (int c = 0; c < (q->lazy ? side[k]->levelled_values : side[k]->values); c++)
         observe_range(s,xtx_block_extent(column_values(side[k]->columns+side[k]->value_of[c],first),m),1e-50,1e50);
     xtx_extent scale = {INFINITY,0,0,0,1};
     if (w) {
@@ -927,9 +1108,11 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
     if (q->block_kind == DOTS) {
         xtx_wide *cells = (xtx_wide *)(s->cells+q->tile_base);
         const row_panel *x = side[0], *y = q->diagonal ? x : side[1];
-        for (int j = 0; j < (q->diagonal ? 1 : y->dense); j++) for (int i = 0; i < x->dense; i++)
-            xtx_wide_dot(cells++,w,column_values(x->columns+x->plain[i],first),
-                         column_values(y->columns+y->plain[q->diagonal ? i : j],first),m);
+        for (int j = 0; j < (q->diagonal ? 1 : y->dense); j++) for (int i = 0; i < x->dense; i++) {
+            const double *u = x->late ? late_values(p->design+a,x,x->plain[i],first,m,p->block)
+                                      : column_values(x->columns+x->plain[i],first);
+            xtx_wide_dot(cells++,w,u,column_values(y->columns+y->plain[q->diagonal ? i : j],first),m);
+        }
     }
     if (q->block_kind == TILES || q->njobs) add_tiles(q,s,side,w,first,m,start,p,z);
     if (s->since >= q->period) flush_product(q,s);
@@ -972,14 +1155,14 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
             const cell_set *c = q->sets+i;
             if (c->kind != SPLIT || c->term != t) continue;
             xtx_split *cells = (xtx_split *)(s->cells+c->base)+c->cells*(q->groups+q->excluded);
-            xtx_scatter_split(cells,cell_index(p,c->axis[0],c->axis[1],c->cells,start,0,m,z),v.split,m);
+            xtx_scatter_split(cells,set_index(p,c,start,m,z),v.split,m);
         }
     }
     s->since += m;
     for (int i = 0; i < q->nsets; i++) {
         const cell_set *c = q->sets+i;
         if (c->kind == COUNT || c->kind == TABLE) {
-            const int *index = cell_index(p,c->axis[0],c->axis[1],c->cells,start,0,m,z);
+            const int *index = set_index(p,c,start,m,z);
             if (c->kind == COUNT) xtx_scatter_count((xtx_split *)(s->cells+c->base),index,m);
             else xtx_scatter_dots((xtx_dot *)(s->cells+c->base),index,w,operand_values(side,c->value[0],first),
                                   operand_values(side,c->value[1],first),m);
@@ -1146,7 +1329,8 @@ static estimate read_cell(const product_plan *q, int id, xtx_len cell)
     const product_state *s = q->states;
     const double *at = s->cells+c->base;
     estimate v = {0};
-    if (c->kind == TABLE) {
+    if (c->kind == DERIVED) v = (estimate){at[3*cell],at[3*cell+1],at[3*cell+2]};
+    else if (c->kind == TABLE) {
         const xtx_dot *d = (const xtx_dot *)at+cell;
         v = (estimate){d->sum,d->error,d->risk == 0 ? 0 : (double)(q->error_scale*d->risk)};
     } else if (c->kind == ROWS) {
@@ -1172,6 +1356,56 @@ static estimate read_cell(const product_plan *q, int id, xtx_len cell)
         if (!(t->most <= DBL_MAX)) v.bound = INFINITY;
     }
     return v;
+}
+
+/* The bucket of an encoding in each cell of a set by levels. */
+static void source_buckets(const cell_set *s, const encoding *e, int step, int *bucket)
+{
+    const partition *q = e->of;
+    int count = q->crossed ? q->crossed->nf : 1, *stride = xtx_alloc(count,sizeof(int));
+    for (int f = 0; f < count; f++) {
+        const partition *one = q->crossed ? q->part[f] : q;
+        stride[f] = 1;
+        for (int k = 0; s->part[k] != one; k++) stride[f] *= s->part[k]->rows.domain;
+    }
+    for (int i = 0; i < s->cells; i++) {
+        int level = 0;
+        for (int f = 0, size = 1; f < count; f++) {
+            int domain = (q->crossed ? q->part[f] : q)->rows.domain;
+            level += i/stride[f]%domain*size;
+            size *= domain;
+        }
+        int k = level;
+        if (q->table) k = q->table[level];
+        else if (e->shift < 0) k = e->map[level] < 0 ? 0 : e->map[level]+1;
+        bucket[i] += k*step;
+    }
+}
+
+/* Sums by fewer levels, from those by more. */
+static void derive_sets(product_plan *q)
+{
+    product_state *s = q->states;
+    for (int id = 0; id < q->nsets; id++) {
+        const cell_set *c = q->sets+id;
+        if (c->kind != DERIVED) continue;
+        const cell_set *from = q->sets+c->source;
+        void *mark = xtx_mark();
+        int *bucket = xtx_alloc(from->cells,sizeof(int));
+        memset(bucket,0,(size_t)from->cells*sizeof(int));
+        for (int k = 0; k < 2; k++) if (c->axis[k]) source_buckets(from,c->axis[k],k ? c->axis[0]->buckets : 1,bucket);
+        double *to = s->cells+c->base;
+        for (int g = 0; g < q->groups+q->excluded; g++, to += 3*c->cells) for (xtx_len i = 0; i < from->cells; i++) {
+            estimate v = read_cell(q,c->source,i+g*from->cells), sum;
+            double *cell = to+3*(xtx_len)bucket[i];
+            sum = (estimate){cell[0],cell[1],cell[2]};
+            add_estimate(&sum,v,0);
+            cell[0] = sum.sum;
+            cell[1] = sum.error;
+            cell[2] = sum.bound;
+        }
+        xtx_release(mark);
+    }
 }
 
 /* ------------------------------------------------------------------------
@@ -1277,9 +1511,7 @@ static void visit_cell(product_plan *q, int id, xtx_len cell, int negative, read
    levels is possible. Each row contributes at most once. */
 static void visit_levels(product_plan *q, cell_ref ref, xtx_len offset, support a, support b, reading *r)
 {
-    if (ref.margin) {
-        for (xtx_len k = 0; k < q->sets[ref.id].cells; k++) visit_cell(q,ref.id,offset+k,0,r);
-    } else if (ref.diagonal) {
+    if (ref.diagonal) {
         for (int i = 0, j = 0; i < a.length && j < b.length;) {
             int x = level_at(a,i), y = level_at(b,j);
             if (abs(x) == abs(y)) visit_cell(q,ref.id,offset+abs(x)-1,(x < 0) != (y < 0),r);
@@ -1400,8 +1632,7 @@ static int assemble(product_plan *q, double *out, xtx_len width, int mode)
                         xtx_len at = q->same && row > col ? col+width*row : row+width*col;
                         if (!isnan(out[at])) continue;
                         left++;
-                        if (mode == MARK && q->marked[0]+q->marked[1] && (double)q->marked[0]+q->marked[1]+(double)left_side.length*right.length+
-                            (ref.margin ? q->sets[ref.id].cells : 0) > q->limit) continue;
+                        if (mode == MARK && q->marked[0]+q->marked[1] && (double)q->marked[0]+q->marked[1]+(double)left_side.length*right.length > q->limit) continue;
                     }
                     r.value = (estimate){0};
                     r.missing = 0;
@@ -1923,8 +2154,19 @@ static void scale_rows(double *z, const double *v, xtx_operand s, xtx_len at, in
         return;
     }
     const double *a = s.v+at;
-    if (v) for (int i = 0; i < m; i++) z[i] = v[i]*a[i];
+    if (v && v != z) xtx_block_scale(z,v,a,m);
+    else if (v) for (int i = 0; i < m; i++) z[i] *= a[i];
     else memcpy(z,a,(size_t)m*sizeof(double));
+}
+
+/* Column u of product k. */
+static const double *compute_values(const xtx_row_design *d, const row_panel *x, int k, int u,
+                                    xtx_len at, int m, double *z)
+{
+    const sterm *t = x->products[k].term;
+    const double *v = t->nn ? xtx_numeric_column(t,u,d->n,d->order,at,m,z) : NULL;
+    for (int j = 0; j < d->scales; j++, v = z) scale_rows(z,v,d->scale[j],at,m);
+    return z;
 }
 
 static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len first, int m,
@@ -2144,9 +2386,10 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m, in
                      size_t start, double *tmp, const double **v)
 {
     int checked = p->groups_checked;
-    for (const partition *q = p->partitions; q; q = q->next) {
+    for (int crossed = 0; crossed < 2; crossed++) for (const partition *q = p->partitions; q; q = q->next) {
+        if ((q->crossed != NULL) != crossed) continue;
         for (int j = 0; j < p->nd; j++) if (p->use.design[j] && q->design[j]) {
-            if (!decode_levels(q,at,m,start)) return 0;
+            if (!decode_levels(q,at,m,start,p->all)) return 0;
             checked |= xtx_same_partition(q->rows,p->by);
             break;
         }
@@ -2157,11 +2400,9 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m, in
         /* Finite variables can have an infinite product. The row loop
            then also multiplies it by the zeros that the maps skip. */
         for (int k = 0; x->columns && k < x->nproducts; k++) {
-            const sterm *t = x->products[k].term;
-            for (int u = 0; u < t->ns; u++) {
-                double *z = x->local+(size_t)(x->products[k].at+u)*block;
-                const double *v = t->nn ? xtx_numeric_column(t,u,d->n,d->order,at,m,z) : NULL;
-                for (int j = 0; j < d->scales; j++, v = z) scale_rows(z,v,d->scale[j],at,m);
+            if (x->late && x->products[k].plain) continue;
+            for (int u = 0; u < x->products[k].term->ns; u++) {
+                const double *z = compute_values(d,x,k,u,at,m,x->local+(size_t)(x->products[k].at+u)*block);
                 if (included_nonfinite(p->by,z,at,m)) return 0;
             }
         }
@@ -2294,8 +2535,10 @@ static void repair_rows(void *ctx, int t, xtx_len start, xtx_len end, int first,
     int a = record[1], b = record[2], exact = q->tier == EXACT;
     row_panel *side[2] = {a < 0 ? (row_panel *)&unit_panel : worker->panels+a,
                           b < 0 ? (row_panel *)&unit_panel : worker->panels+b};
-        if (first) {
+    if (first) {
         worker->valid = 1;
+        /* The marked cells share the columns of a block. */
+        for (int k = 0; k < p->nd; k++) worker->panels[k].late = 0;
         for (int k = 0; k < 2; k++) memset(q->fixes[k][t],0,(size_t)q->marked[k]*fix_size(q,k));
     }
     if (!worker->valid) return;
@@ -2316,7 +2559,7 @@ static void repair_rows(void *ctx, int t, xtx_len start, xtx_len end, int first,
             if (!c->slot) continue;
             const double *x = operand_values(side,c->value[0],at), *y = operand_values(side,c->value[1],at);
             const int *index = cell_index(p,c->axis[0],c->axis[1],c->cells,at_index,0,m,z);
-            for (int k = 0; k < m; k++) z->slot[k] = c->slot[index[k]];
+            for (int k = 0; k < m; k++) z->slot[k] = c->slot[index ? index[k] : 0];
             if (exact) xtx_exact_block(q->fixes[0][t],z->slot,w,x,y,m);
             else xtx_scatter_dots(q->fixes[0][t],z->slot,w,x,y,m);
         }
@@ -2953,6 +3196,23 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
     return XTX_ROW_OK;
 }
 
+/* The dot product of a column and the weight shows its own overflow. It can
+   lose terms by underflow only if it is tiny. Then look at the range. */
+static void inspect_columns(const row_pass *p, product_plan *q, const row_panel *x, int a, int block)
+{
+    product_state *s = q->states;
+    const xtx_wide *cells = (const xtx_wide *)(s->cells+q->tile_base);
+    for (int i = 0; i < x->dense; i++) {
+        const row_column *c = x->columns+x->plain[i];
+        int tiny = q->weighted && cells[i].base != 0 && !(fabs(cells[i].sum+cells[i].error) >= 1e-290);
+        if (!c->value || (isfinite(cells[i].bound) && !tiny)) continue;
+        for (xtx_len at = 0; at < p->by.n; at += block) {
+            int m = p->by.n-at < block ? (int)(p->by.n-at) : block;
+            observe_range(s,xtx_block_extent(late_values(p->design+a,x,x->plain[i],at,m,block),m),1e-50,1e50);
+        }
+    }
+}
+
 static int finish_product(row_pass *p, int k, row_worker *workers, int T, int block, double work)
 {
     product_plan *q = p->plan[k];
@@ -2963,10 +3223,15 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
     if (q->states->nonfinite && !(q->side[0]->matrix && (q->same || q->unit || q->side[1]->matrix)))
         return XTX_ROW_DECLINED;
     q->width = (int)(p->width[k]/width);
+    if (q->lazy && p->design[a].n) inspect_columns(p,q,workers->panels+a,a,block);
+    if (q->states->nonfinite && !q->side[0]->matrix) return XTX_ROW_DECLINED;
     xtx_zero(p->out[k],p->width[k]*p->by.domain);
+    derive_sets(q);
     if (assemble(q,p->out[k],width,ESTIMATE)) {
+        p->all = 1;
         int status = q->states->nonfinite ? XTX_ROW_DECLINED :
             repair_product(p,q,workers,T,block,work,k,p->out[k],width);
+        p->all = 0;
         /* The marks stay for the host's own arithmetic. */
         if (status == XTX_ROW_DECLINED && p->propagate) return XTX_ROW_OK;
         if (status != XTX_ROW_OK) return status;
@@ -3142,6 +3407,13 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         if (base[a].columns || d[a].matrix) p.linear[j] = bind_linear(d+a,base+a,columns+ops[3*j+2]);
     } else if (ops[3*j] == XTX_EXPR_QUAD)
         p.quadratic[j] = bind_quadratic(base+ops[3*j+1],d[ops[3*j+1]].p,columns[ops[3*j+2]].real);
+    for (int j = 0; j < nodes; j++) if (p.linear[j] || p.quadratic[j]) {
+        const row_panel *x = base+ops[3*j+1];
+        for (int i = 0; x->columns && i < x->active; i++) {
+            const encoding *e = x->columns[i].levels ? x->columns[i].levels : x->columns[i].fixed;
+            if (e) ((encoding *)e)->used = 1;
+        }
+    }
     /* Columns are never a power of two apart, which would map a row of
        them to a few sets of the cache. */
     xtx_len lead = ((xtx_len)block+7)/8*8+8, tile = 0, row = 0;
@@ -3178,6 +3450,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         for (int j = 0; j < nd; j++) if (base[j].columns || p.unpack[j]) {
             row_panel *x = panels+j;
             if (x->columns) {
+                x->late = nr == 1 && p.plan[0] && p.plan[0]->lazy;
                 if (x->lead && x->matrix) x->lead = n;
                 else if (x->lead) {
                     x->lead = lead;
