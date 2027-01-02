@@ -82,7 +82,7 @@ local({
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
         check(rep(1, 3), c(1e20, 1, -1e20), c(1, 1))
-        if (.Machine$longdouble.digits > 53) {
+        if (isTRUE(.Machine$longdouble.digits > 53)) {
             h <- 2^-27
             check(c(1 - h, 1), c(1 + h, -1), c(h, -h*h))
         }
@@ -115,7 +115,7 @@ local({
             w <- numeric(n)
             w[c(1L, 2L, n - 1L)] <- c(1e40, 1, -1e40)
             check(w)
-            if (n > 4L && .Machine$longdouble.digits > 53) {
+            if (n > 4L && isTRUE(.Machine$longdouble.digits > 53)) {
                 ## Only one worker encounters the tiny term. The large
                 ## opposite products are on different workers.
                 w[3L] <- 2^-1074
@@ -141,7 +141,7 @@ local({
 
 ## Normal-range products. The residual and the rounded product cancel
 ## across worker boundaries. A separate output must survive a retry.
-if (.Machine$longdouble.digits > 53) local({
+if (isTRUE(.Machine$longdouble.digits > 53)) local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
     n <- 131072L

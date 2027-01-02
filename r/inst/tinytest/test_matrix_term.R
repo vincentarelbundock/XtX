@@ -96,7 +96,7 @@ local({
         expect_identical(unname(ans$gram), matrix(c(0, 2^-899, 2^-899, 0), 2L))
     }
 
-    if (.Machine$longdouble.digits > 53 && .Machine$longdouble.max.exp > 1024) {
+    if (isTRUE(.Machine$longdouble.digits > 53 && .Machine$longdouble.max.exp > 1024)) {
         ## A zero diagonal can conceal cancellation in the off-diagonal.
         Z <- cbind(2^-240 * c(1 - 2^-27, 1), 2^240 * c(1 + 2^-27, -1))
         u <- rep(2^-596, 2L)
@@ -180,7 +180,7 @@ local({
             for (out in c("s", "t")) expect_identical(step(u = u, v = v, outputs = out), both[out])
             expect_identical(as.vector(crossprod(X, u)), both$s)
             expect_identical(as.vector(crossprod(X, v)), both$t)
-            if (.Machine$longdouble.digits > 53) {
+            if (isTRUE(.Machine$longdouble.digits > 53)) {
                 w <- numeric(n)
                 w[1:2] <- c(1 - 2^-27, -1)
                 expect_identical(as.vector(crossprod(X, w)), c(-2^-27, -2^-54))

@@ -66,7 +66,7 @@ local({
         result <- unname(crossprod(D, Y))
         for (j in 1:2) expect_identical(result[, j], as.vector(crossprod(D, Y[, j])))
         expect_identical(result[2L, 2L], 1)
-        if (.Machine$longdouble.digits > 53) expect_identical(result[2L, 1L], -h * h)
+        if (isTRUE(.Machine$longdouble.digits > 53)) expect_identical(result[2L, 1L], -h * h)
     }
 })
 
