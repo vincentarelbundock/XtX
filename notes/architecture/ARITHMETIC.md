@@ -462,10 +462,11 @@ Two kinds of marks need no repair. Without cancellation the error of a sum
 is relative to the sum itself, so a doubtful product of two columns of one
 sign, with weights of one sign, keeps its estimate if no product can
 underflow (`settle_signs()`). Splines have many such cells, where two
-functions hardly overlap. And a cell of a table of levels by columns that
-met only zeros is zero. One pass over the rows finds these cells
-(`settle_blanks()`, `blank_strip()`) and gives them a correction of minus
-zero, which a sum cannot leave there. Dummy variables by cluster have many.
+functions hardly overlap. A cell that met only zeros is also exact.
+In compensated tables of levels by columns, `settle_blanks()` finds
+these cells in one pass over the rows and marks them with a correction
+of minus zero, which a sum cannot leave there. Grouped score strips
+identify them directly from a zero sum of magnitudes.
 
 Both passes of a repair visit the same
 blocks as the initial evaluation. This keeps regenerated
