@@ -669,13 +669,14 @@ static int scatter_moments(const row_panel *x, const row_panel *y, int width,
 /* A grouping replicates the same compact layout in each group.
    load_rows checks all codes, including the optional zero sentinel. */
 static inline void add_cell(xtx_dot *dst, xtx_len k, const double *w, const double *u,
-                            const double *v, int i, xtx_partition by, xtx_len row, xtx_len stride)
+                            const double *v, int i, xtx_partition by, xtx_len row, xtx_len stride, int count)
 {
     if (by.codes) {
         if (by.omit_zero && !by.codes[row]) return;
         k += stride*xtx_group_at(by,row);
     }
-    xtx_dot_input(dst+k,w,u,v,i);
+    if (count) dst[k].sum += 1.;
+    else xtx_dot_input(dst+k,w,u,v,i);
 }
 
 /* Accelerate the explicit fma() residual where the CPU supports it.
@@ -729,6 +730,33 @@ static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
     else dot_lanes(dst,NULL,NULL,NULL,n);
 }
 
+/* A unit moment receives at most one contribution per row per bucket.
+   Up to 2^53 rows every subtotal is exact and both correction fields
+   remain zero. Test the entire partition, never just the current panel. */
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+static inline void mapped_updates(moment cell, xtx_dot *dst, const double *s,
+                                  const double *u, const double *v, xtx_len first,
+                                  int m, xtx_partition by, xtx_len stride, int count)
+{
+    const row_column *a = cell.a, *b = cell.b;
+    if (cell.factor || (!a->levels && !b->levels)) {
+        const int *index = NULL;
+        if (cell.factor) index = cell.factor == a->levels ? a->index : b->index;
+        for (int i = 0; i < m; i++) {
+            int k = index ? index[i]+cell.full : 0;
+            if (k >= 0) add_cell(dst,k,s,u,v,i,by,first+i,stride,count);
+        }
+    } else {
+        xtx_len rows = cell_width(a);
+        for (int i = 0; i < m; i++) {
+            int l = a->index[i]+a->full, r = b->index[i]+b->full;
+            if (l >= 0 && r >= 0) add_cell(dst,l+rows*r,s,u,v,i,by,first+i,stride,count);
+        }
+    }
+}
+
 XTX_FMA_DISPATCH
 static void column_product(const row_panel *x, const row_panel *y,
                            const double *w, xtx_dot *sums, xtx_len first, int m,
@@ -741,26 +769,18 @@ static void column_product(const row_panel *x, const row_panel *y,
         const double *u = a->value ? a->value+first : NULL;
         const double *v = diagonal ? u : b->value ? b->value+first : NULL;
         xtx_dot *dst = sums+cell.offset;
+        int count = !w && !u && !v && by.n <= INT64_C(9007199254740992);
         if (!a->index && !b->index && !by.codes) {
-            xtx_dot_block(dst,w,u,v,m);
+            if (count) dst->sum += m;
+            else xtx_dot_block(dst,w,u,v,m);
             continue;
         }
         const double *s = w;
         xtx_dot_operands(&s,&u,&v);
-        if (cell.factor || (!a->levels && !b->levels)) {
-            const int *index = NULL;
-            if (cell.factor) index = cell.factor == a->levels ? a->index : b->index;
-            for (int i = 0; i < m; i++) {
-                int k = index ? index[i]+cell.full : 0;
-                if (k >= 0) add_cell(dst,k,s,u,v,i,by,first+i,stride);
-            }
-        } else {
-            xtx_len rows = cell_width(a);
-            for (int i = 0; i < m; i++) {
-                int l = a->index[i]+a->full, r = b->index[i]+b->full;
-                if (l >= 0 && r >= 0) add_cell(dst,l+rows*r,s,u,v,i,by,first+i,stride);
-            }
-        }
+        if (count)
+            mapped_updates(cell,dst,NULL,NULL,NULL,first,m,by,stride,1);
+        else
+            mapped_updates(cell,dst,s,u,v,first,m,by,stride,0);
     }
 }
 
@@ -1120,7 +1140,7 @@ XTX_FMA_DISPATCH
 static void group_column(xtx_dot *cells, xtx_partition by, xtx_len at, int m,
                          const double *x, const double *w)
 {
-    for (int i = 0; i < m; i++) add_cell(cells,0,x,w,NULL,i,by,at+i,1);
+    for (int i = 0; i < m; i++) add_cell(cells,0,x,w,NULL,i,by,at+i,1,0);
 }
 
 static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int first, int last)

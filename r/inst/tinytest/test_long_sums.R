@@ -46,6 +46,11 @@ routes <- function() {
 }
 for (threads in c(1, 2)) {
     options(xtx.threads = threads)
+    ## Unit moments are exact across panels and worker merges.
+    expect_identical(unname(colSums(E)), c(n, n/3, n/3, n/2))
+    expect_identical(crossprod(E)[2L, 4L], n/6)
+    grouped <- design_statistic(E, "sum", by = h)
+    expect_identical(as.numeric(grouped[, 2L]), rep(n/6, 2L))
     got <- routes()
     for (r in names(got)) expect_true(abs(got[[r]][1L] / got[[r]][2L] - 1) < 1e-13, info = paste(r, threads))
 }

@@ -130,6 +130,16 @@ row. For a constant column of ones and responses `2⁶⁰, 1, −2⁶⁰`, a
 plain sum of the responses before multiplication can lose the entire
 score of 1. The checked paths retain the original responses for replay.
 
+A mapped bucket with no weight or numeric operand counts structural
+ones. Each surviving row contributes once to the bucket. If the full
+partition has at most 2⁵³ rows, each partial count and their sum are
+exact binary64 integers. Incrementing the high sum alone leaves the
+correction and risk at zero, just as the compensated update would.
+This also permits adding a whole panel length to an ungrouped intercept.
+Group omissions and reference levels still exclude their usual rows.
+Signed contrasts combine buckets after counting. Numeric terms, varying
+weights and larger partitions retain the compensated update.
+
 Dense scores use compensated column sums, with a separate accumulator
 per group when grouped. Indicator columns can add a response directly
 to its level. A dense matrix of responses can instead use a checked
