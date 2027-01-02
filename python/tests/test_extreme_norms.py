@@ -44,3 +44,18 @@ def test_cancelled_products_of_tiny_and_huge_columns(threads, small):
                 target = exact(x[:, i], y[:, j], w)
                 if 1e-300 < abs(target) < 1e300:
                     assert abs(Fraction(float(got[i, j])) - target) <= abs(target) * Fraction(2) ** -26
+
+
+@pytest.mark.parametrize("threads", [1, 3])
+def test_squares_that_underflow_before_the_weight(threads):
+    """x^2 is zero in double precision, but w x^2 is not."""
+    x = np.resize([1.0, -2.0, 3.0], 300)
+    by = np.resize([0, 1], 300)
+    w = np.resize([1.0, 2.0, 4.0, 2.0], 300)
+    old = XtX.options(threads=threads)
+    try:
+        G = np.asarray(XtX.from_array((x * 2.0**-550)[:, None]).crossprod(by=by, weights=w * 2.0**500))
+    finally:
+        XtX.options(**old)
+    expected = [np.sum((w * x**2)[by == k]) for k in range(2)]
+    assert (G.ravel() * 2.0**600).tolist() == expected

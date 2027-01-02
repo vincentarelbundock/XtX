@@ -9,16 +9,16 @@
 #include "xtx_arithmetic.h"
 
 /* Columns of a packed row are padded to whole vectors of four. */
-enum { XTX_BLOCK_LANES = 4, XTX_TILE_ROWS = 256 };
-/* Rows of a tile for BLAS. Few columns need more of them to repay a call.
-   Many columns need more of them to repay the sum of the tile, which has
-   a cell for each pair of columns. */
-enum { XTX_TILE_MOST = 1024 };
-static inline int xtx_tile_height(int columns)
+enum { XTX_BLOCK_LANES = 4 };
+/* Rows of a tile for BLAS, out of n. For each pair of columns, tiles of t
+   rows take n/t compensated additions. They also widen the bound of the
+   result to some t 2^-53 |x||y|. At a target of 2^-26, two unrelated columns
+   are then in doubt with probability 0.8 t 2^-27 sqrt(n), and take another
+   pass over n rows. The sum n/t + 0.8 t 2^-27 sqrt(n) n is least here. */
+static inline int xtx_tile_height(xtx_len n)
 {
-    int rows = 8192/(columns > 0 ? columns : 1);
-    if (rows < columns) rows = columns;
-    return rows < 256 ? 256 : rows > XTX_TILE_MOST ? XTX_TILE_MOST : rows;
+    double rows = sqrt(0x1p27/(0.8*sqrt((double)(n > 0 ? n : 1))));
+    return rows < XTX_BLOCK_ROWS ? (int)rows : XTX_BLOCK_ROWS;
 }
 static inline int xtx_padded(int width)
 {
@@ -68,23 +68,26 @@ void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
    doubles, or for xtx_strip_work() of them for each of several threads. */
 void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
                       int m, int first, int threads, double *work, double *sum, double *error);
-/* Columns of a tile for one call of BLAS. The work below the diagonal
-   stays small, and so does the scratch of a wide product. */
+/* Columns of a tile for one call of BLAS, out of p. Strips of s columns make
+   BLAS copy the columns on their left, p^2/(2s) in all, and compute p s/2
+   products below the diagonal for nothing. With c products in the time of a
+   copy, the sum is least at sqrt(c p). Vectors of four, two at a time, give
+   c = 8. The minimum is flat: with a true c of 2 or 32 these two costs are a
+   quarter above it. */
 static inline int xtx_strip(int p)
 {
-    return p <= 512 ? 32 : p >= 4096 ? 256 : p/128*8;
+    return xtx_padded((int)sqrt(8.*p));
 }
 static inline xtx_len xtx_strip_work(int p, int q)
 {
     int step = xtx_strip(p);
-    return (xtx_len)(q < step ? q : step)*(XTX_TILE_MOST+(xtx_len)p);
+    return (xtx_len)(q < step ? q : step)*(XTX_BLOCK_ROWS+(xtx_len)p);
 }
-/* A Gram of fewer columns takes one call. */
-enum { XTX_SQUARE = 1024 };
-static inline xtx_len xtx_tile_work(int p, int q)
+/* One call computes all of X'X, which has no weight to multiply. */
+static inline xtx_len xtx_tile_work(int p, int q, int plain)
 {
     xtx_len strip = xtx_strip_work(p,q);
-    return p <= XTX_SQUARE && (xtx_len)p*p > strip ? (xtx_len)p*p : strip;
+    return plain && (xtx_len)p*p > strip ? (xtx_len)p*p : strip;
 }
 
 /* Transpose a tile to rows of `stride` (a multiple of four), padded with zeros. */
@@ -112,8 +115,9 @@ xtx_len xtx_table_totals(double *out, xtx_len step, const double *table, int p, 
                      const double *bound, xtx_len rows);
 
 /* Sums by level of products w*x*y whose magnitudes are below 2^exponent.
-   Each product is split at a fixed bit: the high parts add exactly between
-   two flushes, the low parts are too small for their rounding to matter. */
+   Each product is split at a fixed bit, so that the high parts of all rows add
+   exactly. The low parts are too small for their rounding to matter. An empty
+   cell has a low part of minus zero, which no row leaves there. */
 typedef struct { double high, low; } xtx_split;
 typedef struct {
     double *value, *low;   /* rounded products and what rounding lost */
@@ -124,13 +128,16 @@ typedef struct {
 } xtx_terms;
 void xtx_block_terms(xtx_terms *t, const double *w, const double *x, const double *y, int m);
 void xtx_block_split(xtx_terms *t, int exponent, int m);
-void xtx_scatter_split(xtx_split *cells, xtx_len count, const int *index, const xtx_split *v, int m);
-void xtx_scatter_count(xtx_split *cells, xtx_len count, const int *index, int m);
-/* A compensated addition per row, where a flush would cost too much. Negative
-   indices are skipped. */
+void xtx_scatter_split(xtx_split *cells, const int *index, const xtx_split *v, int m);
+void xtx_scatter_count(xtx_split *cells, const int *index, int m);
+/* A compensated addition per row. Negative indices are skipped. */
 void xtx_scatter_dots(xtx_dot *cells, const int *index, const double *w, const double *x, const double *y, int m);
-/* Move the sums to compensated totals. Returns the sum of |residuals|. */
-double xtx_flush_split(xtx_split *totals, xtx_split *cells, xtx_len count);
+void xtx_empty_split(xtx_split *cells, xtx_len count);
+/* Larger products need a coarser split, also of the sums so far. Returns the
+   sum of the magnitudes that move to the low parts. */
+double xtx_regrid_split(xtx_split *cells, xtx_len count, int exponent);
+/* Sums of other rows with the same exponent. */
+void xtx_join_split(xtx_split *totals, const xtx_split *cells, xtx_len count);
 
 /* Compensated sums with their corrections, added to others. */
 void xtx_join_cells(double *sum, double *error, const double *more, const double *low, xtx_len n);

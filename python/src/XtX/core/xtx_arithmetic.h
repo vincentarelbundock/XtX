@@ -141,6 +141,16 @@ static inline void xtx_dot_operands(const double **a, const double **b, const do
    distinction between the reported and true magnitudes, and rounding
    the bound itself. Subnormal candidates go to exact arithmetic. */
 #define XTX_DOT_RELATIVE (0.5*sqrt(DBL_EPSILON))
+/* The same target for a bound without the last rounding of the sum, with
+   room for the rounding of the comparison itself. */
+#define XTX_SURE_RELATIVE (XTX_DOT_RELATIVE-4*DBL_EPSILON)
+/* Values and weights in these ranges cannot underflow or overflow in a product
+   w x y, nor can its rounding error: 2*50+150 decimal digits, and 16 more, out
+   of 307. Outside of them a bound also counts what underflow can lose. */
+#define XTX_VALUE_LEAST 1e-50
+#define XTX_VALUE_MOST 1e50
+#define XTX_WEIGHT_LEAST 1e-150
+#define XTX_WEIGHT_MOST 1e150
 static inline int xtx_dot_accepted(double value, long double bound)
 {
     double z = fabs(value);

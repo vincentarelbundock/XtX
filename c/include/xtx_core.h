@@ -1234,6 +1234,10 @@ double *xtx_core_mult_term(const sterm *T, const double *B);
 #define XTX_DENSE_BLOCK 1048576
 #define XTX_REPAIR_BLOCK (XTX_DENSE_BLOCK / 4)
 #define XTX_BLAS_PANEL 65536
+/* Rows that a loop takes at a time. This is 8 KB of a column, so that the
+   operands and the scratch of a loop fit in a first cache of 32 KB, which is
+   the least that current processors have. */
+enum { XTX_BLOCK_ROWS = 1024 };
 #define XTX_DENSE_CHUNK 65536
 static inline int xtx_block_rows(xtx_len width, int budget)
 {

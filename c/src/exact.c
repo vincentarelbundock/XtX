@@ -125,7 +125,7 @@ void xtx_exact_merge(xtx_exact *s, const xtx_exact *v, int negative)
 
 /* Products of a block as sums of doubles, without error. Two factors give
    the rounded product and its residual, a third one twice as many parts. */
-enum { EXACT_ROWS = 1024, EXACT_PARTS = 4, EXACT_LANES = 16 };
+enum { EXACT_PARTS = 4, EXACT_LANES = 16 };
 
 /* Every partial product lies between the product of the magnitudes below one
    and the product of those above. With three factors the last residual is
@@ -200,7 +200,7 @@ static double extract(double *restrict v, double sigma, int m, double *left)
 
 static void add_block(xtx_exact *s, const double *w, const double *x, const double *y, int m)
 {
-    double part[EXACT_PARTS][EXACT_ROWS];
+    double part[EXACT_PARTS][XTX_BLOCK_ROWS];
     int parts = 0;
     xtx_dot_operands(&w,&x,&y);
     if (!w) {
@@ -216,7 +216,7 @@ static void add_block(xtx_exact *s, const double *w, const double *x, const doub
         two_products(part[0],part[1],w,x,m);
         parts = 2;
     } else if (ok) {
-        double high[EXACT_ROWS], low[EXACT_ROWS];
+        double high[XTX_BLOCK_ROWS], low[XTX_BLOCK_ROWS];
         two_products(high,low,x,y,m);
         two_products(part[0],part[1],high,w,m);
         two_products(part[2],part[3],low,w,m);
@@ -246,6 +246,6 @@ void xtx_exact_block(xtx_exact *cells, const int *slot, const double *w, const d
             if (slot[i] >= 0) xtx_exact_add(cells+slot[i],w ? w[i] : 1,x ? x[i] : 1,y ? y[i] : 1);
         return;
     }
-    for (int i = 0; i < m; i += EXACT_ROWS)
-        add_block(cells,w ? w+i : NULL,x ? x+i : NULL,y ? y+i : NULL,m-i < EXACT_ROWS ? m-i : EXACT_ROWS);
+    for (int i = 0; i < m; i += XTX_BLOCK_ROWS)
+        add_block(cells,w ? w+i : NULL,x ? x+i : NULL,y ? y+i : NULL,m-i < XTX_BLOCK_ROWS ? m-i : XTX_BLOCK_ROWS);
 }

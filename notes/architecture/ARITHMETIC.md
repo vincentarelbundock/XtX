@@ -314,7 +314,8 @@ return a sum in two parts H + L and a bound B of its error. The value
 z = fl(H + L) is accepted if `B + DBL_EPSILON |z|` passes the common decision.
 
 **Numeric by numeric, many columns.** BLAS multiplies a tile of at most
-h rows, between 256 and 1,024 (`xtx_tile_height()`). Each term meets at
+h rows (`xtx_tile_height()`): as many as the accuracy target allows for
+the length of the data, and no more than 1,024. Each term meets at
 most h − 1 additions and two roundings of its product. The sums of tiles are added by
 TwoSum, and the residuals beside them. These residuals are at most u M
 each. With b tiles their own additions cost at most (b u)² M, which
@@ -350,7 +351,7 @@ Each term of a block of m rows meets at most m/16 + 17 roundings, and
     B = (m/16 + 18) DBL_EPSILON A.
 
 An entry in doubt goes straight to the careful sums. For an input u and no levels in
-the product, the range of u is read only if an entry is in doubt, infinite or below 10⁻²⁹⁰.
+the product, the range of u is read only if an entry is in doubt, infinite or below `DBL_MIN/DBL_EPSILON`.
 
 **Level by numeric.** Rows are added to the row of a table selected by
 the level, with a correction per cell. A product by a scale keeps its
@@ -361,20 +362,33 @@ successive rows of the same level, as in sorted data, first add up by TwoSum
 outside the table. That adds no rounding, and the bound is the same.
 
 **Level by level.** Each product is split at a fixed bit as above, with
-q = fl(fl(C + v) − C). The high parts are multiples of U. Flushes are
-close enough that their sums stay below 2⁵³ U, so they are exact. Let A be the sum
-of |r| between two flushes. Adding at most n of them costs at most
-n u A. A flush adds the high part by TwoSum. Bounds are kept by set of cells,
-not by cell. With three factors, the residual of v is exact to second
-order, and `4 DBL_EPSILON² n max |v|` covers the rest. Counts are exact.
+q = fl(fl(C + v) − C). The high parts are multiples of U. C leaves room for
+all rows of the data, so that their sums stay below 2⁵³ U and are exact. A
+larger product needs a larger C. The sums so far are then split again at the
+new bit (`xtx_regrid_split()`), and what moves joins the low parts. Workers
+agree on the largest C before their cells add up. Let A be the sum of |r| and of
+these moves. Each low sum then rounds once per row and per move, and B for n
+rows and k moves is `(n + k + 2) DBL_EPSILON A`. Workers add 2R `DBL_EPSILON` A.
+Bounds are kept by set of cells, not by cell. With three factors, the residual
+of v is exact to second order, and `4 DBL_EPSILON² n max |v|` covers the rest.
+Counts are exact. An empty cell has a low part of minus zero, which no row
+leaves there, and is a sure zero.
+
+One bound for all cells is loose for small ones. With products up to M, B is below
+n³ M 2⁻¹⁰³. A cell of m products of both signs is in doubt if it is within
+2²⁶ B of zero, with probability near n³ 2⁻⁷⁵ / √m. If less than one such cell
+is expected, the table is split (`shared_bound()`). Otherwise each addition is
+compensated and each cell has a bound of its own.
 
 **Exact cells.** If every value of x, y and w is a multiple of 2ᵍ and below
 2ᵗ for its own g and t, then products are multiples of 2^Σg and their sum is below
 n 2^Σt. If that range has at most 53 bits, no partial sum rounds and B = 0
 (`exact_range3()`). This certifies zeros of integers and indicators.
 
-**Derived cells.** Sums by fewer levels add the cells of a finer table,
-with their bounds, if it has fewer than one cell per 16 rows. Contrasts change signs exactly.
+**Derived cells.** Sums by fewer levels add the cells of a finer table if it
+has fewer cells than a worker has rows. The cells take the place of rows in a table of the
+same kind. The bound of the source covers any sum of its cells, and K
+cells round the low parts K more times. Contrasts change signs exactly.
 
 **Underflow.** A product of two factors loses at most u DBL_MIN, times one more factor
 at most. If a value is outside 10⁻⁵⁰ to 10⁵⁰, or a weight outside
@@ -507,7 +521,7 @@ needs a separate argument.
 
 Tiles are what keeps repairs rare. For five million rows a single call
 needs `|z| / M > (n + 2) / 2²⁵ ≈ 0.149`, and many pairs of independent centered
-columns fail. With tiles of 256 to 1,024 rows the limit is 4 × 10⁻⁶ to 1.5 × 10⁻⁵. Cells below it,
+columns fail. With their tiles of some 270 rows the limit is 4 × 10⁻⁶. Cells below it,
 such as the products of orthogonal polynomials, need a pass of their own. That
 is the price of a relative error target at zero.
 

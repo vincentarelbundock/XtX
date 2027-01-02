@@ -38,7 +38,7 @@
 
 /* Fixed lanes, in vectors of four. Without vector types a lane is one
    double, and the same operators apply. */
-enum { LANES = 16, AHEAD = 512 };   /* and how far to prefetch a column */
+enum { LANES = 16 };
 #if defined(__GNUC__)
 enum { WIDTH = 4 };
 typedef double vec __attribute__((vector_size(8*WIDTH)));
@@ -65,7 +65,6 @@ typedef int64_t bits __attribute__((vector_size(8*WIDTH)));
 #else
 #define PICK(a,b,i,j,k,l) __builtin_shuffle(a,b,(bits){i,j,k,l})
 #endif
-#define PREFETCH(p) __builtin_prefetch(p)
 #define UNROLL _Pragma("GCC unroll 4")
 #else
 enum { WIDTH = 1 };
@@ -76,7 +75,6 @@ typedef int64_t bits;
 #define SMALL_SIZE(out,a) ((out) = (a) == 0 ? -INFINITY : -fabs(a))
 #define SIZE(out,a) ((out) = fabs(a))
 #define SPLAT(out,v) ((out) = (v))
-#define PREFETCH(p) ((void)0)
 #define UNROLL
 #endif
 
@@ -90,8 +88,6 @@ int xtx_block_finite(const double *x, int m)
     for (int k = 0; k < PARTS; k++) odd[k] = zero;
     int i = 0;
     for (; m-i >= LANES; i += LANES) {
-        PREFETCH(x+i+AHEAD);
-        PREFETCH(x+i+AHEAD+8);
         UNROLL
         for (int k = 0; k < PARTS; k++) {
             vec a;
@@ -120,7 +116,6 @@ xtx_extent xtx_block_extent(const double *x, int m)
     vec odd = zero;
     for (int i = 0; i < m; i += 8) {
         const double *from = x+i;
-        PREFETCH(from+AHEAD);
         if (m-i < 8) {
             memcpy(rest,x+i,(size_t)(m-i)*sizeof(double));
             from = rest;
@@ -169,8 +164,6 @@ double xtx_block_most(const double *x, int m)
     for (int k = 0; k < PARTS; k++) SPLAT(high[k],0);
     int i = 0;
     for (; m-i >= LANES; i += LANES) {
-        PREFETCH(x+i+AHEAD);
-        PREFETCH(x+i+AHEAD+8);
         UNROLL
         for (int k = 0; k < PARTS; k++) {
             vec a;
@@ -193,8 +186,6 @@ int xtx_on_grid(const double *x, int m, int grid, int top)
     double sigma = ldexp(1.5,grid+52), limit = ldexp(1,top), off = 0;
     for (int at = 0; at < m; at += LANES) {
         int end = m-at < LANES ? m : at+LANES;
-        PREFETCH(x+at+AHEAD);
-        PREFETCH(x+at+AHEAD+LANES/2);
         SIMD_SUM(off)
         for (int i = at; i < end; i++) {
             double q = (sigma+x[i])-sigma;
@@ -214,8 +205,6 @@ void xtx_block_norms(double *norms, const double *x, int ld, int p, const double
         for (int k = 0; k < PARTS; k++) SPLAT(sum[k],0);
         int i = 0;
         for (; m-i >= LANES; i += LANES) {
-            PREFETCH(col+i+AHEAD);
-            PREFETCH(col+i+AHEAD+LANES/2);
             UNROLL
             for (int k = 0; k < PARTS; k++) {
                 vec a, h;
@@ -275,7 +264,7 @@ INLINE double product_term(const double *w, const double *x, const double *y, in
    This takes four operations, and covers the rounding of the product.
 
    The loop keeps its four vectors in registers. */
-enum { VECTORS = LANES/WIDTH, WIDE_ROWS = 2048 };
+enum { VECTORS = LANES/WIDTH };
 
 /* Returns zero if a partial sum left the binade of `base`. With `careful`
    the small parts keep their own rounding errors, in the same way: each is
@@ -308,8 +297,6 @@ INLINE int wide_block(const double *w, const double *x, const double *y, int m, 
             }
         }
         /* Columns take turns by block. Each would start a new stream. */
-        PREFETCH(x+i+AHEAD);
-        PREFETCH(x+i+AHEAD+LANES/2);
         UNROLL
         for (int k = 0; k < VECTORS; k++) {
             vec a, t, q, r;
@@ -463,8 +450,6 @@ static void light_rows(xtx_wide *s, const double *x, const double *y, int m)
     memset(h,0,sizeof h);
     memset(l,0,sizeof l);
     for (int i = 0; i < whole; i += LANES) {
-        PREFETCH(x+i+AHEAD);
-        PREFETCH(x+i+AHEAD+LANES/2);
         UNROLL
         for (int k = 0; k < VECTORS; k++) {
             vec a, b, z;
@@ -502,8 +487,8 @@ void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y
         xtx_wide_merge(s,&ones);
         return;
     }
-    for (int i = 0; i < m; i += WIDE_ROWS) {
-        int rows = m-i < WIDE_ROWS ? m-i : WIDE_ROWS;
+    for (int i = 0; i < m; i += XTX_BLOCK_ROWS) {
+        int rows = m-i < XTX_BLOCK_ROWS ? m-i : XTX_BLOCK_ROWS;
         if (effort == XTX_LIGHT && y && !w) light_rows(s,x+i,y+i,rows);
         else (effort == XTX_CAREFUL ? careful_rows : wide_rows)(s,w ? w+i : NULL,x+i,y ? y+i : NULL,rows);
     }
@@ -541,8 +526,6 @@ void xtx_block_scale(double *restrict out, const double *restrict x, const doubl
 {
     int i = 0;
     for (; m-i >= LANES; i += LANES) {
-        PREFETCH(x+i+AHEAD);
-        PREFETCH(x+i+AHEAD+LANES/2);
         SIMD
         for (int k = i; k < i+LANES; k++) out[k] = x[k]*w[k];
     }
@@ -563,7 +546,7 @@ static void tile_strip(const tile_job *t, int j, double *work)
 {
     int p = t->p, m = t->m, step = xtx_strip(p), width = t->q-j < step ? t->q-j : step;
     int rows = t->same ? j+width : p;
-    double *tile = work+(xtx_len)width*XTX_TILE_MOST;
+    double *tile = work+(xtx_len)width*XTX_BLOCK_ROWS;
     const double *right = t->y+(xtx_len)j*t->ldy;
     if (t->w) for (int k = 0; k < width; k++)
         xtx_block_scale(work+(xtx_len)k*m,right+(xtx_len)k*t->ldy,t->w,m);
@@ -595,7 +578,7 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
             tile_strip(&job,s*step,work+t*xtx_strip_work(p,q));
         }
         xtx_blas_end(blas);
-    } else if (same && !w && p <= XTX_SQUARE) {
+    } else if (same && !w) {
         double *tile = first ? sum : work;
         xtx_dsyrk("U","T",p,m,1,x,ldx,0,tile,p);
         if (!first) for (int j = 0; j < p; j++) {
@@ -659,7 +642,6 @@ INLINE void scatter_columns(double *table, const int *index, const double *a, co
             UNROLL
             for (int k = 0; k < XTX_BLOCK_LANES; k++) if (k < lanes) {
                 const double *from = x+(xtx_len)(j+k)*ld+i;
-                PREFETCH(from+AHEAD);
                 memcpy(row+k,from,sizeof *row);
                 if (norms) square[k] += row[k]*row[k];
             }
@@ -667,8 +649,6 @@ INLINE void scatter_columns(double *table, const int *index, const double *a, co
             /* The rows of a large table are far apart. */
             if (m-i > 64+XTX_BLOCK_LANES) for (int k = 0; k < XTX_BLOCK_LANES; k++) {
                 const double *next = table+(xtx_len)index[i+64+k]*2*stride+j;
-                PREFETCH(next);
-                PREFETCH(next+stride);
             }
             vec low[XTX_BLOCK_LANES] = {{0}}, s, e;
             UNROLL
@@ -746,7 +726,7 @@ xtx_len xtx_table_totals(double *out, xtx_len step, const double *table, int p, 
                      const double *bound, xtx_len rows)
 {
     /* Slack for the rounding of this comparison. */
-    const double relative = 0.99*XTX_DOT_RELATIVE;
+    const double relative = XTX_SURE_RELATIVE;
     double left = 0;
     for (xtx_len r = 0; r < rows; r++) {
         const double *sum = table+2*stride*r, *error = sum+stride;
@@ -786,6 +766,7 @@ void xtx_block_terms(xtx_terms *t, const double *w, const double *x, const doubl
     t->extent = xtx_block_extent(t->value,m);
 }
 
+/* Adding zero leaves no low part of minus zero, the mark of an empty cell. */
 CLONES
 static double split_terms(xtx_split *restrict out, const double *restrict value, const double *restrict low,
                           double sigma, int m)
@@ -794,7 +775,7 @@ static double split_terms(xtx_split *restrict out, const double *restrict value,
     if (low) {
         SIMD_SUM(tail)
         for (int i = 0; i < m; i++) {
-            double q = (sigma+value[i])-sigma, r = (value[i]-q)+low[i];
+            double q = (sigma+value[i])-sigma, r = ((value[i]-q)+low[i])+0.0;
             out[i].high = q;
             out[i].low = r;
             tail += fabs(r);
@@ -802,7 +783,7 @@ static double split_terms(xtx_split *restrict out, const double *restrict value,
     } else {
         SIMD_SUM(tail)
         for (int i = 0; i < m; i++) {
-            double q = (sigma+value[i])-sigma, r = value[i]-q;
+            double q = (sigma+value[i])-sigma, r = (value[i]-q)+0.0;
             out[i].high = q;
             out[i].low = r;
             tail += fabs(r);
@@ -827,53 +808,27 @@ static inline void add_split(xtx_split *cell, const xtx_split *v)
 #endif
 }
 
-/* With few cells the next row often needs the sum that is just being
-   written. Rows then take turns between copies of the table. */
-enum { COPIES = 4, SMALL = 64 };
-
-static int few_cells(xtx_len count, int m)
-{
-    return count <= SMALL && m >= 8*SMALL;
-}
-
-void xtx_scatter_split(xtx_split *cells, xtx_len count, const int *index, const xtx_split *v, int m)
+void xtx_scatter_split(xtx_split *cells, const int *index, const xtx_split *v, int m)
 {
     int i = 0;
-    if (few_cells(count,m)) {
-        xtx_split copy[COPIES][SMALL] = {{{0,0}}};
-        for (; i+COPIES <= m; i += COPIES) {
-            UNROLL
-            for (int k = 0; k < COPIES; k++) add_split(copy[k]+index[i+k],v+i+k);
-        }
-        for (int k = 0; k < COPIES; k++) for (int c = 0; c < count; c++) add_split(cells+c,copy[k]+c);
-    }
-    for (; m-i >= COPIES; i += COPIES) {
+    for (; m-i >= XTX_BLOCK_LANES; i += XTX_BLOCK_LANES) {
         if (one_cell(index+i)) {
             xtx_split a = v[i], b = v[i+2];
             add_split(&a,v+i+1);
             add_split(&b,v+i+3);
             add_split(&a,&b);
             add_split(cells+index[i],&a);
-        } else for (int k = i; k < i+COPIES; k++) add_split(cells+index[k],v+k);
+        } else for (int k = i; k < i+XTX_BLOCK_LANES; k++) add_split(cells+index[k],v+k);
     }
     for (; i < m; i++) add_split(cells+index[i],v+i);
 }
 
-void xtx_scatter_count(xtx_split *cells, xtx_len count, const int *index, int m)
+void xtx_scatter_count(xtx_split *cells, const int *index, int m)
 {
-    enum { MANY = 128 };
     int i = 0;
-    if (count <= MANY && m >= 4*MANY) {
-        int copy[COPIES][MANY] = {{0}};
-        for (; i+COPIES <= m; i += COPIES) {
-            UNROLL
-            for (int k = 0; k < COPIES; k++) copy[k][index[i+k]]++;
-        }
-        for (int c = 0; c < count; c++) cells[c].high += copy[0][c]+copy[1][c]+copy[2][c]+copy[3][c];
-    }
-    for (; m-i >= COPIES; i += COPIES) {
-        if (one_cell(index+i)) cells[index[i]].high += COPIES;
-        else for (int k = i; k < i+COPIES; k++) cells[index[k]].high += 1;
+    for (; m-i >= XTX_BLOCK_LANES; i += XTX_BLOCK_LANES) {
+        if (one_cell(index+i)) cells[index[i]].high += XTX_BLOCK_LANES;
+        else for (int k = i; k < i+XTX_BLOCK_LANES; k++) cells[index[k]].high += 1;
     }
     for (; i < m; i++) cells[index[i]].high += 1;
 }
@@ -892,17 +847,26 @@ void xtx_scatter_dots(xtx_dot *cells, const int *index, const double *w, const d
     else scatter_dots(cells,index,w,NULL,NULL,m);
 }
 
-double xtx_flush_split(xtx_split *totals, xtx_split *cells, xtx_len count)
+void xtx_empty_split(xtx_split *cells, xtx_len count)
 {
-    double lost = 0;
+    for (xtx_len k = 0; k < count; k++) cells[k] = (xtx_split){0,-0.0};
+}
+
+double xtx_regrid_split(xtx_split *cells, xtx_len count, int exponent)
+{
+    double sigma = ldexp(1.5,exponent), moved = 0;
     for (xtx_len k = 0; k < count; k++) {
-        double residual;
-        totals[k].high = xtx_two_sum(totals[k].high,cells[k].high,&residual);
-        totals[k].low += cells[k].low+residual;
-        lost += fabs(residual);
-        cells[k] = (xtx_split){0,0};
+        double high = (sigma+cells[k].high)-sigma, rest = cells[k].high-high;
+        cells[k].high = high;
+        cells[k].low += rest != 0 ? rest : -0.0;
+        moved += fabs(rest);
     }
-    return lost;
+    return moved;
+}
+
+void xtx_join_split(xtx_split *totals, const xtx_split *cells, xtx_len count)
+{
+    for (xtx_len k = 0; k < count; k++) add_split(totals+k,cells+k);
 }
 
 /* ------------------------------------------------------------------------

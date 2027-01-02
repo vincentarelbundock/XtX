@@ -386,8 +386,8 @@ static tblock *alloc_blocks(const sctx *S, const dpart *P, int predict)
    value).  An entry of X'X is then a sum of products of four such factors,
    within [1e-200, 1e200], and the callers bound row scales and the other
    operand of a product so that every intermediate stays within 1e+-300. */
-#define MAG_LO 1e-50
-#define MAG_HI 1e50
+#define MAG_LO XTX_VALUE_LEAST
+#define MAG_HI XTX_VALUE_MOST
 /* Ignore zeros in the lower bound. Test finiteness independently so a
    vector min/max cannot hide NaNs. The minimum identity of an OpenMP
    reduction can be DBL_MAX, so restore infinity for all-zero inputs. */

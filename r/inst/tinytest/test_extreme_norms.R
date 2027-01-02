@@ -33,3 +33,19 @@ local({
         expect_true(close(S / size * 2^-400, unname(crossprod(design_matrix(Z), Z[, 2L]))))
     }
 })
+
+# x^2 is zero in double precision, but w x^2 is not.
+local({
+    old <- options(xtx.threads = 1L)
+    on.exit(options(old))
+    n <- 300L
+    x <- rep(c(1, -2, 3), length.out = n)
+    by <- rep(0:1, length.out = n)
+    w <- rep(c(1, 2, 4, 2), length.out = n)
+    X <- design_matrix(~ 0 + x, data.frame(x = x * 2^-550))
+    for (threads in c(1L, 3L)) {
+        options(xtx.threads = threads)
+        G <- crossprod(X, X * (w * 2^500), by = by)
+        expect_identical(c(G[[1L]], G[[2L]]) * 2^600, as.vector(tapply(w * x^2, by, sum)))
+    }
+})
