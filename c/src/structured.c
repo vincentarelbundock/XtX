@@ -29,6 +29,7 @@
 #include <math.h>
 #include <limits.h>
 #include "xtx_core.h"
+#include "xtx_blocks.h"
 
 /* ------------------------------------------------------------------------
    Building the term structure.
@@ -265,9 +266,8 @@ const double *xtx_numeric_column(const sterm *T, int u, xtx_len n, int order, xt
         return buf;
     }
     if (!T->nn) for (int r = 0; r < m; r++) buf[r] = 1.0;
-    else for (int r = 0; r < m; r++) buf[r] = src[0][r] * src[1][r];
-    for (int c = 2; c < T->nn; c++)
-        for (int r = 0; r < m; r++) buf[r] *= src[c][r];
+    else xtx_block_multiply(buf,src[0],src[1],m);
+    for (int c = 2; c < T->nn; c++) xtx_block_multiply(buf,buf,src[c],m);
     return buf;
 }
 
@@ -1840,24 +1840,11 @@ double xtx_core_min_nonzero(const sctx *S)
     return out;
 }
 
-/* Are all values of a double vector or matrix finite?  (No allocation.)
-   x * 0 is 0 for finite x and NaN otherwise: sums of those in four
-   independent chains, over chunks, are much faster than a test per
-   value. */
+/* Are all values of a double vector or matrix finite?  (No allocation.) */
 int xtx_core_all_finite(const double *v, xtx_len n)
 {
-    for (xtx_len i0 = 0; i0 < n; i0 += 4096) {
-	xtx_len i1 = n - i0 < 4096 ? n : i0 + 4096, i = i0;
-	double a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
-	for (; i + 4 <= i1; i += 4) {
-	    a0 += v[i] * 0.0;
-	    a1 += v[i + 1] * 0.0;
-	    a2 += v[i + 2] * 0.0;
-	    a3 += v[i + 3] * 0.0;
-	}
-	for (; i < i1; i++) a0 += v[i] * 0.0;
-	if (a0 + a1 + a2 + a3 != 0.0) return 0;
-    }
+    for (xtx_len i = 0; i < n; i += 4096)
+        if (!xtx_block_finite(v+i,n-i < 4096 ? (int)(n-i) : 4096)) return 0;
     return 1;
 }
 

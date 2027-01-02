@@ -89,7 +89,9 @@ double xtx_flush_split(xtx_split *totals, xtx_split *cells, xtx_len count);
 void xtx_join_cells(double *sum, double *error, const double *more, const double *low, xtx_len n);
 
 /* The largest magnitude. A NaN is ignored. */
+int xtx_block_finite(const double *x, int m);
 double xtx_block_most(const double *x, int m);
+void xtx_block_multiply(double *out, const double *x, const double *y, int m);
 
 void xtx_block_scale(double *out, const double *x, const double *w, int m);
 

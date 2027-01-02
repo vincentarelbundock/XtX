@@ -131,6 +131,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"xtx_graph_names", (DL_FUNC) &xtx_graph_names, 0},
     {"xtx_graph_plan", (DL_FUNC) &xtx_graph_plan, 2},
     {"xtx_graph_dependencies", (DL_FUNC) &xtx_graph_dependencies, 4},
+    {"xtx_missing_cells", (DL_FUNC) &xtx_missing_cells, 1},
     {"xtx_repair_rows", (DL_FUNC) &xtx_repair_rows, 1},
     {"xtx_group_values", (DL_FUNC) &xtx_group_values, 3},
     {"xtx_core_defaults", (DL_FUNC) &xtx_core_defaults, 0},

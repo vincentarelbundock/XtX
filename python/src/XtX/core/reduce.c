@@ -1390,7 +1390,10 @@ static estimate block_cell(const product_plan *q, xtx_len i, xtx_len j)
     const double *cells = s->cells+q->tile_base+i+j*d;
     estimate v = {cells[0],cells[d*e],0};
     if (!exact_range3(q,s->grid[0]+i,s->grid[1]+j))
-        v.bound = (q->tile+4)*DBL_EPSILON*s->norms[0][i]*s->norms[1][j]+underflow(q);
+        /* Each term meets at most one rounding per row of its tile and two
+           in the product, of half an epsilon. The rest covers the norms
+           and the sums of tiles, which keep their errors. */
+        v.bound = (q->tile+16)*(DBL_EPSILON/2)*s->norms[0][i]*s->norms[1][j]+underflow(q);
     return v;
 }
 
@@ -2528,7 +2531,7 @@ static int load_rows(const row_pass *p, row_panel *panels, xtx_len at, int m, in
             if (x->late && x->products[k].plain) continue;
             for (int u = 0; u < x->products[k].term->ns; u++) {
                 const double *z = compute_values(d,x,k,u,at,m,x->local+(size_t)(x->products[k].at+u)*block);
-                if (included_nonfinite(p->by,z,at,m)) return 0;
+                if (x->unchecked && included_nonfinite(p->by,z,at,m)) return 0;
             }
         }
         if (!x->count) continue;

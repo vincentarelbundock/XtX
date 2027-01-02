@@ -232,6 +232,17 @@ static const double *as_doubles(SEXP x)
     return z;
 }
 
+/* anyNA() of a result, which is nearly always finite. */
+SEXP xtx_missing_cells(SEXP x)
+{
+    if (!isReal(x)) error("internal error: results are double");
+    const double *v = REAL_RO(x);
+    R_xlen_t n = XLENGTH(x);
+    if (xtx_core_all_finite(v, n)) return ScalarLogical(0);
+    for (R_xlen_t i = 0; i < n; i++) if (ISNAN(v[i])) return ScalarLogical(1);
+    return ScalarLogical(0);
+}
+
 SEXP xtx_repair_rows(SEXP width)
 {
     return ScalarInteger(xtx_block_rows(asInteger(width), XTX_REPAIR_BLOCK));

@@ -1135,7 +1135,7 @@ xtx_p_quad <- function(x, V) {
     }
     native <- !is.null(q)
     if (native) {
-        if (!anyNA(q)) return(q)
+        if (!.Call(C_xtx_missing_cells, q)) return(q)
         rows <- which(is.na(q))
     } else {
         q <- numeric(nrow(x))
@@ -1398,7 +1398,7 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
 ## Sparse weights store zero-based row indices. An absent row contributes
 ## nothing, whereas a stored zero still multiplies a missing value.
 xtx_replay_sums <- function(x, S, codes, weights = NULL, rows = NULL) {
-    if (!anyNA(S)) return(S)
+    if (!.Call(C_xtx_missing_cells, S)) return(S)
     if (!is.null(codes)) codes <- xtx_plain_codes(codes)
     if (is.null(rows) && xtx_is_any_design(x)) {
         return(xtx_missing_replay(S, x, list(weights), function(S, r) {

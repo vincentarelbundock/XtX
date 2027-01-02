@@ -70,6 +70,32 @@ typedef int64_t bits;
 #define UNROLL
 #endif
 
+/* A value times zero is zero, or NaN if it is not finite. */
+CLONES
+int xtx_block_finite(const double *x, int m)
+{
+    enum { PARTS = LANES/WIDTH };
+    vec odd[PARTS], zero;
+    SPLAT(zero,0);
+    for (int k = 0; k < PARTS; k++) odd[k] = zero;
+    int i = 0;
+    for (; m-i >= LANES; i += LANES) {
+        PREFETCH(x+i+AHEAD);
+        PREFETCH(x+i+AHEAD+8);
+        UNROLL
+        for (int k = 0; k < PARTS; k++) {
+            vec a;
+            memcpy(&a,x+i+k*WIDTH,sizeof a);
+            odd[k] += a*zero;
+        }
+    }
+    double left[LANES], bad = 0;
+    memcpy(left,odd,sizeof odd);
+    for (int k = 0; k < LANES; k++) bad += left[k];
+    for (; i < m; i++) bad += x[i]*0.0;
+    return bad == 0;
+}
+
 /* A difference a-a is zero, or NaN if a is not finite. */
 CLONES
 xtx_extent xtx_block_extent(const double *x, int m)
@@ -115,6 +141,14 @@ xtx_extent xtx_block_extent(const double *x, int m)
         e.negative |= down[k] > 0;
     }
     return e;
+}
+
+/* `out` can be the first factor. */
+CLONES
+void xtx_block_multiply(double *out, const double *x, const double *y, int m)
+{
+    SIMD
+    for (int i = 0; i < m; i++) out[i] = x[i]*y[i];
 }
 
 CLONES
