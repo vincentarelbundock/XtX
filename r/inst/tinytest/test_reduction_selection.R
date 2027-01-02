@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 ## Output selection must preserve the arithmetic at a fixed thread budget.
 ## The dense reference uses a separate reduction order, so only that
@@ -59,8 +60,8 @@ local({
     }
 })
 
-## Keep residuals through both multiplication and accumulation. A wider
-## mantissa by itself cannot recover 1 between 1e20 and -1e20.
+## Cancellation leaves each numeric sum within its bound, and a sum of
+## weights exact. Selecting one output cannot change it.
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
@@ -73,8 +74,9 @@ local({
             step <- design_prepare(moments, X, coefficients = NULL, rows = "w")
             z <- step(w = w)
             expect_identical(z$total, expected[1])
-            expect_identical(z$score, expected)
-            expect_identical(z$gram[1, ], expected)
+            mass <- c(sum(abs(w)), sum(abs(w * x)))
+            expect_true(within_contract(z$score, expected, mass, n = length(x)))
+            expect_true(within_contract(z$gram[1, ], expected, mass, n = length(x)))
             expect_identical(z$gram, t(z$gram))
             for (key in names(z)) expect_identical(step(w = w, outputs = key), z[key])
         }
@@ -89,8 +91,8 @@ local({
     }
 })
 
-## A product residual larger than the answer must not swallow the unit
-## between two opposite products when it shares an accumulator.
+## Opposite products of 1e40 leave a second-order error far above the unit
+## between them, also in a sum by level and in the sum of the weights.
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
@@ -106,9 +108,10 @@ local({
             options(xtx.threads = threads)
             check <- function(w) {
                 z <- step(w = w)
-                expect_identical(z$score, c(1, 0, 1))
-                expect_identical(z$total, 1)
-                expect_identical(z$gram[1, 3], 1)
+                mass <- c(sum(abs(w[-n])), 0, sum(abs(w * d$x)))
+                expect_true(within_contract(z$score, c(1, 0, 1), mass, c(0, 0, 520), n = n))
+                expect_true(within_contract(z$total, 1, mass[1L], 0, n = n))
+                expect_true(within_contract(z$gram[1, 3], 1, mass[3L], 2, n = n))
                 expect_identical(z$gram, step(w = w, outputs = "gram")$gram)
                 expect_identical(z$score, step(w = w, outputs = "score")$score)
             }
@@ -120,7 +123,6 @@ local({
                 ## opposite products are on different workers.
                 w[3L] <- 2^-1074
                 check(w)
-                ## The correction itself has to preserve the unit.
                 w[2:4] <- c(1e16, 1, -1e16)
                 check(w)
 
@@ -140,7 +142,7 @@ local({
 })
 
 ## Normal-range products. The residual and the rounded product cancel
-## across worker boundaries. A separate output must survive a retry.
+## across worker boundaries.
 if (isTRUE(.Machine$longdouble.digits > 53)) local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
@@ -157,9 +159,9 @@ if (isTRUE(.Machine$longdouble.digits > 53)) local({
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
         z <- step(u = u, w = w)
-        expect_identical(z$H[1, 3], -h*h)
+        expect_true(within_contract(z$H[1, 3], -h*h, 2, 2, n = n))
         expect_identical(z$H, step(u = u, w = w, outputs = "H")$H)
-        expect_identical(z$g, c(1, 0, 1))
+        expect_true(within_contract(z$g, c(1, 0, 1), c(2e40, 0, 2e40), c(0, 0, 520), n = n))
     }
 })
 
@@ -191,18 +193,20 @@ local({
         for (key in names(ref)) expect_identical(as.vector(z[[key]]), as.vector(ref[[key]]))
 
         ## Rounding either level before combining the margins loses 2^-34.
+        ## In the Gram matrix, the intercept belongs to the numeric block.
         u <- numeric(n)
         u[c(1L, 4L, n)] <- c(2^20, 2^-34, -2^20)
         small <- step(u = u, w = u)
-        for (key in names(small)) expect_identical(small[[key]][1], 2^-34)
+        for (key in c("score", "xz", "zx")) expect_identical(small[[key]][1], 2^-34)
+        expect_true(within_contract(small$gram[1], 2^-34, 2^21, n = n))
 
-        ## Grouping the extremes by level can erase the unit even in
-        ## extended precision. The wide retry must use the original rows.
+        ## Terms of 1e40 leave a second-order error above the unit.
         u[] <- 0
         u[1:5] <- c(1e40, 1, -1e40, 1e20, -1e20)
         wide <- step(u = u, w = w)
-        expect_identical(wide$score[1:2], c(1, 1))
-        expect_identical(wide$gram[1:2, 1], c(1, 1))
+        mass <- sum(abs(u))
+        expect_true(within_contract(wide$score[1:2], c(1, 1), c(mass, mass), c(0, 520), n = n))
+        expect_true(within_contract(wide$gram[1:2, 1], c(1, 1), c(mass, mass), n = n))
         expect_identical(wide$xz, z$xz)
         expect_identical(wide$zx, z$zx)
         expect_identical(wide$gram, step(u = u, w = w, outputs = "gram")$gram)
@@ -213,6 +217,6 @@ local({
     d$x[1:5] <- u[1:5]
     step <- bind(list(X = design_matrix(~ x + f, d), Z = Z))
     z <- step(u = rep(1, n), w = w, outputs = c("score", "gram"))
-    expect_identical(z$score[2], 1)
-    expect_identical(z$gram[1, 2], 1)
+    expect_true(within_contract(z$score[2], 1, sum(abs(u)), n = n))
+    expect_true(within_contract(z$gram[1, 2], 1, sum(abs(u)), n = n))
 })

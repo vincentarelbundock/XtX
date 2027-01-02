@@ -1,15 +1,10 @@
-"""Certificates of product cells when the squares of a column underflow."""
-
-from fractions import Fraction
+"""Bounds of product cells when the squares of a column underflow."""
 
 import numpy as np
 import pytest
 
 import XtX
-
-
-def exact(x, y, w):
-    return sum((Fraction(float(a)) * Fraction(float(b)) * Fraction(float(c)) for a, b, c in zip(x, y, w)), Fraction(0))
+from _sums import LEVEL, NUMERIC, assert_sums
 
 
 @pytest.mark.parametrize("threads", [1, 2])
@@ -30,20 +25,15 @@ def test_cancelled_products_of_tiny_and_huge_columns(threads, small):
     try:
         D = XtX.from_array(X)
         results = [
-            (D.crossprod(), X, X, ones),
-            (D.crossprod(weights=weights), X, X, weights),
-            (D.T @ X[:, :5], X, X[:, :5], ones),
-            (F.crossprod(D, weights=weights * 1e120), N, X, weights * 1e120),
+            (D.crossprod(), X, X, ones, NUMERIC),
+            (D.crossprod(weights=weights), X, X, weights, NUMERIC),
+            (D.T @ X[:, :5], X, X[:, :5], ones, NUMERIC),
+            (F.crossprod(D, weights=weights * 1e120), N, X, weights * 1e120, LEVEL),
         ]
     finally:
         XtX.options(**old)
-    for got, x, y, w in results:
-        got = np.asarray(got)
-        for i in range(x.shape[1]):
-            for j in range(y.shape[1]):
-                target = exact(x[:, i], y[:, j], w)
-                if 1e-300 < abs(target) < 1e300:
-                    assert abs(Fraction(float(got[i, j])) - target) <= abs(target) * Fraction(2) ** -26
+    for got, x, y, w, c in results:
+        assert_sums(got, x, y, w, c=c)
 
 
 @pytest.mark.parametrize("threads", [1, 3])

@@ -1,4 +1,5 @@
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, matprod = "default")
@@ -44,9 +45,9 @@ local({
         expect_identical(X[, k] %*% C, Z[, k] %*% C)
     }
 
-    ## Row sums use the same checked dot. The fourth column is omitted.
+    ## Row sums are projections. The fourth column is omitted.
     W <- design_matrix(cbind(c(big, -big), 1, c(-big, big), Inf))
-    expect_identical(unname(rowSums(W[, 1:3])), c(1, 1))
+    expect_true(within_contract(unname(rowSums(W[, 1:3])), c(1, 1), 2 * big + 1, 3))
 
     ## Multiplying the two scales first would overflow.
     tiny <- design_matrix(cbind(c(2^-600, -2^-600), 0))

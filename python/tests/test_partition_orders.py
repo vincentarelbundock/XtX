@@ -7,6 +7,7 @@ import pytest
 
 import XtX
 from XtX import _groups
+from _sums import LEVEL, assert_sums
 
 
 @pytest.fixture(autouse=True)
@@ -246,11 +247,15 @@ def test_selected_transposes_pass_only_requested_columns(monkeypatch):
     with monkeypatch.context() as guard:
         guard.setattr(_core, "rows", narrow)
         selected = d[:, cols]
-        np.testing.assert_array_equal(selected.T @ u, [3., -2., -2.])
-        np.testing.assert_array_equal(selected.T @ np.column_stack((u, -u)), [[3., -3.], [-2., 2.], [-2., 2.]])
+        # Group sums of a column are exact. Products with u have a bound.
+        assert_sums(selected.T @ u, x[:, cols], u)
+        y = np.column_stack((u, -u))
+        assert_sums(selected.T @ y, x[:, cols], y)
         np.testing.assert_array_equal(g.T @ selected, [[0., 3., 3.], [0., 0., 0.], [3., 1., 1.]])
         expected = [[0., -3., -3.], [0., 0., 0.], [3., 1., 1.]]
-        np.testing.assert_array_equal(XtX.design_statistic(selected, "sum", by=g, weights=u).values, expected)
+        weighted = XtX.design_statistic(selected, "sum", by=g, weights=u).values
+        indicators = np.array([[0, 0, 1], [0, 0, 1], [0, 0, 1], [1, 0, 0]])
+        assert_sums(weighted, indicators, x[:, cols], u, c=LEVEL)
         np.testing.assert_array_equal(g.T @ (selected * u), expected)
         np.testing.assert_array_equal(XtX.design_statistic(selected, "sum", by=g).values[2], [3., 1., 1.])
     # Unit sums pass no fabricated vector of ones.

@@ -118,8 +118,7 @@ void xtx_block_take(double *restrict z, const double *coef, const int *index, in
 /* z += u*coef[index], u can be NULL */
 void xtx_block_lookup(double *restrict z, const double *coef, const int *index, const double *u, int m);
 
-/* Exact sums of w*x*y by slot (NULL: a single sum). Negative slots are skipped. */
-void xtx_exact_block(xtx_exact *cells, const int *slot, const double *w, const double *x, const double *y, int m);
-void xtx_exact_merge(xtx_exact *s, const xtx_exact *v, int negative);
+/* An exact sum of w*x*y. */
+void xtx_exact_block(xtx_exact *s, const double *w, const double *x, const double *y, int m);
 
 #endif

@@ -1,10 +1,11 @@
-"""Quadratic diagonals preserve both rounded stages across layouts and selections."""
+"""Quadratic diagonals stay within their bound across layouts and selections."""
 
 import numpy as np
 from numpy.testing import assert_array_equal
 import pytest
 
 import XtX
+from _sums import assert_quadratic
 
 
 @pytest.fixture(autouse=True)
@@ -16,14 +17,13 @@ def threads():
         XtX.options(**old)
 
 
-def check_unit_residual(x, n):
-    # The two powers cancel exactly. Even a long-double running sum
-    # can lose the middle term, so a dense matrix product is no oracle.
+def check_cancellation(x, n):
+    # The two powers cancel exactly, and any sum in binary64 can lose the middle term.
     terms = [2.**200, 1., -2.**200]
     inner = np.zeros((3, 3))
     inner[:, 0] = terms
     for V in (inner, np.diag(terms)):
-        assert_array_equal(XtX.quadratic_diagonal(x, V), np.ones(n))
+        assert_quadratic(XtX.quadratic_diagonal(x, V), np.ones((n, 3)), V)
 
 
 @pytest.mark.parametrize("n", [1, 7])
@@ -35,7 +35,7 @@ def test_numeric_quadratic_cancellation(n, layout):
         x = XtX.from_blocks([dict(names=[key], values=[np.ones(n)]) for key in "abc"], n=n)
     else:
         x = np.ones((n, 3), order=layout)
-    check_unit_residual(x, n)
+    check_cancellation(x, n)
 
 
 @pytest.mark.parametrize("n", [1, 7])
@@ -43,18 +43,18 @@ def test_numeric_quadratic_cancellation(n, layout):
 def test_selected_quadratic_cancellation(n, cols):
     # Select from a wider parent so even consecutive columns remain a view.
     x = XtX.from_array(np.ones((n, 5)))
-    check_unit_residual(x[:, cols], n)
+    check_cancellation(x[:, cols], n)
     blocks = XtX.from_blocks([dict(names=[key], values=[np.ones(n)]) for key in "abcde"], n=n)
-    check_unit_residual(blocks[:, cols], n)
+    check_cancellation(blocks[:, cols], n)
 
 
-@pytest.mark.parametrize("a, first, second, expected", [
-    (2.**485, [2.**54, -1., -1.], 0., np.finfo(float).max),
-    (1., [2.**53, 1., 1.], -2.**53, 2.),
+@pytest.mark.parametrize("a, first, second", [
+    (2.**485, [2.**54, -1., -1.], 0.),
+    (1., [2.**53, 1., 1.], -2.**53),
 ])
-def test_projection_residual_survives_final_product(a, first, second, expected):
-    # Losing the two units in the first projection causes overflow or
-    # cancellation against the second projection.
+def test_projection_residual_before_the_final_product(a, first, second):
+    # Losing the two units in the first projection causes overflow, where the
+    # exact value is finite, or cancellation against the second projection.
     V = np.zeros((3, 3))
     V[:, 0] = first
     V[0, 1] = second
@@ -62,10 +62,11 @@ def test_projection_residual_survives_final_product(a, first, second, expected):
     D = XtX.from_array(X)
     F = XtX.from_blocks([dict(names=[key], values=[np.full(7, a)]) for key in "abc"], n=7)
     for A in (X, D, F, D[:, [2, 0, 1]], F[:, [0, 0, 0]]):
-        assert_array_equal(XtX.quadratic_diagonal(A, V), np.full(7, expected))
+        assert_quadratic(XtX.quadratic_diagonal(A, V), X, V)
 
 
 def test_implicit_zero_times_overflowing_projection():
+    # Finite operands: the exact value is 0, not the NaN of 0 * Inf.
     V = np.array([[0., np.finfo(float).max], [0., 0.]])
     X = np.array([[2., 0.], [2., 1.], [2., 0.]])
     x = dict(names=["x"], values=[X[:, 0]])
@@ -73,11 +74,11 @@ def test_implicit_zero_times_overflowing_projection():
     full = XtX.from_blocks([x, f], n=3)
     selected = XtX.from_blocks([f, x], n=3)[:, [1, 0]]
     for A in (X, full, selected):
-        assert_array_equal(XtX.quadratic_diagonal(A, V), [np.nan, np.inf, np.nan])
+        assert_array_equal(XtX.quadratic_diagonal(A, V), [0., np.inf, 0.])
 
 
-def test_round_projection_before_final_dot():
-    # [1, 1] @ V rounds to [-h, h]. Symmetrizing V first would give 1.
+def test_antisymmetric_cancellation():
+    # [1, 1] @ V rounds to [-h, h], which gives 0. Symmetrizing V first gives 1. Both are within the bound.
     h = 2.**60
     V = np.array([[1., h], [-h, 0.]])
     D = XtX.from_blocks([dict(names=["one"]),
@@ -85,7 +86,7 @@ def test_round_projection_before_final_dot():
     W = np.zeros((D.p, D.p))
     W[:2, :2] = V
     for x, v in ((D, W), (D[:, [0, 1]], V), (D[:, [0, 0]], V), (np.ones((5, 2)), V)):
-        assert_array_equal(XtX.quadratic_diagonal(x, v), np.zeros(5))
+        assert_quadratic(XtX.quadratic_diagonal(x, v), np.asarray(x), v)
 
 
 def test_round_elementwise_product_before_sum():

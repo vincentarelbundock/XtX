@@ -1205,7 +1205,7 @@ static double jac_scan_work(const xtx_jrows *J)
 /* A quadratic form that is not finite: the exact sum of its products. Only an
    operand that is not finite follows the order of the host, where a projection
    also meets the implicit zeros. A repeated column has a position for each copy. */
-static double replay_quad(const int *c, const double *x, int d, xtx_len stride, const double *V, int p)
+double xtx_quad_exact(const int *c, const double *x, int d, xtx_len stride, const double *V, int p)
 {
     xtx_exact sum = {0};
     for (int t = 0; t < d; t++) {
@@ -1233,7 +1233,7 @@ double xtx_quad_entries(const int *c, const double *x, int d, const double *V, i
         for (int j = 0; j < d; j++) z += x[j]*col[c[j]];
         q += xtx_rounded_product(x[t],z);
     }
-    return isfinite(q) ? q : replay_quad(c,x,d,1,V,p);
+    return isfinite(q) ? q : xtx_quad_exact(c,x,d,1,V,p);
 }
 
 void xtx_quad_panel(const double *X, int m, int p, const double *V, double *work, double *out)
@@ -1244,7 +1244,7 @@ void xtx_quad_panel(const double *X, int m, int p, const double *V, double *work
         const double *z = work+(xtx_len)j*m, *col = X+(xtx_len)j*m;
         for (int i = 0; i < m; i++) out[i] += xtx_rounded_product(col[i],z[i]);
     }
-    for (int i = 0; i < m; i++) if (!isfinite(out[i])) out[i] = replay_quad(NULL,X+i,p,m,V,p);
+    for (int i = 0; i < m; i++) if (!isfinite(out[i])) out[i] = xtx_quad_exact(NULL,X+i,p,m,V,p);
 }
 
 /* The tile dispatcher supplies worker-local scratch for one sparse

@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, xtx.structured = TRUE)
@@ -64,19 +65,20 @@ local({
     }
     options(xtx.structured = TRUE, xtx.threads = 1L)
 
-    ## The middle row is the only surviving term. A dense BLAS
-    ## crossproduct is not an independent oracle for this case.
+    ## The middle row is the only surviving term, within the error of a
+    ## numeric product.
     X <- design_matrix(~ 0 + Z, frame(matrix(1, 3L, 2L)))
     u <- c(1e20, 1, -1e20)
     step <- bind(X)
     for (ans in list(moments(X, u), step(w = u))) {
-        expect_identical(as.vector(ans$score), c(1, 1))
-        expect_identical(unname(ans$gram), matrix(1, 2L, 2L))
+        expect_true(within_contract(as.vector(ans$score), c(1, 1), 2e20, n = 3))
+        expect_true(within_contract(unname(ans$gram), matrix(1, 2L, 2L), 2e20, n = 3))
     }
 
     ## An owned step keeps its original matrix. Rebinding a modified
     ## design sharing the old cache must see and validate its new values.
     X$vars$Z[2, 1] <- 3
+    u <- c(1, 1, -1)
     expect_identical(step(w = u)$score, c(1, 1))
     expect_identical(bind(X)(w = u)$score, c(3, 1))
     expect_identical(as.vector(crossprod(X, u)), c(3, 1))
@@ -89,11 +91,14 @@ local({
     }
 
     ## A matrix term can use the dense range even when regrouping would
-    ## be unsafe. Scaling the small column first would erase the cross term.
+    ## be unsafe. The small column times a weight is zero: each row can lose
+    ## half the least subnormal, times the large column, in the cross term.
     X <- design_matrix(~ 0 + Z, frame(cbind(c(2^240, -2^240), rep(2^-240, 2))))
     u <- c(2^-900, -2^-900)
     for (ans in list(moments(X, u), bind(X)(w = u))) {
-        expect_identical(unname(ans$gram), matrix(c(0, 2^-899, 2^-899, 0), 2L))
+        expect_true(within_contract(unname(ans$gram), matrix(c(0, 2^-899, 2^-899, 0), 2L),
+                                    matrix(c(2^-419, 2^-899, 2^-899, 0), 2L),
+                                    under = 2 * matrix(c(0, 2^(240 - 1075), 2^(240 - 1075), 0), 2L)))
     }
 
     if (isTRUE(.Machine$longdouble.digits > 53 && .Machine$longdouble.max.exp > 1024)) {
@@ -102,13 +107,13 @@ local({
         u <- rep(2^-596, 2L)
         for (X in list(design_matrix(~ 0 + Z, frame(Z)), design_matrix(Z))) {
             for (ans in list(moments(X, u), bind(X)(w = u))) {
-                expect_identical(unname(ans$gram[1, 2]), -2^-650)
+                expect_true(within_contract(unname(ans$gram[1, 2]), -2^-650, 2^-595, n = 2))
             }
         }
         X <- design_matrix(~ 0 + Z, frame(matrix(2^-240, 4L, 1L)))
         u <- rep(2^-596, 4L)
         for (ans in list(moments(X, u), bind(X)(w = u))) {
-            expect_identical(as.vector(ans$gram), 2^-1074)
+            expect_true(within_contract(as.vector(ans$gram), 2^-1074, 2^-1074, under = 4 / 2 * 2^-1074))
         }
     }
 
@@ -149,7 +154,8 @@ local({
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
         for (X in list(design_matrix(~ 0 + Z, d), design_matrix(Z))) {
-            expect_identical(unname(crossprod(X, Y)), expected)
+            mass <- cbind(2e20 * (expected[, 1L] != 0), 0, 0)
+            expect_true(within_contract(unname(crossprod(X, Y)), expected, mass))
             Y[n, 3] <- NA_real_
             expect_identical(unname(crossprod(X, Y)[, 3]), rep(NA_real_, 13))
             Y[n, 3] <- 0
@@ -175,15 +181,16 @@ local({
         for (X in list(design_matrix(~ 0 + Z, d), design_matrix(Z))) {
             step <- design_prepare(scores, X, coefficients = NULL, rows = c("u", "v"))
             both <- step(u = u, v = v)
-            expect_identical(both$s, c(1, 1))
-            expect_identical(both$t, rep(2^-30, 2L))
+            near <- function(got, want, r) within_contract(got, want, colSums(abs(Z * r)), n = n)
+            expect_true(near(both$s, c(1, 1), u))
+            expect_true(near(both$t, rep(2^-30, 2L), v))
             for (out in c("s", "t")) expect_identical(step(u = u, v = v, outputs = out), both[out])
-            expect_identical(as.vector(crossprod(X, u)), both$s)
-            expect_identical(as.vector(crossprod(X, v)), both$t)
+            expect_true(near(as.vector(crossprod(X, u)), c(1, 1), u))
+            expect_true(near(as.vector(crossprod(X, v)), rep(2^-30, 2L), v))
             if (isTRUE(.Machine$longdouble.digits > 53)) {
                 w <- numeric(n)
                 w[1:2] <- c(1 - 2^-27, -1)
-                expect_identical(as.vector(crossprod(X, w)), c(-2^-27, -2^-54))
+                expect_true(near(as.vector(crossprod(X, w)), c(-2^-27, -2^-54), w))
             }
         }
     }

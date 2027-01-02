@@ -10,6 +10,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix, moments
+from _sums import assert_sums
 from XtX import quadratic_diagonal
 
 
@@ -193,7 +194,9 @@ def test_weighted_exponent_range(dense):
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x+y", data)
     np.testing.assert_array_equal(D[...].to_numpy(), D.to_numpy())
     G = D.crossprod(weights=[1e-100])
-    np.testing.assert_allclose(G, [[1e300, 1e-180], [1e-180, 0]], atol=0)
+    # Multiplying w and y first loses the product of x and y.
+    np.testing.assert_array_equal(G, G.T)
+    assert_sums(G, data, data, [1e-100])
     data = pd.DataFrame({"x": [1e40]})
     D = XtX.from_array(data.to_numpy()) if dense else design_matrix("0+x", data)
     w = y = np.array([1e-180])

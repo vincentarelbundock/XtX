@@ -1,11 +1,10 @@
 """Signed level tables must preserve support, signs and the original contributions."""
-from fractions import Fraction
-
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose, assert_array_equal
+from numpy.testing import assert_array_equal
 
 import XtX
+from _sums import EXACT, LEVEL, NUMERIC, assert_diagonal, assert_sums
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +97,7 @@ def _weighted(X, Z, w):
     return dict(score=X.T @ w, gram=X.T @ (w[:, None] * X), mixed=X.T @ (w[:, None] * Z))
 
 
-def test_signed_cancellation_replays_original_rows():
+def test_signed_cancellation_by_class_of_cell():
     # The first two levels visited cancel products larger than binary64.
     # The next leaves a product residual and the last a subnormal.
     big, scale, d = 2.**900, 2.**100, 2.**-27
@@ -108,28 +107,33 @@ def test_signed_cancellation_replays_original_rows():
     g = XtX.design_groups(x[:, None], f)
     table = np.vstack((np.eye(3), -np.ones(3)))
     X, Z = _signed(g, x, table), _treatment(g)
-    exact = np.vectorize(Fraction.from_float, otypes=[object])
-    A = exact(np.column_stack((np.ones(len(x)), x, table[f], x[:, None] * table[f])))
-    B = exact(np.eye(4)[f, 1:])
+    A, B = np.asarray(X), np.asarray(Z)
+    numeric = np.array([0, 1, 0, 0, 0, 1, 1, 1])
+    of_numeric = np.array([EXACT, LEVEL, NUMERIC])
+    classes = dict(score=np.array([EXACT, NUMERIC])[numeric], gram=of_numeric[np.add.outer(numeric, numeric)],
+                   mixed=of_numeric[numeric][:, None])
     plan = XtX.design_compile(_weighted, designs=("X", "Z"), coefficients=None, rows="w")
-    for by, key in [(None, None), (g, f)]:
-        ref = _reference(_weighted, A, B, (exact(w),), key, range(4))
+    for by in (None, g):
         prepared = plan.bind({"X": X, "Z": Z}, by=by)(w=w)
         ordinary = _weighted(X, Z, w) if by is None else dict(
             score=XtX.design_statistic(X, "sum", by=g, weights=w).values,
             gram=X.crossprod(w[:, None] * X, by=g), mixed=X.crossprod(w[:, None] * Z, by=g))
-        for k, cells in ref.items():
-            for result in (ordinary, prepared):
-                assert_allclose(result[k], cells.astype(float), rtol=2.**-26, atol=0., equal_nan=False)
+        for result in (ordinary, prepared):
+            for k, other in dict(score=(w,), gram=(A, w), mixed=(B, w)).items():
+                for i, got in enumerate([result[k]] if by is None else result[k]):
+                    rows = slice(None) if by is None else f == i
+                    assert_sums(got, A[rows], *(a[rows] for a in other), c=classes[k])
 
 
-def test_diagonal_squares_signed_support_and_replays_zeros():
+def test_diagonal_squares_signed_support_and_reaches_zeros():
     x = np.array([1., 1., 1., 2., 3.])
     table = np.array([[1., 0.], [0., 1.], [-1., -1.]])
     d = _signed(np.array([2, 2, 2, 0, 1]), x, table)
     w = np.array([2.**60, 1., -2.**60, 2., -1.])
-    assert_array_equal(XtX.gram_diagonal(d, weights=w), [2., 0., 3., 0., 9., -8.])
     a = np.asarray(d)
+    got = XtX.gram_diagonal(d, weights=w)
+    assert_array_equal(got[[0, 2, 3]], [2., 3., 0.])
+    assert_diagonal(got, a, w)
     for bad in (np.inf, np.nan):
         w = np.array([1., 1., 1., bad, 1.])
         with np.errstate(invalid="ignore"):

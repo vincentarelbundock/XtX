@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 set.seed(1882)
 
 # Products of two designs: the core chooses between the sums by cell of the
@@ -44,10 +45,10 @@ expect_true(near(crossprod(1e200 * designs[[1L]], w * D), 1e200 * dense[[1L]], w
 big <- design_matrix(~x, transform(d, x = 1e200 * x))
 expect_true(near(crossprod(s * big, w * D), s * as.matrix(big), w * dense[[3L]]))
 
-# Two finite scales fold into a single signed weight. Keep the residual.
+# Two finite scales fold into a single signed weight. Only a group keeps the unit.
 unit <- design_matrix(~ 0 + x, data.frame(x = rep(1, 3)))
 signed <- c(2^61, 2, -2^61)
-expect_identical(as.vector(crossprod(.5 * unit, signed * unit)), 1)
+expect_true(within_contract(as.vector(crossprod(.5 * unit, signed * unit)), 1, 2^61, n = 3))
 expect_identical(as.vector(crossprod(.5 * unit, signed * unit, by = rep(1L, 3L))), 1)
 
 # The payload of a missing rectangular product can depend on operand order.
@@ -57,13 +58,13 @@ X <- design_matrix(M)
 expect_identical(as.vector(crossprod(X, W)), as.vector(base::crossprod(M, W)))
 expect_identical(as.vector(crossprod(W, X)), as.vector(base::crossprod(W, M)))
 
-# Dense diagonals preserve finite cancellation and R's missing payloads.
+# Dense diagonals preserve R's missing payloads.
 M <- cbind(unit = rep(1, 3), missing = c(1, NA_real_, NaN), nan = c(1, NaN, 0))
 wdiag <- c(2^60, 1, -2^60)
 ref <- c(unit = 1, missing = sum(M[, 2] * (wdiag * M[, 2])), nan = NaN)
-expect_identical(gram_diagonal(M, wdiag), ref)
-expect_identical(gram_diagonal(design_matrix(M), wdiag), ref)
-expect_identical(unname(gram_diagonal(unit, wdiag)), 1)
+expect_true(within_contract(gram_diagonal(M, wdiag), ref, 2^61, n = 3))
+expect_true(within_contract(gram_diagonal(design_matrix(M), wdiag), ref, 2^61, n = 3))
+expect_true(within_contract(unname(gram_diagonal(unit, wdiag)), 1, 2^61, n = 3))
 
 d$x[3L] <- NaN
 op <- options(na.action = "na.pass")

@@ -1,8 +1,9 @@
 library(XtX)
+source("helpers.R")
 
 ## The squares of a small column underflow before its products with a large
 ## one do. Powers of two scale all sums exactly, so that each cell of the
-## scaled product has a known value, also after cancellation.
+## scaled product has a known value, up to the error of its class.
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
@@ -24,7 +25,9 @@ local({
         for (v in list(NULL, w)) {
             reference <- unname(if (is.null(v)) crossprod(design_matrix(Z)) else crossprod(design_matrix(Z), design_matrix(Z) * v))
             G <- unname(if (is.null(v)) crossprod(X) else crossprod(X, X * v))
-            expect_true(close(G[keep] * 2^-both[keep], reference[keep]))
+            mass <- crossprod(abs(Z), abs(if (is.null(v)) Z else Z * v))
+            ## (the reference has the same error as the scaled product)
+            expect_true(within_contract(G[keep] * 2^-both[keep], reference[keep], mass[keep], 2 * 520, n = nrow(Z)))
         }
         S <- unname(crossprod(F, X * (w * 2^400)))
         reference <- unname(crossprod(F, design_matrix(Z) * w))

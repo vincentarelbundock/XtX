@@ -82,15 +82,16 @@ local({
 })
 
 local({
-    ## The first product rounds to a power of two. Its residual must
-    ## survive across complete column batches and the short tail.
+    ## The first product rounds to a power of two. Its residual is within
+    ## the two roundings of a term, in complete column batches and the tail.
     d <- 2^-27
     scales <- 2^((-9):9)
     X <- outer(c(1 + d, -1, -1, 1 + d), scales)
     g <- design_groups(X, data.frame(key = c(0L, 1L, 0L, 1L)))
     w <- c(1 - d, 1, 1, 1 - d)
     want <- outer(c(1, 1), -d * d * scales)
-    expect_identical(unname(design_statistic(X, "sum", by = g, weights = w)), want)
+    got <- unname(design_statistic(X, "sum", by = g, weights = w))
+    expect_true(within_contract(got, want, outer(c(2, 2), scales), 2, n = nrow(X)))
 })
 
 local({
@@ -104,14 +105,16 @@ local({
     w[7:8] <- 2^-527
     X <- design_matrix(matrix(x, length(x), 17L))
     g <- design_groups(X, data.frame(key))
-    ## The last two products round to zero separately.
+    ## The last two products round to zero separately, before the sum.
     tiny <- .Machine$double.xmin * .Machine$double.eps
     want <- matrix(c(0, 1, 0, 1e-165, tiny), 5L, 17L)
     rounded <- want
     rounded[5L, ] <- 0
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
-        expect_identical(unname(design_statistic(X, "sum", by = g, weights = w)), want)
+        got <- unname(design_statistic(X, "sum", by = g, weights = w))
+        expect_identical(got[-5L, ], want[-5L, ])
+        expect_true(within_contract(got[5L, ], want[5L, ], tiny, 2, under = tiny))
         expect_identical(unname(crossprod(g, w * X)), rounded)
     }
 })

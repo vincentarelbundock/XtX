@@ -47,8 +47,9 @@ name of a model or a caller gives no such guarantee.
 * Require repeatability of XtX's local arithmetic with fixed inputs,
   representation, build, hardware, numerical libraries and thread settings.
   Selecting extra outputs of the same prepared calculation must leave the
-  original outputs unchanged. Symmetric self-products must be exactly
-  symmetric.
+  original outputs unchanged. Self-products must be exactly symmetric
+  where they are finite. Cells that meet a missing or infinite value take
+  the order of the host for `X'(w * X)`, which need not be symmetric.
 * Across thread counts, kernels, representations and builds, test each
   answer for accuracy. Summation order, worker boundaries, intermediate
   layouts and last bits may change. Agreement between two implementations

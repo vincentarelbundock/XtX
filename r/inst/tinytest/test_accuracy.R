@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L)
@@ -48,8 +49,9 @@ local({
     }
 })
 
-## Only column two needs a wide retry. Column one retains the rounding
-## residual of (1+h)*(1-h), even across workers and a partial final tile.
+## The sums by level stay exact beside numeric columns, whose sums have the
+## error of BLAS, across workers and a partial final tile. The intercept is
+## one of the numeric columns with several responses.
 local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
@@ -64,9 +66,14 @@ local({
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
         result <- unname(crossprod(D, Y))
-        for (j in 1:2) expect_identical(result[, j], as.vector(crossprod(D, Y[, j])))
-        expect_identical(result[2L, 2L], 1)
-        if (isTRUE(.Machine$longdouble.digits > 53)) expect_identical(result[2L, 1L], -h * h)
+        for (j in 1:2) {
+            single <- as.vector(crossprod(D, Y[, j]))
+            expect_identical(result[3:4, j], single[3:4])
+            expect_identical(single[1L], c(-h, 1)[j])
+            want <- cbind(c(-h, -h * h), 1)[, j]
+            for (got in list(result[1:2, j], single[1:2]))
+                expect_true(within_contract(got, want, sum(abs(x * Y[, j])), n = n, largest = 1e20))
+        }
     }
 })
 
@@ -87,24 +94,29 @@ local({
         for (X in list(design_matrix(M), design_matrix(~ 0 + M, list(M = M)), D)) {
             b <- c(2^60, 1, -2^60)
             want <- if (identical(X, D)) ifelse(d$f == "b", 1, 2^60) else rep(1, n)
-            expect_identical(as.numeric(X %*% b), want)
+            mass <- drop(abs(as.matrix(X)) %*% abs(b))
+            expect_true(within_contract(as.numeric(X %*% b), want, unname(mass), 3))
             step <- design_prepare(score, X)
-            expect_identical(step(b = b, outputs = "positive")$positive, as.double(n))
-            expect_identical(step(b = b)$positive, as.double(n))
+            z <- step(b = b)
+            expect_true(within_contract(z$value, sum(want), sum(mass), 3, n, max(mass)))
+            ## Only a row without cancellation has a sign for certain.
+            expect_true(z$positive >= sum(want > 1))
+            expect_identical(step(b = b, outputs = "positive")$positive, z$positive)
         }
         X <- design_matrix(matrix(1, 1L, 3L))
         b <- c(2^60, 1, -2^60)
-        expect_identical(design_prepare(score, X)(b = b)$value, 1)
-        ## A nonzero residual can also be missing a whole unit.
+        expect_true(within_contract(design_prepare(score, X)(b = b)$value, 1, 2^61, 3))
         A <- design_matrix(matrix(1, 1L, 4L))
-        expect_identical(as.numeric(A %*% c(b, 4096)), 4097)
-        expect_identical(design_prepare(score, A)(b = c(b, 4096))$value, 4097)
+        expect_true(within_contract(as.numeric(A %*% c(b, 4096)), 4097, 2^61, 4))
+        expect_true(within_contract(design_prepare(score, A)(b = c(b, 4096))$value, 4097, 2^61, 4))
         bad <- matrix(c(1, NA_real_), 1L)
         expect_identical(design_matrix(bad) %*% c(0, 0), bad %*% c(0, 0))
         if (isTRUE(.Machine$longdouble.max.exp > .Machine$double.max.exp)) {
             top <- .Machine$double.xmax
             expect_identical(as.numeric(X %*% c(top, top, -top)), top)
-            expect_identical(as.numeric(design_matrix(matrix(.5, 1L, 2L)) %*% rep(2^-1074, 2L)), 2^-1074)
+            ## Each product can lose half of the least subnormal.
+            got <- as.numeric(design_matrix(matrix(.5, 1L, 2L)) %*% rep(2^-1074, 2L))
+            expect_true(within_contract(got, 2^-1074, 2^-1074, 2, under = 2^-1074))
         }
     }
 })
@@ -115,15 +127,17 @@ local({
     score <- function(X, w) list(g = crossprod(X, w), s = sum(w))
     check <- function(x, w, want) {
         for (X in list(design_matrix(matrix(x)), design_matrix(~ 0 + x, data.frame(x)))) {
-            expect_identical(as.numeric(crossprod(X, w)), want)
+            near <- function(got) within_contract(as.numeric(got), want, sum(abs(x * w)), n = length(x),
+                                                  under = length(x) / 2 * 2^-1074)
+            expect_true(near(crossprod(X, w)))
             step <- design_prepare(score, X, coefficients = NULL, rows = "w")
-            for (outputs in list("g", c("s", "g"))) {
-                expect_identical(as.numeric(step(w = w, outputs = outputs)$g), want)
-            }
+            g <- step(w = w, outputs = "g")$g
+            expect_true(near(g))
+            expect_identical(step(w = w, outputs = c("s", "g"))$g, g)
         }
     }
-    ## The leading product rounds to one. After cancellation its
-    ## residual is the entire answer.
+    ## The leading product rounds to one. Its residual, which is the
+    ## entire answer, is within the error of a sum of these products.
     d <- 2^-27
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)

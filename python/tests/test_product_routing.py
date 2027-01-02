@@ -5,6 +5,7 @@ import pytest
 from numpy.testing import assert_array_equal
 
 import XtX
+from _sums import assert_sums
 
 
 @pytest.fixture(autouse=True, params=[1, 4])
@@ -23,11 +24,10 @@ def test_unpaired_weight_and_completed_scales_have_different_rounding():
     y = XtX.from_array(ones)
     w = np.array([1. - e, 1.])
     scaled = w[:, None] * x
-    # (1+e)(1-e) - 1 = -e². Rounding the first entry alone gives 1.
-    expected = np.full((1, 2), -e * e)
-    assert_array_equal(scaled.T @ y, expected)
-    assert_array_equal(x.T @ (w[:, None] * y), expected)
-    assert_array_equal(x.crossprod(y, weights=w), expected)
+    # (1+e)(1-e) - 1 = -e². Rounding the first entry alone gives 0. A
+    # weight is a third factor, whose product may round or not.
+    for got in (scaled.T @ y, x.T @ (w[:, None] * y), x.crossprod(y, weights=w)):
+        assert_sums(got, np.asarray(x), ones, w)
     assert_array_equal(scaled.T @ ones, [[0., 0.]])
     assert_array_equal(scaled.T @ ones[:, 0], [0.])
     assert_array_equal(scaled.crossprod(y, weights=np.ones(2)), [[0., 0.]])
@@ -70,7 +70,7 @@ def test_selected_group_order_empty_and_omitted_rows():
     assert x.crossprod(by=by, groups=np.empty(0, dtype=int)).shape == (0, 2, 2)
 
 
-def test_multiple_responses_with_bounded_conversion_and_exact_cancellation(monkeypatch):
+def test_multiple_responses_with_bounded_conversion_and_cancellation(monkeypatch):
     from XtX import _core
 
     monkeypatch.setattr(_core, "block_rows", lambda n: 2)
@@ -78,10 +78,15 @@ def test_multiple_responses_with_bounded_conversion_and_exact_cancellation(monke
                   [-2.**60, 1., 6., 7., 0.]])
     d = XtX.Design(dense=x)  # keep the borrowed C layout
     response = np.column_stack([np.ones(3), [1., -1., 1.]])
-    expected = np.array([[1., -1.], [6., 0.], [11., 3.], [7., 11.], [0., 2.]])
-    assert_array_equal(d.T @ response, expected)
+    got = d.T @ response
+    assert_sums(got, x, response)
+    # No rounding in the columns of small integers.
+    expected = np.array([[6., 0.], [11., 3.], [7., 11.], [0., 2.]])
+    assert_array_equal(got[1:], expected)
     cols = [2, 4, 0, 0]
-    assert_array_equal(d[:, cols].T @ response, expected[cols])
+    selected = d[:, cols].T @ response
+    assert_sums(selected, x[:, cols], response)
+    assert_array_equal(selected[:2], expected[[1, 3]])
 
 
 def test_overflowing_gram_preserves_repaired_cells_and_selected_score():
@@ -89,18 +94,20 @@ def test_overflowing_gram_preserves_repaired_cells_and_selected_score():
         return dict(score=X.T @ u, gram=X.T @ (w[:, None] * X))
 
     # Disjoint columns isolate overflow, cancellation, and underflow.
-    # Each last-column pair and triple is half a quantum. The rounded
-    # leaves and their corrections are zero, but the exact sum is q.
+    # Each last-column product is half a quantum or less, and can be lost.
     q = 2.**-1074
-    X = XtX.from_array(np.array([[2., 0., 0.], [0., 1., 0.], [0., 1., 0.],
-                                 [0., 1., 0.], [0., 0., .5], [0., 0., .5]], order="F"))
+    A = np.array([[2., 0., 0.], [0., 1., 0.], [0., 1., 0.],
+                  [0., 1., 0.], [0., 0., .5], [0., 0., .5]], order="F")
+    X = XtX.from_array(A)
     u = np.array([.5, 2.**100, 1., -2.**100, q, q])
     w = np.array([np.finfo(float).max, 2.**100, 1., -2.**100, 2*q, 2*q])
-    assert_array_equal(X.T @ (w[:, None] * X), np.diag([np.inf, 1., q]))
-    assert_array_equal(X.T @ u, [1., 1., q])
+    gram = X.T @ (w[:, None] * X)
+    assert gram[0, 0] == np.inf
+    assert_sums(gram, A, A, w)
+    assert_sums(X.T @ u, A, u)
     step = XtX.design_prepare(products, X, rows=("u", "w"), coefficients=None)
     before = step(u=u, w=w, outputs="score")["score"]
-    assert_array_equal(before, [1., 1., q])
+    assert_sums(before, A, u)
     for requested in ("gram", ("score", "gram"), ("gram", "score")):
         with pytest.raises(ValueError, match="non-finite|overflow"):
             step(u=u, w=w, outputs=requested)
@@ -108,7 +115,7 @@ def test_overflowing_gram_preserves_repaired_cells_and_selected_score():
     safe = w.copy()
     safe[0] = .25
     both = step(u=u, w=safe)
-    assert_array_equal(both["gram"], np.diag([1., 1., q]))
+    assert_sums(both["gram"], A, A, safe)
     assert both["score"].tobytes() == before.tobytes()
 
 

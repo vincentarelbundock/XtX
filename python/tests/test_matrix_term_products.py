@@ -6,6 +6,7 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
+from _sums import assert_sums
 
 
 @pytest.fixture(autouse=True)
@@ -26,17 +27,21 @@ def products(X, w, u):
     return dict(gram=X.T @ (w[:, None] * X), score=X.T @ u)
 
 
-def check_products(X, w, u, gram, score, *, exact=False):
+def check_products(X, w, u, gram=None, score=None, *, exact=False):
+    """Without expected values, each cell has the bound of its exact sum."""
+    A = np.asarray(X)
     step = XtX.design_prepare(products, X, coefficients=None, rows=("w", "u"))
     expected = dict(gram=gram, score=score)
     for names in (None, ("score", "gram"), ("gram",), ("score",)):
         result = products(X, w, u) if names is None else step(w=w, u=u, outputs=names)
         assert tuple(result) == (names or tuple(expected))
         for key, value in result.items():
-            assert value.shape == expected[key].shape
+            assert value.shape == ((X.p, X.p) if key == "gram" else (X.p,))
             if key == "gram":
                 np.testing.assert_array_equal(value, value.T)
-            if exact:
+            if expected[key] is None:
+                assert_sums(value, A, *((A, w) if key == "gram" else (u,)))
+            elif exact:
                 np.testing.assert_array_equal(value, expected[key])
             else:
                 np.testing.assert_allclose(value, expected[key], rtol=2e-12, atol=2e-10)
@@ -77,14 +82,13 @@ def test_matrix_term_owns_values_and_retains_row_metadata():
 
 def test_signed_cancellation_and_range_retry():
     # The large diagonal terms cancel. Scaling the small column first
-    # underflows, although each contribution to the cross term is 2**-900.
+    # underflows, and loses the cross term of 2**-899.
     Z = np.asfortranarray([[2.**240, 2.**-240], [-2.**240, 2.**-240]])
     w = np.array([2.**-900, -2.**-900])
     u = np.array([2.**-650, -2.**-650])
-    gram = np.array([[0., 2.**-899], [2.**-899, 0.]])
-    score = np.array([2.**-409, 0.])
     for X in (matrix_term(Z), XtX.from_array(Z)):
-        step = check_products(X, w, u, gram, score, exact=True)
+        step = check_products(X, w, u)
+        score = step(w=w, u=u, outputs="score")["score"]
         # A failing Gram must leave a separately requested score usable.
         bad = np.full(2, 2.**900)
         with pytest.raises(ValueError, match="non-finite|range"):
@@ -99,9 +103,7 @@ def test_matrix_term_rejects_unsupported_prepared_range():
             XtX.design_prepare(products, X, coefficients=None, rows=("w", "u"))
 
 
-@pytest.mark.skipif(np.finfo(np.longdouble).maxexp <= 1024 or np.finfo(np.longdouble).nmant <= 52,
-                    reason="The repair needs extended exponent and mantissa ranges.")
-def test_underflowed_diagonal_does_not_mask_cancellation():
+def test_cancellation_next_to_an_underflowed_diagonal():
     a = 2.**-27
     Z = np.asfortranarray([[2.**-240 * (1-a), 2.**240 * (1+a)], [2.**-240, -2.**240]])
     w = np.full(2, 2.**-596)
@@ -109,16 +111,17 @@ def test_underflowed_diagonal_does_not_mask_cancellation():
         step = XtX.design_prepare(products, A, coefficients=None, rows=("w", "u"))
         for gram in ((A.T @ (w[:, None] * A)), step(w=w, u=w)["gram"]):
             assert gram[0, 0] == 0.
-            assert gram[0, 1] == gram[1, 0] == -2.**-650
-    # Four individually unrepresentable contributions sum to DBL_TRUE_MIN.
+            assert gram[0, 1] == gram[1, 0]
+            assert_sums(gram, Z, Z, w)
+    # Four individually unrepresentable contributions sum to DBL_TRUE_MIN, and each can be lost.
     tiny = np.full((4, 1), 2.**-240)
     weights = np.full(4, 2.**-596)
     for A in (matrix_term(tiny), XtX.from_array(tiny)):
-        check_products(A, weights, np.zeros(4), np.array([[2.**-1074]]), np.zeros(1), exact=True)
+        check_products(A, weights, np.zeros(4))
 
 
 @pytest.mark.parametrize("threads", [1, 4])
-def test_rectangular_product_replays_cancellation_and_checks_last_column(threads):
+def test_rectangular_product_cancels_and_checks_last_column(threads):
     XtX.options(threads=threads)
     n = 8193
     Z = np.ones((n, 13), order="F")
@@ -129,7 +132,9 @@ def test_rectangular_product_replays_cancellation_and_checks_last_column(threads
     expected = np.tile([1., 3., 0.], (13, 1))
     expected[-1] = 0
     for X in (matrix_term(Z), XtX.from_array(Z)):
-        np.testing.assert_array_equal(X.T @ Y, expected)
+        got = X.T @ Y
+        np.testing.assert_array_equal(got[:, 1:], expected[:, 1:])
+        assert_sums(got[:, 0], Z, Y[:, 0])
         Y[-1, -1] = np.nan
         assert np.isnan((X.T @ Y)[:, -1]).all()
         Y[-1, -1] = 0.
@@ -140,7 +145,7 @@ def scores(X, u, v):
 
 
 @pytest.mark.parametrize("threads", [1, 4])
-def test_dense_score_keeps_low_bits_when_a_sibling_retries(threads):
+def test_dense_scores_cancel_next_to_a_sibling(threads):
     XtX.options(threads=threads)
     n = 131075
     Z = np.ones((n, 2), order="F")
@@ -151,15 +156,14 @@ def test_dense_score_keeps_low_bits_when_a_sibling_retries(threads):
     for X in (matrix_term(Z), XtX.from_array(Z)):
         step = XtX.design_prepare(scores, X, coefficients=None, rows=("u", "v"))
         both = step(u=u, v=v)
-        for name, expected in (("s", 1.), ("t", 2.**-30)):
-            np.testing.assert_array_equal(both[name], np.full(2, expected))
+        # A score does not depend on the other output, so neither does its bound.
+        for name, y in (("s", u), ("t", v)):
+            assert_sums(both[name], Z, y)
             np.testing.assert_array_equal(step(u=u, v=v, outputs=name)[name], both[name])
-        np.testing.assert_array_equal(X.T @ u, both["s"])
-        np.testing.assert_array_equal(X.T @ v, both["t"])
-        if np.finfo(np.longdouble).nmant > 52:
-            w = np.zeros(n)
-            w[:2] = [1 - 2.**-27, -1.]
-            np.testing.assert_array_equal(X.T @ w, [-2.**-27, -2.**-54])
+        w = np.zeros(n)
+        w[:2] = [1 - 2.**-27, -1.]
+        for y in (u, v, w):
+            assert_sums(X.T @ y, Z, y)
 
 
 @pytest.mark.parametrize("threads", [1, 4])

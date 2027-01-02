@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L)
@@ -52,20 +53,21 @@ local({
                  unname(crossprod(missing, c(0, 1, 1))))
 
     ## Every column has exact sum one regardless of the row order.
-    ## A BLAS reference can lose it. Require the same exact unit from
-    ## both orientations, including the short final row panel.
+    ## Both orientations lose the unit within the error of their class,
+    ## including the short final row panel.
     set.seed(16)
     A <- matrix(0, 133L, 8193L)
     for (j in seq_len(ncol(A))) A[sample(nrow(A), 3L), j] <- c(2^54, -2^54, 1)
     ones <- rep(1, nrow(A))
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
-        expect_identical(as.vector(crossprod(design_matrix(A), ones)), rep(1, ncol(A)))
+        mass <- 2^55 + 1
+        expect_true(within_contract(as.vector(crossprod(design_matrix(A), ones)), rep(1, ncol(A)), mass, n = nrow(A)))
         Y <- cbind(positive = ones, negative = -ones)
         target <- matrix(rep(c(1, -1), each = ncol(A)), ncol = 2L)
-        expect_identical(unname(crossprod(design_matrix(A), Y)), target)
-        expect_identical(unname(crossprod(design_matrix(A), design_matrix(Y))), target)
-        expect_identical(design_matrix(t(A)) %*% ones, matrix(1, ncol(A)))
+        expect_true(within_contract(unname(crossprod(design_matrix(A), Y)), target, mass, n = nrow(A)))
+        expect_true(within_contract(unname(crossprod(design_matrix(A), design_matrix(Y))), target, mass, n = nrow(A)))
+        expect_true(within_contract(design_matrix(t(A)) %*% ones, matrix(1, ncol(A)), mass, nrow(A)))
     }
 
     ## Respect an explicitly chosen accumulation order under cancellation.

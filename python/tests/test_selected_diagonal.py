@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from _sums import assert_diagonal
 
 import XtX
 from XtX import _core
@@ -46,12 +47,15 @@ def test_selected_diagonal_keeps_order_without_expanding_the_parent(monkeypatch)
         original(5, _jspec(X, keep), None, None, 1, 1)
 
 
-def test_selected_gram_diagonal_residual_and_range():
+def test_selected_gram_diagonal_cancellation_and_range():
     e = np.finfo(float).eps
     X = XtX.from_array([[np.nan, 3., 1.], [np.inf, 1., 0.]])
     w = np.array([1. + e, -(9. + 8. * e)])
     # 9 * (1 + e) - (9 + 8e) leaves precisely one epsilon.
-    np.testing.assert_array_equal(XtX.gram_diagonal(X[:, [1, 2, 1, 1]], weights=w), [e, 1. + e, e, e])
+    cols = [1, 2, 1, 1]
+    got = XtX.gram_diagonal(X[:, cols], weights=w)
+    assert_diagonal(got, np.asarray(X)[:, cols], w)
+    assert got[1] == 1. + e
     X = XtX.from_array(np.diag([1e-200, 1e200]))
     got = XtX.gram_diagonal(X[:, [1, 0, 1]], weights=[1e100, 1e-100])
     np.testing.assert_allclose(got, [1e300, 1e-300, 1e300], rtol=1e-15, atol=0.)

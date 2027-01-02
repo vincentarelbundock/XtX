@@ -6,6 +6,7 @@ import pytest
 
 import XtX
 from _frames import design_matrix
+from _sums import assert_sums
 from XtX import _core
 
 
@@ -127,7 +128,7 @@ def test_extreme_values_anywhere_in_a_long_variable(row):
         same(XtX.gram_diagonal(D, weights=w), np.diag(want))
 
 
-# exceptional_entry(): w x alone is too small for a double, w x z is not
+# w z alone is too small for a double, w x z is not: the loss is bounded, and the two halves agree
 @pytest.mark.parametrize("formula", ["~ 0 + x + z", "~ 0 + z + x"])
 def test_weighted_product_of_tiny_and_large_columns(formula):
     d = pd.DataFrame({"x": [1e250, 1.0], "z": [1e-250, 1.0]})
@@ -135,7 +136,8 @@ def test_weighted_product_of_tiny_and_large_columns(formula):
     w = np.array([1e-90, 0.0])
     i, j = list(D.columns).index("x"), list(D.columns).index("z")
     for G in (D.crossprod(weights=w), D[:, [0, 1]].crossprod(weights=w)):
-        np.testing.assert_allclose([G[i, j], G[j, i]], 1e-90)
+        assert G[i, j] == G[j, i]
+        assert_sums(G[i, j], d["x"], d["z"], w)
 
 
 # a cell where a variable is all but constant: gram_operator() has no accurate factor, and uses the diagonal

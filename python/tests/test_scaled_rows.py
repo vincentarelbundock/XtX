@@ -5,6 +5,7 @@ import pandas as pd
 import XtX
 from XtX import quadratic_diagonal
 from XtX import _rows
+from _sums import assert_diagonal, assert_sums
 
 
 def test_scaled_sparse_quad(monkeypatch):
@@ -33,20 +34,21 @@ def test_row_kernels_apply_scales():
     np.testing.assert_array_equal(_rows.finite(design * [1., np.nan, 2.]), [True, False, True])
 
 
-def test_outer_scale_preserves_the_same_gram_residual_within_a_group():
+def test_outer_scale_cancels_within_the_bound_of_its_gram_matrix():
     zero = XtX.from_array(np.zeros((2, 1)))
     J = np.array([3., 1.]) * (XtX.from_array(np.ones((2, 1))) - zero)
     e = np.finfo(float).eps
     w = np.array([1 + e, -(9 + 8 * e)])
-    # The exact sum is 9 * (1 + e) - (9 + 8e). Precomputing s² * w gives
-    # zero, while (w * s) * s gives 8e. Both discard part of the input.
-    np.testing.assert_array_equal(J.crossprod(weights=w), [[e]])
-    np.testing.assert_array_equal(J.crossprod(weights=w, by=[1, 1]), [[[e]]])
-    np.testing.assert_array_equal(XtX.gram_diagonal(J, weights=w), [e])
+    # The exact sum is 9 * (1 + e) - (9 + 8e) = e. Precomputing s² * w gives
+    # zero, while (w * s) * s gives 8e. Both are within the bound.
+    A = np.array([3., 1.])
+    assert_sums(J.crossprod(weights=w), A, A, w)
+    assert_sums(J.crossprod(weights=w, by=[1, 1]), A, A, w)
+    assert_diagonal(XtX.gram_diagonal(J, weights=w), A[:, None], w)
     # With only one outer scale, it is the weight in a three-factor product.
     X = XtX.from_array(np.array([[3.], [1.]])) - zero
-    np.testing.assert_array_equal(X.T @ (w * X), [[e]])
-    np.testing.assert_array_equal((w * X).T @ X, [[e]])
+    assert_sums(X.T @ (w * X), A, A, w)
+    assert_sums((w * X).T @ X, A, A, w)
 
 
 def test_transpose_weights_multiply_resolved_rows():

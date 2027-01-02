@@ -1,10 +1,11 @@
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(matprod = "default", xtx.threads = 1L)
     on.exit(options(old))
-    ## A short final panel cancels all but a product residual from the
-    ## first panel. The interior has an exact integer reference.
+    ## A short final panel cancels the first panel up to the rounding of
+    ## a product. The interior has an exact integer reference.
     n <- 1051L
     h <- 2^-27
     for (p in c(255L, 257L)) {
@@ -20,7 +21,7 @@ local({
             got <- unname(crossprod(D))
             expect_identical(got, t(got))
             expect_identical(got[-c(1L, p), -c(1L, p)], ref)
-            expect_identical(got[1L, p], -h^2)
+            expect_true(within_contract(got[1L, p], -h^2, 2, n = n, largest = max(X^2)))
         }
     }
 })

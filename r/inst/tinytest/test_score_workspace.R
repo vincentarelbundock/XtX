@@ -1,4 +1,5 @@
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, xtx.structured = TRUE, xtx.implicit_contrasts = TRUE,
@@ -19,7 +20,10 @@ local({
     check <- function(D, M) {
         j <- if (ncol(M) == 4L) c(4L, keep) else keep
         scores <- function(X) {
-            expect_identical(crossprod(X[, j], w), base::crossprod(M[, j], residual))
+            ## Only the numeric column by itself has the error of a dot product.
+            A <- M[, j]
+            expect_true(within_contract(crossprod(X[, j], w), base::crossprod(A, residual),
+                                        base::crossprod(abs(A), abs(w)), ifelse(colnames(A) == "x", 520, 0)))
             ## The omitted third level overflows. Its value must not
             ## affect either occurrence of a requested level.
             A <- M[, keep]

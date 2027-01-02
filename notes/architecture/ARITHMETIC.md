@@ -20,8 +20,8 @@ of rows. Row expressions, interactions and row scales were rounded before.
 | Projection `X b`, quadratic form `x'Vx` | `c u M`, with `c` the additions of a row | predictions and their variances |
 
 The first four have a second-order error as well, below `16 n³ u² m`, where `m` is
-the largest term of the whole pass. It concerns all cells of the pass and not only
-the one that holds this term. For `n = 10⁶` this is `2 × 10⁻¹³ m` if all roundings
+the largest term of the whole pass, including reference levels and excluded rows.
+It concerns all cells of the pass and not only the one that holds this term. For `n = 10⁶` this is `2 × 10⁻¹³ m` if all roundings
 have the same sign, and some `10⁻²⁰ m` if their signs are random.
 
 - `2⁶⁰, 1, −2⁶⁰` adds up to 1 for a level, a group or a column sum.
@@ -29,14 +29,16 @@ have the same sign, and some `10⁻²⁰ m` if their signs are random.
 - The same weights times a numeric column need not give 1, as with BLAS.
 - A 0/1 column given as a number is numeric. An intercept inside a block of
   numeric columns is one of them.
-- These bounds do not grow with `n`, as those of one long sum do. They are
-  absolute for a cell: a sum that cancels has few correct digits.
+- A level is an entry of 0, 1 or −1. Any other contrast is numeric.
+- The first-order bounds do not grow with `n`, as those of one long sum do. They
+  are absolute for a cell: a sum that cancels has few correct digits.
 
 **Overflow.** A cell whose exact sum is a binary64 number is finite, even if it
 overflows on the way. **Underflow** is gradual: each partial product that is
 subnormal loses at most half a unit of 2⁻¹⁰⁷⁴, times the factors that follow it.
 Sums by level, and sums of one row at a time, do not lose `w x y` when only
-`x y` underflows. BLAS multiplies `w` and `y` first.
+`x y` underflows. BLAS multiplies `w` and `y` first, and a quadratic form the entries
+of `x` by those of `V` in any order.
 
 **Missing and infinite values, implicit zeros and symmetry** are in the
 [operation contracts](CONTRACTS.md).
@@ -76,11 +78,11 @@ has an exact sum for that row alone.
 
 ## Assumptions about BLAS
 
-Each entry of a product has the error of some order of its `m` multiplications and
-additions. Strassen-like algorithms do not have this property. A product
-of finite operands can skip zeros, and one of other operands cannot be trusted to
-spread NaN. So dense projections check their operands first. A transposed product with a
-value that is not finite always shows in its own row or diagonal.
+Each entry of a product has the error of some order of its multiplications and
+additions. Strassen-like algorithms do not have this property. BLAS may skip a zero
+that must meet a value that is not finite. A column with such a value shows on the
+diagonal of `X'X`. A product of two designs has no such diagonal, so its operands are
+checked unless the design already was. Weights are always checked. All cells of such a column are then computed again.
 
 ## Host arithmetic
 

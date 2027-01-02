@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
@@ -55,8 +56,8 @@ local({
         expect_identical(crossprod(g, D[, c(2, 1, 2)]), want[, c(2, 1, 2)])
     }
 
-    ## A dot product retains the residual of (1 + e) * (1 - e).
-    ## Explicit scaling rounds this entry to one before summation.
+    ## Both a dot product and explicit scaling round (1 + e) * (1 - e) to
+    ## one. Its residual is within the two roundings of a term.
     e <- 2^-27
     w <- c(1 - e, 1, 1, 1, 1)
     key <- c(20L, 20L, 10L, 10L, 10L)
@@ -69,20 +70,23 @@ local({
     avg <- total / c(2 - e, 0, 3)
     j <- c(3L, 1L, 2L, 1L)
     for (D in list(M, design_matrix(M))) {
-        expect_identical(design_statistic(D, by = g, weights = w), total)
-        expect_identical(crossprod(w * g, D), total)
+        mass <- array(0, dim(total))
+        mass[1L, 1L] <- 2
+        near <- function(got, want, mass) within_contract(got, want, mass, 2)
+        expect_true(near(design_statistic(D, by = g, weights = w), total, mass))
+        expect_true(near(crossprod(w * g, D), total, mass))
         expect_identical(crossprod(g, w * D), scaled)
-        expect_identical(design_statistic((D * 2)[, j], by = g, weights = w), 2 * total[, j])
+        expect_true(near(design_statistic((D * 2)[, j], by = g, weights = w), 2 * total[, j], 2 * mass[, j]))
         got <- design_statistic(D, "mean", by = g, weights = w)
-        expect_identical(got, avg)
+        expect_true(near(got, avg, mass))
         expect_identical(is.nan(got), is.nan(avg))
-        expect_identical(design_statistic(D, "mean", by = key, weights = w), avg[c(3L, 1L), ])
+        expect_true(near(design_statistic(D, "mean", by = key, weights = w), avg[c(3L, 1L), ], mass[c(3L, 1L), ]))
     }
     x <- M[1:2, 1L]
     w <- w[1:2]
     X <- design_matrix(~ 0 + x, data.frame(x))
     for (D in list(x, matrix(x), X, X * 1)) {
-        expect_identical(as.vector(design_statistic(D, weights = w)), -2^-54)
+        expect_true(within_contract(as.vector(design_statistic(D, weights = w)), -2^-54, 2, n = 2))
         expect_identical(as.vector(design_statistic(D * w)), 0)
     }
     W <- Matrix::sparseMatrix(i = 1:2, j = c(1L, 1L), x = w)
@@ -180,6 +184,8 @@ local({
     expect_identical(as.vector(design_statistic(B[, 1L], "mean", by = g)), unname(ref[, 1L]))
 
     Z <- design_matrix(rbind(c(m, m, m), x, c(-m, -m, -m)))
-    expect_identical(unname(rowMeans(Z)), c(m, 1/3, -m))
-    expect_identical(unname(rowMeans(Z[, c(3L, 1L, 2L)])), c(m, 1/3, -m))
+    for (got in list(rowMeans(Z), rowMeans(Z[, c(3L, 1L, 2L)]))) {
+        expect_identical(unname(got)[-2L], c(m, -m))
+        expect_true(within_contract(unname(got)[2L], 1/3, 2 * a / 3, 3))
+    }
 })

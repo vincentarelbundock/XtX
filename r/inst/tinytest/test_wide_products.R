@@ -1,6 +1,7 @@
 ## Few rows and many columns: threads share the columns of one result.
 ## Taller designs share the rows. Both agree with base R.
 library(XtX)
+source("helpers.R")
 library(tinytest)
 old <- options(xtx.threads = 1L)
 close_to <- function(a, b, X, Y = X, w = 1) {
@@ -88,13 +89,15 @@ for (key in c("f", "g")) {
     expect_identical(unname(crossprod(B, round(9 * u[o]))[-(2:3), ]), unname(crossprod(M, round(9 * u))[-(2:3), ]))
 }
 
-## A score near zero leaves the light sums for careful ones. It is the exact
-## sum: the same after an exchange of rows, and one from a large cancellation.
+## A score near zero has the error of its terms, also after an exchange of
+## rows (each of the two scores), and with a large cancellation.
 X <- matrix(rnorm(4000L * 3L), 4000L)
 u <- qr.resid(qr(X), rnorm(4000L))
 o <- sample.int(4000L)
-expect_equal(crossprod(design_matrix(X), u), crossprod(design_matrix(X[o, ]), u[o]), tolerance = 1e-7)
-expect_equal(drop(crossprod(design_matrix(cbind(c(2^60, rep(0, 97), 1, -2^60), 1)), rep(1, 100)))[[1L]], 1)
+expect_true(within_contract(crossprod(design_matrix(X), u), crossprod(design_matrix(X[o, ]), u[o]),
+                            crossprod(abs(X), abs(u)), 2 * 520, n = 2 * 4000, largest = max(abs(X * u))))
+got <- drop(crossprod(design_matrix(cbind(c(2^60, rep(0, 97), 1, -2^60), 1)), rep(1, 100)))
+expect_true(within_contract(unname(got), c(1, 100), c(2^61 + 1, 100), n = 100))
 
 ## Many groups: each column has its own table of sums.
 n <- 30000L

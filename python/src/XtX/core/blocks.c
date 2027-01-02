@@ -44,9 +44,6 @@ enum { WIDTH = 4 };
 typedef double vec __attribute__((vector_size(8*WIDTH)));
 typedef int64_t bits __attribute__((vector_size(8*WIDTH)));
 /* From local copies, which the compiler turns into one instruction. */
-#define FUSED(out,a,b,c) do { vec a_ = (a), b_ = (b), c_ = (c); \
-    for (int i_ = 0; i_ < WIDTH; i_++) c_[i_] = fma(a_[i_],b_[i_],c_[i_]); \
-    (out) = c_; } while (0)
 #define LARGER(out,a,b) do { vec a_ = (a), b_ = (b); \
     for (int i_ = 0; i_ < WIDTH; i_++) b_[i_] = a_[i_] > b_[i_] ? a_[i_] : b_[i_]; \
     (out) = b_; } while (0)
@@ -70,7 +67,6 @@ typedef int64_t bits __attribute__((vector_size(8*WIDTH)));
 enum { WIDTH = 1 };
 typedef double vec;
 typedef int64_t bits;
-#define FUSED(out,a,b,c) ((out) = fma(a,b,c))
 #define LARGER(out,a,b) ((out) = (a) > (b) ? (a) : (b))
 #define SMALL_SIZE(out,a) ((out) = (a) == 0 ? -INFINITY : -fabs(a))
 #define SIZE(out,a) ((out) = fabs(a))

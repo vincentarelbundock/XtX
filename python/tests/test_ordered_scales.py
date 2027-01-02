@@ -5,6 +5,7 @@ from numpy.testing import assert_array_equal as same
 import pytest
 
 import XtX
+from _sums import assert_sums
 
 
 @pytest.fixture(autouse=True)
@@ -36,24 +37,23 @@ def check_rows(D, A):
     assert XtX.design_finite(D)
 
 
-def check_weighted(D, A, w, key, *, pairs=False):
-    def expected(mask):
+def check_weighted(D, A, w, key, *, cancels=False):
+    def check(got, mask):
         rows = A[mask]
-        if pairs:
-            # Consecutive rows are 3v and v. Their exact signed contribution
-            # is (9 * (1 + eps) - (9 + 8 * eps)) vv' = eps vv'.
-            v = rows[1::2]
-            return np.finfo(float).eps * (v.T @ v)
-        return rows.T @ (w[mask, None] * rows)
+        if cancels:
+            assert_sums(got, rows, rows, w[mask])
+        else:
+            same(got, rows.T @ (w[mask, None] * rows))
 
     gram = D.crossprod(weights=w)
     same(gram, D.T @ (w[:, None] * D))
     same(gram, gram.T)
-    same(gram, expected(slice(None)))
+    check(gram, slice(None))
     grouped = D.crossprod(weights=w, by=key)
     same(grouped, D.crossprod(w * D, by=key))
     same(grouped, grouped.swapaxes(1, 2))
-    same(grouped, np.stack([expected(key == k) for k in np.unique(key)]))
+    for got, k in zip(grouped, np.unique(key), strict=True):
+        check(got, key == k)
 
 
 @pytest.mark.parametrize("s", [2.**600, 2.**-600])
@@ -86,6 +86,7 @@ def test_signed_weight_is_outside_the_existing_row_scales():
     big, eps = 2.**600, np.finfo(float).eps
     A, inputs = designs(np.full(6, big))
     s = big * np.tile([3., 1.], 3)
+    # Consecutive rows are 3v and v. They add (9 * (1 + eps) - (9 + 8 * eps)) vv' = eps vv'.
     w = np.tile([1 + eps, -(9 + 8 * eps)], 3)
     key = np.repeat([1, 2, 1], 2)
     rows = [4, 5, 0, 1, 4, 5, 2, 3]
@@ -93,8 +94,8 @@ def test_signed_weight_is_outside_the_existing_row_scales():
     ref = ((A * (1 / big)) * (1 / big)) * s[:, None]
     for D in inputs:
         X = ((D * (1 / big)) * (1 / big)) * s
-        check_weighted(X, ref, w, key, pairs=True)
-        check_weighted(X[rows][:, cols], ref[rows][:, cols], w[rows], key[rows], pairs=True)
+        check_weighted(X, ref, w, key, cancels=True)
+        check_weighted(X[rows][:, cols], ref[rows][:, cols], w[rows], key[rows], cancels=True)
 
 
 def test_outer_scales_follow_cancellation_and_selection():
@@ -137,7 +138,7 @@ def test_explicit_weight_does_not_depend_on_shared_scale_memory():
         X = s * D
         for Y in (X, s.copy() * D):
             G = X.crossprod(Y, weights=w)
-            same(G, [[2.**601, 2.**-599], [2.**-599, 0.]])
+            assert_sums(G, M, M, w)
             same(X.T @ (w[:, None] * Y), G)
             same((w[:, None] * X).T @ Y, G)
 

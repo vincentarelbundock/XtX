@@ -1,4 +1,5 @@
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, matprod = "default", contrasts = c("contr.treatment", "contr.poly"))
@@ -46,9 +47,9 @@ local({
     for (X in list(design_matrix(cbind(one = 1, z)), design_matrix(form, frame))) {
         L <- X[, 2L]
         R <- X[, 1L]
-        expect_identical(as.vector(crossprod(w * L, R)), -eps^2)
-        expect_identical(as.vector(crossprod(L, R, weights = w)), -eps^2)
-        expect_identical(as.vector(crossprod(1 * L, (2 * R) * w)), -2 * eps^2)
+        expect_true(within_contract(as.vector(crossprod(w * L, R)), -eps^2, 2, n = 2))
+        expect_true(within_contract(as.vector(crossprod(L, R, weights = w)), -eps^2, 2, n = 2))
+        expect_true(within_contract(as.vector(crossprod(1 * L, (2 * R) * w)), -2 * eps^2, 4, n = 2))
         expect_identical(as.vector(crossprod(w * L, 1 * R)), 0)
         expect_identical(as.vector(crossprod(w * L, R, weights = c(1, 1))), 0)
         expect_identical(as.vector(crossprod(w * L, matrix(1, 2, 2))), c(0, 0))
@@ -91,8 +92,8 @@ local({
         list(score = crossprod(X, u), gram = crossprod(X, X * w))
     }
     ## Disjoint columns isolate overflow, cancellation, and underflow.
-    ## Each last-column pair and triple is half a quantum. The rounded
-    ## leaves and their corrections are zero, but the exact sum is q.
+    ## Each last-column pair and triple is half a quantum, which the
+    ## product can lose. The exact sum is q.
     q <- 2^-1074
     X <- design_matrix(cbind(c(2, 0, 0, 0, 0, 0), c(0, 1, 1, 1, 0, 0),
                              c(0, 0, 0, 0, .5, .5)))
@@ -100,18 +101,22 @@ local({
     w <- c(.Machine$double.xmax, 2^100, 1, -2^100, 2*q, 2*q)
     safe <- replace(w, 1L, .25)
     step <- design_prepare(products, X, rows = c("u", "w"), coefficients = NULL)
+    near_gram <- function(G, top, mass) {
+        within_contract(unname(G), diag(c(top, 1, q)), diag(c(mass, 2^101, q)), under = diag(c(0, 0, q)))
+    }
+    near_score <- function(s) within_contract(as.vector(s), c(1, 1, q), c(1, 2^101, q), under = c(0, 0, q))
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
-        expect_identical(unname(crossprod(X, X * w)), diag(c(Inf, 1, q)))
-        expect_identical(as.vector(crossprod(X, u)), c(1, 1, q))
+        expect_true(near_gram(crossprod(X, X * w), Inf, Inf))
+        expect_true(near_score(crossprod(X, u)))
         before <- step(u = u, w = w, outputs = "score")
-        expect_identical(as.vector(before$score), c(1, 1, q))
+        expect_true(near_score(before$score))
         for (requested in list("gram", c("score", "gram"), c("gram", "score"))) {
             expect_error(step(u = u, w = w, outputs = requested), "non-finite|overflow")
             expect_true(identical(step(u = u, w = w, outputs = "score"), before, num.eq = FALSE))
         }
         both <- step(u = u, w = safe)
-        expect_identical(unname(both$gram), diag(c(1, 1, q)))
+        expect_true(near_gram(both$gram, 1, 1))
         expect_true(identical(both$score, before$score, num.eq = FALSE))
     }
 })

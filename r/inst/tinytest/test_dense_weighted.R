@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L)
@@ -41,7 +42,8 @@ local({
         for (G in compare(A, list(c(2, 1)))) expect_identical(G[1, 2], 1)
     }
 
-    ## Opposite rows cancel exactly, leaving only the middle row.
+    ## Opposite rows cancel exactly, leaving only the middle row, up to
+    ## the error of a sum with these terms.
     ## Exercise a finite, overflowing and underflowing absolute square
     ## sum, plus a column that is zero on the weight support.
     M <- rbind(c(1, 2^100, 0, 0), c(2, 3, 2^-300, 0),
@@ -54,7 +56,7 @@ local({
                    c(0, -2^-474, 0, 0))) {
         expected <- w[2] * outer(M[2, ], M[2, ])
         for (G in list(crossprod(X, X * w), step(w = w)$G)) {
-            expect_identical(unname(G), expected)
+            expect_true(within_contract(unname(G), expected, crossprod(abs(M), abs(M * w))))
         }
     }
 
@@ -64,8 +66,9 @@ local({
     X <- design_matrix(~ x * z, d)
     w <- numeric(nrow(d))
     w[c(1L, 2L, nrow(d))] <- c(2^80, 1, -2^80)
-    row <- as.matrix(X)[2, ]
-    expect_identical(unname(crossprod(X, X * w)), unname(outer(row, row)))
+    M <- unname(as.matrix(X))
+    expect_true(within_contract(unname(crossprod(X, X * w)), outer(M[2, ], M[2, ]),
+                                crossprod(abs(M), abs(M * w)), n = nrow(M)))
 
     ## Small representable weights must survive the range checks.
     B <- cbind(c(1, 3), c(-2, 4))
@@ -96,9 +99,12 @@ local({
     for (k in c(-1, 1)) {
         X <- design_matrix(matrix(2^c(-350 * k, 350 * k), 1L))
         w <- -2^(1000 * k)
+        ## With k = -1, w times the small column is zero. The large column
+        ## would have multiplied this loss of half the least subnormal.
+        under <- if (k < 0) 2^(350 - 1075) else 0
         for (G in list(crossprod(X, X * w), crossprod(X, weights = w))) {
-            expect_identical(G[1, 2], w)
-            expect_identical(G[2, 1], w)
+            expect_identical(G, t(G))
+            expect_true(within_contract(G[1, 2], w, abs(w), n = 1, under = under))
         }
     }
     ## The scaled second column overflows, but the off-diagonal terms
@@ -149,7 +155,10 @@ local({
         options(old)
     })
     ## Identical endpoint rows have opposite weights. The only surviving
-    ## contribution lies near a worker boundary.
+    ## contribution lies near a worker boundary. It is below the
+    ## second-order error, also of a level. The sum of the weights is exact.
+    classes <- matrix(520, 4L, 4L)
+    classes[2L, ] <- classes[, 2L] <- c(0, 0, 2, 2)
     n <- 32771L
     d <- data.frame(x = rep(1, n), z = rep(2, n),
                     f = factor(rep_len(c("b", "a"), n)))
@@ -168,7 +177,9 @@ local({
         out <- step(b = b, w = w)
         expect_equal(out$total, plogis(sum(M[i, ] * b)), tolerance = 1e-14)
         expected <- out$total * outer(M[i, ], M[i, ])
-        expect_identical(unname(out$H), unname(expected))
+        v <- w * plogis(drop(M %*% b))
+        mass <- unname(crossprod(abs(M), abs(M * v)))
+        expect_true(within_contract(unname(out$H), unname(expected), mass, c = classes, n = n))
         expect_identical(out$H, step(b = b, w = w, outputs = "H")$H)
         w[i] <- 0
     }

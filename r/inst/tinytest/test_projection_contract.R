@@ -1,13 +1,14 @@
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, matprod = "default", xtx.structured = TRUE,
                    contrasts = c("contr.treatment", "contr.poly"))
     on.exit(options(old))
 
-    ## At level b the first and third coefficients cancel. Doubling the
-    ## entries overflows both products in the second direction, but only
-    ## level a has a genuinely infinite answer.
+    ## At level b the first and third coefficients cancel, up to the error
+    ## of a projection. Doubling the entries overflows both products in the
+    ## second direction, but only level a has a genuinely infinite answer.
     d <- data.frame(x = rep(c(1, -3), 4L), f = gl(2, 2, 8L, labels = c("a", "b")))
     M <- model.matrix(~ x * f, d)
     h <- 2^100
@@ -20,9 +21,15 @@ local({
                 Z <- if (s == 1) X else X * s
                 want <- cbind(residual = ifelse(d$f == "b", s * d$x, s * h),
                               range = ifelse(d$f == "b", s * d$x, s * m))
-                expect_identical(Z %*% B, want)
-                for (j in 1:2) expect_identical(Z %*% B[, j], unname(want[, j, drop = FALSE]))
-                expect_identical(Z %*% B[, 2:1], want[, 2:1])
+                ## (times 2^-10, for a finite sum of the magnitudes)
+                mass <- abs(M * s * 2^-10) %*% abs(B)
+                near <- function(got, j) {
+                    expect_identical(colnames(got), if (length(j) > 1L) colnames(B)[j])
+                    within_contract(unname(got) * 2^-10, unname(want[, j, drop = FALSE]) * 2^-10, mass[, j], 4)
+                }
+                expect_true(near(Z %*% B, 1:2))
+                for (j in 1:2) expect_true(near(Z %*% B[, j], j))
+                expect_true(near(Z %*% B[, 2:1], 2:1))
                 expect_identical(Z %*% matrix(numeric(), 4L, 0L), matrix(0, 8L, 0L))
             }
         }
@@ -49,7 +56,7 @@ local({
     on.exit(options(old))
 
     ## The first and penultimate rows cancel opposite overflowing products.
-    ## The last row has a true overflow. Two half-quanta still sum to q.
+    ## The last row has a true overflow. Two half-quanta can lose q.
     n <- 8195L
     q <- 2^-1074
     m <- .Machine$double.xmax
@@ -72,7 +79,9 @@ local({
     scores[, 130L] <- c(Inf, NaN)
     for (threads in c(1L, 4L)) {
         options(xtx.threads = threads)
-        expect_identical(unname(X %*% B), want)
+        got <- unname(X %*% B)
+        expect_identical(got[, 1:2], want[, 1:2])
+        expect_true(within_contract(got[, 3L], want[, 3L], want[, 3L], 5, under = ifelse(want[, 3L] == q, q, 0)))
         got <- unname(crossprod(D, Y))
         expect_identical(got, unname(scores))
         expect_true(is.nan(got[2L, 130L]))

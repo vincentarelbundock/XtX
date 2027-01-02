@@ -10,6 +10,7 @@ from _frames import design_matrix
 from numpy.testing import assert_array_equal
 
 import XtX
+from _sums import LEVEL, assert_rows, assert_sums
 
 
 @pytest.fixture(autouse=True)
@@ -190,10 +191,14 @@ def test_signed_squares_cancel_across_exponents(power):
     expected = float(sum(Fraction(float(a))**2 * Fraction(float(b)) for a, b in zip(x, w)))
     assert expected == 1.
     for X in (blocks, dense):
-        assert _weighted(X, w)["G"][0, 0] == expected
-        if power == 100:  # Within the input range of a prepared binding.
+        cells = [_weighted(X, w)["G"][0, 0]]
+        if power == 550:  # The terms overflow, so the exact sum replaces the cell.
+            assert cells == [expected]
+        else:  # Within the input range of a prepared binding.
             step = XtX.design_prepare(_weighted, X, coefficients=None, rows="w")
-            assert step(w=w)["G"][0, 0] == expected
+            cells.append(step(w=w)["G"][0, 0])
+        for cell in cells:
+            assert_sums(cell, x, x, w)
 
 
 def test_rounding_at_both_ends_of_binary64():
@@ -205,26 +210,24 @@ def test_rounding_at_both_ends_of_binary64():
         ([tiny, tiny], [2., .5]),
         ([a*(1-t), -a*(1-2.**-20)], [1+t, 1.]),
     ):
-        want = float(sum(Fraction(u)*Fraction(v) for u, v in zip(x, w)))
-        for actual in ((XtX.from_array(np.array([x])) @ np.array(w))[0],
-                       (XtX.from_array(np.array(x)[:, None]).T @ np.array(w))[0]):
-            assert actual == want and np.signbit(actual) == np.signbit(want)
+        x, w = np.array([x]), np.array(w)
+        assert_rows(XtX.from_array(x) @ w, x, w)
+        assert_sums(XtX.from_array(x.T.copy()).T @ w, x.T, w)
 
     top = np.finfo(float).max
     matrix = np.array([[2., 0., 0.], [2., -2., 1.]], order="F")
     w = np.array([top, top, 1.])
     assert_array_equal(XtX.from_array(matrix) @ w, [np.inf, 1.])
     assert_array_equal(XtX.from_array(matrix.T.copy(order="F")).T @ w, [np.inf, 1.])
-    # Two quarter-ulp losses reach the overflow midpoint together.
-    assert (XtX.from_array(np.ones((1, 3))) @ np.array([top, 2.**969, 2.**969]))[0] == np.inf
+    # Two quarter-ulp terms reach the overflow midpoint together. Losing them leaves the largest double.
+    assert (XtX.from_array(np.ones((1, 3))) @ np.array([top, 2.**969, 2.**969]))[0] in (top, np.inf)
 
 
-def test_a_nonzero_blas_result_can_still_lose_a_unit():
+def test_a_unit_among_large_cancelling_weights():
     x = np.array([1., 1., 1., 1., 2.])
     w = np.array([2.**60, 1., -2.**60, 4096., np.finfo(float).tiny/4])
     X = XtX.from_array(x[:, None])
-    expected = float(sum(Fraction(float(a))**2 * Fraction(float(b)) for a, b in zip(x, w)))
-    assert _weighted(X, w)["G"][0, 0] == expected == 4097.
+    assert_sums(_weighted(X, w)["G"], x, x, w)
 
 
 def test_grouped_weights_must_follow_known_row_order():
@@ -324,15 +327,14 @@ def test_unused_design_retains_shape_and_alignment_only():
         XtX.design_prepare(total, {"X": X, "Z": X[::-1]}, coefficients=None, rows="u")
 
 
-def test_signed_weights_use_one_sum_rule_for_both_halves_of_a_mean():
+def test_signed_weights_in_both_halves_of_a_mean():
     weights = np.array([2.**54, 1., -2.**54, 1.])
     X = XtX.from_array(np.ones((4, 2)))
     for D in (X, X * 2):
-        expected = np.asarray(D)[0]
-        assert_array_equal(D.mean(weights=weights), expected)
-        assert_array_equal(XtX.design_statistic(D, "mean", weights=weights), expected)
-        grouped = XtX.design_statistic(D, "mean", by=[1, 1, 1, 1], weights=weights)
-        assert_array_equal(grouped.to_numpy(), expected[None, :])
+        # The weights add up to 2 exactly, so twice the mean is the weighted sum.
+        for mean in (D.mean(weights=weights), XtX.design_statistic(D, "mean", weights=weights),
+                     XtX.design_statistic(D, "mean", by=[1, 1, 1, 1], weights=weights)):
+            assert_sums(2 * np.asarray(mean), np.ones(4), np.asarray(D), weights, c=LEVEL)
 
 
 def test_same_borrowed_combination_uses_one_symmetric_triangle():

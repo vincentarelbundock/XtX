@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from _sums import assert_sums
 
 from XtX import _core
 
@@ -66,16 +67,17 @@ def test_extreme_and_missing_operands(data, designs):
     assert np.isnan((D.T @ xf)[1]).all()
 
 
-def test_multiple_scales_keep_signed_residuals():
+def test_multiple_scales_with_signed_cancellation():
     data = pd.DataFrame({"x": np.ones(3)})
     X, Y = design_matrix("~ 0 + x", data), design_matrix("~ 1", data)
     s, t = np.full(3, 2.), np.array([2.**59, .5, -2.**59])
     w = np.array([.5, 2., .5])
     for right in (X, Y):
         a, b = s * X, t * right
-        np.testing.assert_array_equal(a.T @ b, [[1.]])
-        np.testing.assert_array_equal(a.crossprod(b, weights=w), [[2.]])
-        np.testing.assert_array_equal(a.crossprod(b, weights=w, by=[1, 1, 1]), [[[2.]]])
+        A, B = np.asarray(a), np.asarray(b)
+        assert_sums(a.T @ b, A, B)
+        assert_sums(a.crossprod(b, weights=w), A, B, w)
+        assert_sums(a.crossprod(b, weights=w, by=[1, 1, 1]), A, B, w)
 
 
 def test_scales_that_cannot_be_multiplied_together():

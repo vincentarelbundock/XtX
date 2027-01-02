@@ -312,8 +312,8 @@ static void index_columns(row_panel *x)
     for (int i = 0; i < x->active; i++) {
         const row_column *c = x->columns+i;
         int seen = !c->value;
-        /* Slopes often repeat the value of another column. */
-        for (int k = 0; k < x->values && !seen; k++) seen = x->columns[x->value_of[k]].value == c->value;
+        /* Slopes often repeat the value of the column before them. */
+        for (int k = 0; c->levels && k < x->values && !seen; k++) seen = x->columns[x->value_of[k]].value == c->value;
         if (!seen) x->value_of[x->values++] = i;
     }
 }
@@ -1038,7 +1038,7 @@ static const double *late_values(const xtx_row_design *d, const row_panel *x, in
                                  xtx_len first, int from, int m, int block)
 {
     const row_column *c = x->columns+column;
-    if (!c->local) return column_values(c,first)+from;
+    if (!c->local) return c->value ? c->value+first+from : NULL;
     int at = (int)((c->local-x->local)/block), k = 0;
     while (at >= x->products[k].at+x->products[k].term->ns) k++;
     if (!x->products[k].plain) return c->local+from;
@@ -1070,7 +1070,7 @@ static void add_sets(const row_pass *p, const product_plan *q, product_state *s,
             continue;
         }
         /* One more bit leaves room for the next blocks. */
-        int least = DBL_MIN_EXP+2*DBL_MANT_DIG;
+        int least = DBL_MIN_EXP;
         int exponent = v.extent.most > 0 && e+q->depth+1 > least ? e+q->depth+1 : least;
         if (exponent-1 > state->exponent) regrid_sets(q,s,t,exponent);
         xtx_block_split(&v,state->exponent,m);
@@ -1677,7 +1677,7 @@ static void project_rows(const xtx_row_design *d, const row_panel *x, const xtx_
         int count = row_terms(d,x->columns,terms,b,first,i,scratch,scratch+d->p);
         /* NaN with an operand that is not finite, for the reader of rows. */
         xtx_exact sum = {0};
-        xtx_exact_block(&sum,NULL,NULL,scratch,scratch+d->p,count);
+        xtx_exact_block(&sum,NULL,scratch,scratch+d->p,count);
         z[i] = xtx_exact_value(&sum);
     }
 }
@@ -1880,7 +1880,7 @@ static void quadratic_rows(const xtx_row_design *d, const row_panel *x, const qu
                 col[count++] = c->col+(abs(index)-1)*c->step;
             }
         }
-        z[i] = xtx_quad_entries(col,entry,count,V,d->p);
+        z[i] = xtx_quad_exact(col,entry,count,1,V,d->p);
     }
 }
 
@@ -1935,6 +1935,8 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
                    values still have to be checked, including 0 * NaN. */
                 if (d->matrix && !d->validated) for (int k = 0; k < d->p; k++)
                     if (!xtx_core_all_finite(d->matrix+first+k*d->n,m)) return 0;
+                if (!d->matrix) for (int k = 0; k < x->values; k++)
+                    if (!xtx_core_all_finite(column_values(x->columns+x->value_of[k],first),m)) return 0;
                 xtx_zero(z,m);
                 continue;
             }
@@ -2240,6 +2242,12 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
    Strips of a result, and the exact sums of cells that are not finite
    ------------------------------------------------------------------------ */
 
+/* An exact sum can be infinite. Only NaN is then left for the host. */
+static inline int marked_cell(double v, enum strip_mode mode)
+{
+    return mode == STRIP_HOST ? isnan(v) : !isfinite(v);
+}
+
 /* Visit only strips containing a requested cell. A bounded strip of
    ordinary sums handles products wider than the worker budget. The
    same traversal resolves marked cells exactly from original inputs. */
@@ -2266,10 +2274,10 @@ static int scan_strips(row_pass *p, const row_panel *base, int workers, int bloc
                               : (xtx_len)(XTX_RED_MAX_BYTES/bytes);
     int ok = 1;
     for (xtx_len first = 0; ok && first < size; ) {
-        if (replay) while (first < size && isfinite(out[first])) first++;
+        if (replay) while (first < size && !marked_cell(out[first],mode)) first++;
         if (first == size) break;
         xtx_len end = size-first < capacity ? size : first+capacity;
-        if (replay) while (isfinite(out[end-1])) end--;
+        if (replay) while (!marked_cell(out[end-1],mode)) end--;
         void *scratch = xtx_mark();
         xtx_len count = end-first;
         row_strip strip = {.first=first,.end=end,.mode=mode};
@@ -2280,7 +2288,7 @@ static int scan_strips(row_pass *p, const row_panel *base, int workers, int bloc
             count = 0;
             for (xtx_len j = first; j < end; j++) {
                 slot[j-first] = (int)count;
-                if (!isfinite(out[j])) {
+                if (marked_cell(out[j],mode)) {
                     count++;
                     out[j] = 0;
                 }
@@ -2599,29 +2607,57 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
     return XTX_ROW_OK;
 }
 
-/* Is there a value that is not finite in the operands of a product? Such a
-   value leaves a sum that is not finite, so only then is there a reason to
-   look. Row expressions were checked already. */
-static int finite_operands(const row_pass *p, const int *record, row_panel *panels)
+/* Is a column of a panel finite in all rows? */
+static int finite_column(const row_pass *p, const xtx_row_design *d, row_panel *x, int column)
 {
-    const int *op = p->ops+3*record[3];
-    if (op[0] == XTX_EXPR_INPUT) {
-        const xtx_row_input *w = p->columns+op[1];
-        if (w->real && !xtx_core_all_finite(w->real,w->length)) return 0;
-        for (xtx_len i = 0; w->integer && i < w->length; i++) if (w->integer[i] == INT_MIN) return 0;
-    }
-    for (int side = 1; side < 3; side++) if (record[side] >= 0) {
-        const xtx_row_design *d = p->design+record[side];
-        row_panel *x = panels+record[side];
-        for (int i = 0; i < x->active; i++)
-            if (!x->columns[i].local && x->columns[i].value && !xtx_core_all_finite(x->columns[i].value,d->n)) return 0;
-        for (int k = 0; k < x->nproducts; k++) for (int u = 0; u < x->products[k].term->ns; u++)
-            for (xtx_len at = 0; at < d->n; at += p->block) {
-                int m = d->n-at < p->block ? (int)(d->n-at) : p->block;
-                if (!xtx_core_all_finite(compute_values(d,x,k,u,at,m,x->local),m)) return 0;
-            }
+    const row_column *c = x->columns+column;
+    if (!c->local) return !c->value || xtx_core_all_finite(c->value,d->n);
+    int at = (int)((c->local-x->local)/p->block), k = 0;
+    while (at >= x->products[k].at+x->products[k].term->ns) k++;
+    for (xtx_len first = 0; first < d->n; first += p->block) {
+        int m = d->n-first < p->block ? (int)(d->n-first) : p->block;
+        if (!xtx_core_all_finite(compute_values(d,x,k,at-x->products[k].at,first,m,x->local),m)) return 0;
     }
     return 1;
+}
+
+/* Are the weights of a product finite? An expression was checked before. */
+static int finite_weights(const row_pass *p, const int *record)
+{
+    const int *op = p->ops+3*record[3];
+    if (op[0] != XTX_EXPR_INPUT) return 1;
+    const xtx_row_input *w = p->columns+op[1];
+    if (w->real) return xtx_core_all_finite(w->real,w->length);
+    for (xtx_len i = 0; i < w->length; i++) if (w->integer[i] == INT_MIN) return 0;
+    return 1;
+}
+
+/* Is there a value that is not finite in the operands of a product? Such a
+   value leaves a sum that is not finite, so only then is there a reason to
+   look. Row expressions were checked already. BLAS can skip a zero, so every
+   cell of such a column of a tile then counts as not finite. */
+static int finite_operands(const row_pass *p, const product_plan *q, const int *record, row_panel *panels,
+                           double *out, xtx_len width)
+{
+    int bad = !finite_weights(p,record), tiles = q->block_kind == TILES;
+    if (bad && tiles) for (xtx_len i = 0; i < width*q->side[1]->active; i++) out[i] = NAN;
+    for (int side = 0; side < (q->same || q->unit ? 1 : 2); side++) {
+        if (record[1+side] < 0) continue;
+        const xtx_row_design *d = p->design+record[1+side];
+        row_panel *x = panels+record[1+side];
+        const row_panel *y = q->side[!side];
+        for (int i = 0; i < x->active; i++) {
+            if (finite_column(p,d,x,i)) continue;
+            bad = 1;
+            int col = x->columns[i].col;
+            if (tiles && x->matrix) for (int j = 0; j < y->active; j++) {
+                int other = y->columns[j].col;
+                out[side ? other+width*col : col+width*other] = NAN;
+                if (q->same) out[other+width*col] = NAN;
+            }
+        }
+    }
+    return !bad;
 }
 
 /* All sums by level, also those of reference levels and excluded rows. */
@@ -2645,15 +2681,18 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T)
     finish_states(q,q->workers);
     derive_sets(q);
     if (!q->in_place) xtx_zero(out,size);
-    int finite = assemble(q,out,width,p->width[k],T) == 0;
-    if (finite && finite_sums(q)) {
+    int finite = assemble(q,out,width,p->width[k],T) == 0 && finite_sums(q);
+    /* A zero that BLAS skips can hide a weight, or a column of a product without a diagonal. */
+    int hidden = q->block_kind == TILES &&
+        ((!q->same && (q->side[0]->unchecked || q->side[1]->unchecked)) || !finite_weights(p,record));
+    if (finite && (!hidden || finite_operands(p,q,record,workers->panels,out,width))) {
         p->route[k] = COMPLETE;
         return XTX_ROW_OK;
     }
     /* A level skips the zeros of a row, which must meet such a value. Every
        other cell that is not finite has an exact sum (reduce_rows()). */
     int dense = q->side[0]->matrix && (q->same || q->unit || q->side[1]->matrix);
-    return dense || finite_operands(p,record,workers->panels) ? XTX_ROW_OK : XTX_ROW_DECLINED;
+    return finite_operands(p,q,record,workers->panels,out,width) || dense ? XTX_ROW_OK : XTX_ROW_DECLINED;
 }
 
 static void merge_product(row_pass *p, int k, row_totals totals)
@@ -2683,6 +2722,8 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
         workers[t].part = xtx_alloc(length ? length : 1,sizeof(xtx_dot));
         memset(workers[t].part,0,(size_t)length*sizeof(xtx_dot));
     }
+    /* Another batch can give a worker longer blocks from the same row. */
+    for (int t = 0; t < T; t++) for (int j = 0; j < p->nd; j++) workers[t].panels[j].packed = -1;
     int rows = row_workers(p,begin,T);
     for (int k = begin; k < limit; k++) if (p->plan[k]) start_product(p->plan[k],p,rows,p->out[k]);
     /* The work of a mapped product is not in the size of its output. */
@@ -2913,10 +2954,9 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             if (t ? own : tile) z->tile = xtx_alloc(t ? own : tile,sizeof(double));
         }
         for (int j = 0; j < nodes; j++) {
+            if (!p.linear[j] && !p.quadratic[j]) continue;
             row_panel *x = panels+ops[3*j+1];
-            if ((p.linear[j] || p.quadratic[j]) && !x->gather) {
-                x->gather = xtx_alloc(2*(size_t)d[ops[3*j+1]].p,sizeof(double));
-            }
+            if (!x->gather) x->gather = xtx_alloc(2*(size_t)d[ops[3*j+1]].p,sizeof(double));
             if (p.quadratic[j]) x->work = xtx_alloc(quadratic_work(p.quadratic[j],block)+d[ops[3*j+1]].p,sizeof(double));
         }
         for (int j = 0; j < nd; j++) if (base[j].columns || p.unpack[j]) {

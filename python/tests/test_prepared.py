@@ -12,6 +12,7 @@ from scipy.special import expit
 import XtX
 from XtX import design_compile, design_own, design_prepare
 from _frames import design_matrix
+from _sums import EXACT, LEVEL, NUMERIC, assert_sums
 
 
 def logit(X, b, y, offset, a):
@@ -1005,24 +1006,25 @@ def test_factor_product_precision_is_independent_of_output_selection():
         return dict(g=X.T @ (z + u), H=X.T @ ((z + w)[:, None] * X))
 
     # The first product is exactly 1 - 2**-54. Rounding it to double
-    # before adding -1 loses the result, even with a compensated sum.
+    # before adding -1 loses the result, which its bound allows.
     d = pd.DataFrame({"f": pd.Categorical(list("aaabbb")), "x": [1 - 2.**-27] + [1.] * 5})
-    step = design_prepare(products, design_matrix("~ 0 + f + x", d), rows=("u", "w"))
+    X = design_matrix("~ 0 + f + x", d)
+    A = np.asarray(X)
+    step = design_prepare(products, X, rows=("u", "w"))
     u = np.array([1 + 2.**-27, -1., 0., 0., 0., 0.])
     b = np.zeros(3)
     score = step(b=b, u=u, w=u, outputs="g")["g"]
-    if np.finfo(np.longdouble).nmant > 52:
-        assert score[2] == -(2.**-54)
+    assert_sums(score, A, u, c=[EXACT, EXACT, NUMERIC])
     for w in (u, np.ones(6)):
         both = step(b=b, u=u, w=w)
         np.testing.assert_array_equal(both["g"], score)
         np.testing.assert_array_equal(both["H"], step(b=b, u=u, w=w, outputs="H")["H"])
     signed = step(b=b, u=u, w=u)
-    assert signed["H"][0, 2] == score[2]
+    assert_sums(signed["H"], A, A, u, c=[[EXACT, EXACT, LEVEL], [EXACT, EXACT, LEVEL], [LEVEL, LEVEL, NUMERIC]])
 
 
 @pytest.mark.parametrize("threads", [1, 4])
-def test_factor_margins_keep_compensation_across_retries(threads):
+def test_factor_margins_with_cancelling_weights(threads):
     def products(X, Z, u, w):
         return dict(score=X.T @ u, gram=X.T @ (u[:, None] * X),
                     xz=X.T @ (w[:, None] * Z), zx=Z.T @ (w[:, None] * X))
@@ -1045,28 +1047,33 @@ def test_factor_margins_keep_compensation_across_retries(threads):
         for k in expected:
             np.testing.assert_array_equal(got[k], expected[k])
 
-        # The rounded level totals alone cannot recover the intercept.
+        # The rounded level totals alone cannot recover the intercept. In the
+        # Gram matrix it belongs to the numeric block, and has its bound.
+        A = np.asarray(X)
         u = np.zeros(n)
         u[[0, 3, -1]] = [2.**20, 2.**-34, -2.**20]
-        for value in step(u=u, w=u).values():
-            assert value.flat[0] == 2.**-34
+        out = step(u=u, w=u)
+        for k in ("score", "xz", "zx"):
+            assert out[k].flat[0] == 2.**-34
+        assert_sums(out["gram"][:2, :2], A[:, :2], A[:, :2], u)
 
-        # The wide retry needs row order for these extremes. Its change
-        # of layout must leave both rectangular products untouched.
+        # Extreme weights of the other products must leave both
+        # rectangular products untouched.
         u.fill(0)
         u[:5] = [1e40, 1., -1e40, 1e20, -1e20]
         wide = step(u=u, w=w)
-        np.testing.assert_array_equal(wide["score"][:2], [1., 1.])
-        np.testing.assert_array_equal(wide["gram"][:2, 0], [1., 1.])
+        assert_sums(wide["score"][:2], A[:, :2], u, c=[EXACT, NUMERIC])
+        assert_sums(wide["gram"][:2, 0], A[:, :2], A[:, 0], u)
         for k in ("xz", "zx"):
             np.testing.assert_array_equal(wide[k], got[k])
         np.testing.assert_array_equal(wide["gram"], step(u=u, w=w, outputs="gram")["gram"])
 
-        # A numeric column alone can require the original row order.
+        # The extremes in a numeric column.
         d["x"] = u
         step = plan.bind({"X": design_matrix("~ x + f", d), "Z": Z})
         z = step(u=np.ones(n), w=w, outputs=("score", "gram"))
-        assert z["score"][1] == z["gram"][0, 1] == 1.
+        for cell in (z["score"][1], z["gram"][0, 1]):
+            assert_sums(cell, np.ones(n), u)
     finally:
         XtX.options(**previous)
 

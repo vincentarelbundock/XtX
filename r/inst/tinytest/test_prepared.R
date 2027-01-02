@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L)
@@ -746,22 +747,22 @@ local({
         z <- as.vector(X %*% b)
         list(g = crossprod(X, z + u), H = crossprod(X, X * (z + w)))
     }
-    ## Even a compensated sum loses the residual if the first product
-    ## rounds to one before subtracting one.
+    ## The first product rounds to one before subtracting one. This
+    ## residual is within the bound of a numeric and of a level.
     d <- data.frame(f = gl(2, 3), x = c(1 - 2^-27, rep(1, 5)))
     X <- design_matrix(~ 0 + f + x, d)
     step <- XtX::design_prepare(products, X, rows = c("u", "w"))
     u <- c(1 + 2^-27, -1, 0, 0, 0, 0)
     b <- numeric(3)
     score <- step(b = b, u = u, w = u, outputs = "g")$g
-    if (isTRUE(.Machine$longdouble.digits > 53)) expect_identical(score[3], -2^-54)
+    expect_true(within_contract(score[3], -2^-54, 2, n = 6))
     for (w in list(u, rep(1, 6))) {
         both <- step(b = b, u = u, w = w)
         expect_identical(both$g, score)
         expect_identical(both$H, step(b = b, u = u, w = w, outputs = "H")$H)
     }
     signed <- step(b = b, u = u, w = u)
-    expect_identical(signed$H[1, 3], score[3])
+    expect_true(within_contract(signed$H[1, 3], -2^-54, 2, 2, n = 6))
 })
 
 local({

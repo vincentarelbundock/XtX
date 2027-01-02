@@ -5,6 +5,7 @@ import pytest
 
 import XtX
 from XtX import design_prepare
+from _sums import assert_sums
 
 
 @pytest.fixture(autouse=True, params=[1, 4])
@@ -98,13 +99,16 @@ def test_weighted_strip_boundaries_and_views(p):
     np.testing.assert_array_equal(original, w)
 
 
-def test_extreme_scaled_entry_does_not_erase_a_representable_product():
+def test_product_with_an_extreme_scaled_entry():
     for k in (-1, 1):
         A = np.array([[2.**(-350 * k), 2.**(350 * k)]])
         X = XtX.from_array(A)
         w = np.array([-2.**(1000 * k)])
         for G in (X.T @ (w[:, None] * X), X.crossprod(weights=w)):
-            assert G[0, 1] == G[1, 0] == w[0]
+            assert G[0, 1] == G[1, 0]
+            # w y overflows for k = 1, and the cell is exact. For k = -1 it underflows.
+            assert_sums(G, A, A, w)
+            assert k == -1 or G[0, 1] == w[0]
 
 
 def test_last_panel_checks_invalid_inputs_and_result_overflow():

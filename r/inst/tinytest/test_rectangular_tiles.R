@@ -1,17 +1,19 @@
 ## Dense rectangular products, with references independent of BLAS.
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, matprod = "default")
     on.exit(options(old))
-    check <- function(A, B, expected) {
+    check <- function(A, B, expected, under = 0 * expected) {
+        mass <- crossprod(abs(A), abs(B))
         X <- design_matrix(A)
         Y <- design_matrix(B)
         for (threads in c(1L, if (at_home()) 4L)) {
             options(xtx.threads = threads)
-            expect_identical(unname(crossprod(X, B)), expected)
-            expect_identical(unname(crossprod(X, Y)), expected)
-            expect_identical(unname(crossprod(Y, X)), t(expected))
+            expect_true(within_contract(unname(crossprod(X, B)), expected, mass, under = under))
+            expect_true(within_contract(unname(crossprod(X, Y)), expected, mass, under = under))
+            expect_true(within_contract(unname(crossprod(Y, X)), t(expected), t(mass), under = t(under)))
         }
     }
 
@@ -31,7 +33,7 @@ local({
     check(A, B, expected)
 
     ## Opposite overflowing products leave 3. Two other cells overflow
-    ## for real. Two half-subnormal products sum to one subnormal.
+    ## for real. Two half-subnormal products sum to one subnormal, or to zero.
     n <- 8195L
     A <- matrix(0, n, 4L)
     B <- matrix(0, n, 2L)
@@ -43,5 +45,6 @@ local({
     A[n - 2:1, 3] <- 2^-600
     B[n - 2:1, 2] <- 2^-475
     B[n, 2] <- 2^-700
-    check(A, B, rbind(c(3, -7), c(Inf, 0), c(0, 2^-1074), c(-Inf, -1)))
+    expected <- rbind(c(3, -7), c(Inf, 0), c(0, 2^-1074), c(-Inf, -1))
+    check(A, B, expected, under = ifelse(expected == 2^-1074, 2^-1074, 0))
 })

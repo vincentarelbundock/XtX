@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
@@ -11,12 +12,13 @@ local({
     j <- c(4L, 2L, 4L, 1L)
     expected <- cbind(one = c(-3, -2, -3, 6), split = c(-6, -7, -6, 3))
     rownames(expected) <- colnames(M)[j]
+    mass <- base::crossprod(abs(M[, j]), abs(W))
     grouped <- cbind(c(0, 1, 0, 3), c(0, -1, 0, -3),
                      c(-3, -3, -3, 3), c(-6, -6, -6, 6))
     for (D in list(design_matrix(M), design_matrix(~ x * f, d))) {
         S <- D[, j]
-        expect_identical(crossprod(S, W), expected)
-        expect_identical(crossprod(W, S), t(expected))
+        expect_true(within_contract(crossprod(S, W), expected, mass))
+        expect_true(within_contract(crossprod(W, S), t(expected), t(mass)))
         expect_identical(colSums(S), expected[, 1L])
         expect_identical(colMeans(S), expected[, 1L] / nrow(W))
         expect_identical(design_statistic(S, "sum"), colSums(S))

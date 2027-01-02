@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 set.seed(910)
 n <- 17531L
@@ -77,7 +78,9 @@ local({
         b <- c(1e16, -1e16, 1, 0)
         V <- diag(4)
         pair <- list(xb = A %*% b, q = quadratic_diagonal(A, V))
-        expect_identical(as.vector(pair$xb), if (colnames(A)[2L] == "x") c(0, 1) else c(1e16, 1))
+        want <- if (colnames(A)[2L] == "x") c(0, 1) else c(1e16, 1)
+        mass <- as.vector(abs(as.matrix(A)) %*% abs(b))
+        expect_true(within_contract(as.vector(pair$xb), want, mass, 4))
         expect_identical(as.vector(pair$q), as.vector(rowSums(as.matrix(A)^2)))
     }
 })

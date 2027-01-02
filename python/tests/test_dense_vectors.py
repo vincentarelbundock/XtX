@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import XtX
+from _sums import assert_sums
 
 
 @pytest.fixture(autouse=True, params=[1, 4])
@@ -56,11 +57,10 @@ def test_dense_products_use_design_shape_while_sharing_values():
     np.testing.assert_array_equal(D.T @ np.ones(6), [7.])
 
 
-def test_dense_scores_keep_exact_unit_in_batch():
+def test_dense_scores_cancel_within_their_bound():
     X = np.array(list(permutations([2.**54, -2.**54, 1.]))).T
     D = XtX.from_array(X)
     Y = np.tile([1., -1.], (3, 1))
-    expected = np.tile([1., -1.], (6, 1))
-    np.testing.assert_array_equal(D.T @ Y[:, 0], expected[:, 0])
-    np.testing.assert_array_equal(D.T @ Y, expected)
-    np.testing.assert_array_equal(D.T @ XtX.from_array(Y), expected)
+    assert_sums(D.T @ Y[:, 0], X, Y[:, 0])
+    assert_sums(D.T @ Y, X, Y)
+    assert_sums(D.T @ XtX.from_array(Y), X, Y)

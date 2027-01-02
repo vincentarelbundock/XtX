@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, contrasts = c("contr.treatment", "contr.poly"))
@@ -57,8 +58,9 @@ local({
     expect_identical(step(w = w), lapply(ref, unname))
     expect_identical(bind(unserialize(serialize(owned, NULL)))(w = w), lapply(ref, unname))
 
-    ## A unit survives both cancellations. The first weighted square
-    ## expands to 2^1100 * (1 + 2^-39) + 2^1020, beyond double range.
+    ## A unit survives the sum by level. So does one between weighted
+    ## squares of which the first, 2^1100 * (1 + 2^-39) + 2^1020, is beyond
+    ## double range. Without an overflow it is below the error.
     D <- design_matrix(~ 0 + f + x, data.frame(f = factor(c("a", "a", "a", "b")),
                                                x = c(2^54, 1, -2^54, 0)))
     gram <- function(X) list(G = crossprod(X))
@@ -73,7 +75,7 @@ local({
     a <- c(2^100 * (1 + 2^-40), 2^60, 1, 2^100)
     A <- design_matrix(cbind(a, unit = c(0, 0, 1, 0)))
     small <- design_prepare(product, A, coefficients = NULL, rows = "w")
-    expect_identical(small(w = w)$H[1, 1], 1)
+    expect_true(within_contract(small(w = w)$H[1, 1], 1, sum(abs(a * w * a)), n = 4))
 })
 
 local({
@@ -116,14 +118,15 @@ local({
     old <- options(xtx.threads = 1L)
     on.exit(options(old))
 
-    ## Hand-derived answers for subnormal rounding and cancellation.
+    ## Hand-derived answers for subnormal rounding and cancellation. Each
+    ## subnormal product, and the exact answer itself, rounds by half a unit.
     u <- 2^-1074
     check <- function(x, w, want) {
         y <- as.vector(design_matrix(matrix(x, 1L)) %*% w)
         z <- as.vector(crossprod(design_matrix(matrix(x, ncol = 1L)), w))
-        expect_identical(y, want)
-        expect_identical(z, want)
-        if (want == 0) expect_identical(1 / c(y, z), c(-Inf, -Inf))
+        under <- (length(x) + 1) %/% 2 * u
+        expect_true(within_contract(y, want, sum(abs(x * w)), length(x), under = under))
+        expect_true(within_contract(z, want, sum(abs(x * w)), under = under))
     }
     check(rep(u, 3), c(.5, -.5, -1/64), -0)
     check(rep(u, 2), c(1, .5), 2*u)
@@ -136,11 +139,12 @@ local({
     w <- c(top, top, 1)
     expect_identical(as.vector(design_matrix(X) %*% w), c(Inf, 1))
     expect_identical(as.vector(crossprod(design_matrix(t(X)), w)), c(Inf, 1))
-    expect_identical(as.vector(design_matrix(matrix(1, 1, 3)) %*% c(top, 2^969, 2^969)), Inf)
+    ## (the exact sum is half a unit above the largest double)
+    expect_true(as.vector(design_matrix(matrix(1, 1, 3)) %*% c(top, 2^969, 2^969)) %in% c(top, Inf))
 
     X <- design_matrix(matrix(c(1, 1, 1, 1, 2), ncol = 1))
     w <- c(2^60, 1, -2^60, 4096, .Machine$double.xmin/4)
-    expect_identical(as.vector(crossprod(X, X * w)), 4097)
+    expect_true(within_contract(as.vector(crossprod(X, X * w)), 4097, 2^61 + 4097, n = 5))
 
     X <- design_matrix(matrix(c(2^200, 8), ncol = 1))
     Z <- design_matrix(matrix(c(2^-200, 16), ncol = 1))
@@ -218,7 +222,7 @@ local({
     }
     z <- data.frame(x = rep(1, 3L))
     for (X in list(as.matrix(z), design_matrix(as.matrix(z)), design_matrix(~ 0 + x, z))) {
-        expect_identical(as.vector(gram_diagonal(X, weights = c(1e16, 1, -1e16))), 1)
+        expect_true(within_contract(as.vector(gram_diagonal(X, weights = c(1e16, 1, -1e16))), 1, 2e16, n = 3))
     }
 })
 

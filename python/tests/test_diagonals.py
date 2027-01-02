@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from _frames import design_matrix
+from _sums import assert_diagonal
 
 import XtX
 from XtX import gram_diagonal
@@ -81,13 +82,16 @@ def test_gram_diagonal_scaled_interactions(data):
     np.testing.assert_allclose(gram_diagonal(S[:, cols], weights=w), expected[cols], rtol=1e-12, atol=1e-12)
 
 
-def test_gram_diagonal_keeps_signed_residuals():
+def test_gram_diagonal_with_signed_cancellation():
     f = pd.Categorical(["b", "b", "b", "a"], categories=["a", "b"])
     D = design_matrix("~ x * f", pd.DataFrame({"x": [1., 1., 1., 3.], "f": f}))
     w = np.array([2.**60, 1., -2.**60, 0.])
-    np.testing.assert_array_equal(gram_diagonal(D, weights=w), np.ones(D.p))
-    np.testing.assert_array_equal(gram_diagonal(np.asarray(D), weights=w), np.ones(D.p))
-    np.testing.assert_array_equal(gram_diagonal(2 * D, weights=w), np.full(D.p, 4.))
+    for X in (D, np.asarray(D), 2 * D):
+        assert_diagonal(gram_diagonal(X, weights=w), np.asarray(X), w)
+    # The intercept and the level add up exactly.
+    levels = [D.columns.index(k) for k in D.columns if "x" not in k]
+    assert len(levels) == 2
+    np.testing.assert_array_equal(gram_diagonal(D, weights=w)[levels], [1., 1.])
 
 
 def test_gram_diagonal_overflow_nonfinite():

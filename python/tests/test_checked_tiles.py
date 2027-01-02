@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import XtX
+from _sums import assert_sums
 
 
 @pytest.mark.parametrize("threads", [1, 4])
@@ -30,7 +31,8 @@ def test_dense_tiles_across_panel_capacity(p, threads):
         XtX.options(**old)
     np.testing.assert_array_equal(gram, gram.T)
     np.testing.assert_array_equal(gram[1:-1, 1:-1], expected)
-    assert gram[0, -1] == rect[0, -1] == -h*h
+    for cell in (gram[0, -1], rect[0, -1]):
+        assert_sums(cell, x[:, 0], x[:, -1])
     np.testing.assert_array_equal(rect[1:-1, :-1], expected[:, -8:])
 
 
@@ -38,7 +40,7 @@ def test_dense_tiles_across_panel_capacity(p, threads):
 def test_short_final_panel_and_late_weight_sign_change(threads):
     # A final 704-row panel is longer than each half of the full panels.
     # Only its last row has negative weight. Two large dot terms cancel
-    # across panels, leaving just the low bits of the first product.
+    # across panels. The exact sum is below the rounding of each of them.
     n = 65536 + 704
     h = 2.**-27
     x = np.zeros((n, 3), order="F")
@@ -53,5 +55,5 @@ def test_short_final_panel_and_late_weight_sign_change(threads):
     finally:
         XtX.options(**old)
     np.testing.assert_array_equal(gram, gram.T)
-    assert gram[0, 1] == -h*h
+    assert_sums(gram[0, 1], x[:, 0], x[:, 1], w)
     np.testing.assert_array_equal(gram[2], [h, -h, n - 2])

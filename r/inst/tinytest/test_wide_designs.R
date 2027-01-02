@@ -87,11 +87,11 @@ q <- quadratic_diagonal(D, V)
 V[1L, 3L] <- 2^60
 V[3L, 1L] <- -2^60
 expect_identical(q, rep(1, nrow(D)))
-## X V rounds before the final product. Where the indicator is one,
-## 1 - 2^60 rounds to -2^60, which cancels the other projection.
-## Symmetrizing V first would incorrectly return one on those rows.
-expected <- unname(1 - X[, 3L])
-for (A in list(X, design_matrix(X), D)) expect_identical(quadratic_diagonal(A, V), expected)
+## The exact form is one on all rows. Where the indicator is one, the other
+## two terms cancel, and one is below the error.
+mass <- unname(1 + 2^61 * X[, 3L])
+for (A in list(X, design_matrix(X), D))
+    expect_true(within_contract(quadratic_diagonal(A, V), rep(1, nrow(X)), mass, 2 * p))
 
 ## A small independent perturbation can be above or below the QR rank
 ## threshold although the Gram matrix admits a Cholesky factor.

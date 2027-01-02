@@ -104,23 +104,8 @@ double xtx_exact_dot(const double *w, const double *x, const double *y, ptrdiff_
 {
     xtx_exact sum = {0};
     for (ptrdiff_t i = 0; i < n; i += 1 << 20)
-        xtx_exact_block(&sum,NULL,w ? w+i : NULL,x+i,y+i,(int)(n-i < 1 << 20 ? n-i : 1 << 20));
+        xtx_exact_block(&sum,w ? w+i : NULL,x+i,y+i,(int)(n-i < 1 << 20 ? n-i : 1 << 20));
     return xtx_exact_value(&sum);
-}
-
-void xtx_exact_merge(xtx_exact *s, const xtx_exact *v, int negative)
-{
-    s->invalid |= v->invalid;
-    for (int k = 0; k < 2; k++) {
-        uint32_t *to = s->words[k];
-        const uint32_t *from = v->words[negative ? !k : k];
-        uint64_t carry = 0;
-        for (int i = 0; i < XTX_EXACT_WORDS; i++) {
-            uint64_t u = (uint64_t)to[i]+from[i]+carry;
-            to[i] = (uint32_t)u;
-            carry = u >> 32;
-        }
-    }
 }
 
 /* Products of a block as sums of doubles, without error. Two factors give
@@ -239,13 +224,8 @@ static void add_block(xtx_exact *s, const double *w, const double *x, const doub
     }
 }
 
-void xtx_exact_block(xtx_exact *cells, const int *slot, const double *w, const double *x, const double *y, int m)
+void xtx_exact_block(xtx_exact *s, const double *w, const double *x, const double *y, int m)
 {
-    if (slot) {
-        for (int i = 0; i < m; i++)
-            if (slot[i] >= 0) xtx_exact_add(cells+slot[i],w ? w[i] : 1,x ? x[i] : 1,y ? y[i] : 1);
-        return;
-    }
     for (int i = 0; i < m; i += XTX_BLOCK_ROWS)
-        add_block(cells,w ? w+i : NULL,x ? x+i : NULL,y ? y+i : NULL,m-i < XTX_BLOCK_ROWS ? m-i : XTX_BLOCK_ROWS);
+        add_block(s,w ? w+i : NULL,x ? x+i : NULL,y ? y+i : NULL,m-i < XTX_BLOCK_ROWS ? m-i : XTX_BLOCK_ROWS);
 }

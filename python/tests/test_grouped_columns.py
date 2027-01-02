@@ -7,6 +7,7 @@ import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
 import XtX
+from _sums import LEVEL, assert_sums
 
 
 @pytest.fixture(autouse=True, params=[1, 4])
@@ -69,16 +70,17 @@ def test_cancellation_and_nonfinite_weights_stay_in_their_group():
         step(u=u, w=w, outputs="score")
 
 
-def test_weighted_sum_keeps_the_product_residual_until_reduction():
+def test_weighted_sum_rounds_within_its_bound():
     e = 2.**-27
     x, w = np.array([1. + e, -1.]), np.array([1. - e, 1.])
-    assert_array_equal(XtX.design_statistic(x, weights=w), [-e * e])
+    one = np.ones(2)
+    assert_sums(XtX.design_statistic(x, weights=w), one, x, w, c=LEVEL)
     assert_array_equal(XtX.design_statistic(x * w), [0.])
 
     X = XtX.from_array(np.column_stack((np.ones(2), x)))
     g = XtX.design_groups(X, [0, 0])
     selected = X[:, [1, 1]]
-    assert_array_equal(XtX.design_statistic(selected, by=g, weights=w).values, [[-e * e, -e * e]])
+    assert_sums(XtX.design_statistic(selected, by=g, weights=w).values, one, np.asarray(selected), w, c=LEVEL)
     assert_array_equal(g.T @ (w[:, None] * selected), [[0., 0.]])
 
 
@@ -105,7 +107,7 @@ def test_unweighted_means_retry_only_infinite_totals():
     assert_array_equal(X[:0].mean(), np.full(X.p, np.nan))
 
 
-def test_grouped_columns_keep_each_product_residual_and_tail():
+def test_grouped_columns_cancel_within_their_bound_and_tail():
     d = 2.**-27
     # Each group has two rows with a product rounding to 1 before
     # scaling. Cover complete column batches and a short tail.
@@ -113,8 +115,8 @@ def test_grouped_columns_keep_each_product_residual_and_tail():
     X = XtX.from_array(np.asfortranarray(np.outer([1 + d, -1., -1., 1 + d], scales)))
     g = XtX.design_groups(X, [0, 1, 0, 1])
     w = np.array([1 - d, 1., 1., 1 - d])
-    expected = np.tile(-d * d * scales, (2, 1))
-    assert_array_equal(XtX.design_statistic(X, by=g, weights=w).values, expected)
+    groups = np.array([[1, 0], [0, 1], [1, 0], [0, 1]])
+    assert_sums(XtX.design_statistic(X, by=g, weights=w).values, groups, np.asarray(X), w, c=LEVEL)
 
 
 def test_cluster_strip_zeros_cancellation_and_underflow():
@@ -127,10 +129,11 @@ def test_cluster_strip_zeros_cancellation_and_underflow():
     w[6:8] = 2.**-527
     X = XtX.from_array(np.asfortranarray(np.tile(x[:, None], (1, 17))))
     g = XtX.design_groups(X, key)
-    # Each half rounds to zero, but their exact sum rounds up.
+    # Each half rounds to zero, but their exact sum rounds up. Both are allowed.
     tiny = np.nextafter(0., 1.)
     assert x[6] * w[6] == 0. and (2 * x[6]) * w[6] == tiny
-    expected = np.tile([[0.], [1.], [0.], [1e-165], [tiny]], (1, 17))
-    assert_array_equal(XtX.design_statistic(X, by=g, weights=w).values, expected)
-    expected[-1] = 0.
+    expected = np.tile([[0.], [1.], [0.], [1e-165], [0.]], (1, 17))
+    got = XtX.design_statistic(X, by=g, weights=w).values
+    assert_array_equal(got[:-1], expected[:-1])
+    assert_sums(got[-1], key == 4, np.asarray(X), w, c=LEVEL)
     assert_array_equal(g.T @ (w[:, None] * X), expected)

@@ -7,7 +7,9 @@ from formulaic import model_matrix
 U = 2.**-53
 worst = {}
 
-def note(kind, got, terms, product, second):
+failures = []
+
+def note(kind, got, terms, product, second, n):
     """|got - sum(terms)| against (roundings of the class) u sum|terms| and a second-order term. The latter is
     far below the worst case in ARITHMETIC.md, to see more."""
     t, M = sum(terms, F(0)), sum(map(abs, terms), F(0))
@@ -15,13 +17,15 @@ def note(kind, got, terms, product, second):
     bound = F(U) * abs(t) + F(product * U) * M + F(second) + F(2.**-1074) * (len(terms) + 1)
     ratio = float(err / bound) if bound else (0. if not err else np.inf)
     worst[kind] = max(worst.get(kind, 0.), ratio)
-    if ratio > 1: print("ABOVE THE BOUND", kind, ratio, float(err), float(bound))
+    # The worst case of the contract decides. The ratio above shows how close typical errors come.
+    limit = bound + 4 * n**3 * F(second) / n**2
+    if err > limit: failures.append((kind, float(err), float(limit)))
 
 def main(seeds):
     for seed in range(seeds):
         rng = np.random.default_rng(seed)
         XtX.options(threads=int(rng.choice([1, 4])))
-        n = int(rng.choice([7, 300, 1100, 2600]))
+        n = int(rng.choice([7, 300, 1100, 2600, 20000], p=[.3, .3, .2, .15, .05]))
         size = 10.**rng.integers(-8, 9, 3)
         x, z = size[0] * rng.normal(size=n), size[1] * rng.normal(size=n)
         if seed % 2:   # sums that cancel
@@ -46,15 +50,17 @@ def main(seeds):
         for i in range(A.shape[1]):
             T = [a * b for a, b in zip(ex[i], W)]
             second = (n * U)**2 * float(max(map(abs, T))) * 4
-            note("score, numeric" if i in numeric else "score, sum or level", score[i], T, 90 if i in numeric else 0, second)
+            note("score, numeric" if i in numeric else "score, sum or level", score[i], T, 90 if i in numeric else 0, second, n)
             for k, l in enumerate(labels):
-                note("sum by group", by[k, i], [t for t, c in zip(T, f) if c == l], 1, second)
+                note("sum by group", by[k, i], [t for t, c in zip(T, f) if c == l], 1, second, n)
             for j in range(i, A.shape[1]):
                 T2 = [a * b for a, b in zip(T, ex[j])]
                 second = (n * U)**2 * float(max(map(abs, T2))) * 4
                 both = not {i, j} & {3, 4, 5}
                 note("gram, numeric block" if both else "gram, level by numeric" if {i, j} & numeric else "gram, levels", gram[i, j], T2,
-                     520 if both else 2 if {i, j} & numeric else 0, second)
+                     520 if both else 2 if {i, j} & numeric else 0, second, n)
     for k, v in worst.items(): print(f"{k:26s} largest error / bound {v:.3f}")
+    for f in failures: print("ABOVE THE BOUND", *f)
+    return bool(failures)
 
-main(int(sys.argv[1]) if len(sys.argv) > 1 else 40)
+sys.exit(main(int(sys.argv[1]) if len(sys.argv) > 1 else 40))

@@ -657,6 +657,8 @@ int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
 int xtx_reduce_quadratic(const xtx_row_design *d, const double *V, int threads, double *out);
 /* One row from its entries. */
 double xtx_quad_entries(const int *col, const double *x, int count, const double *V, int p);
+/* The same, for a form that is not finite in ordinary arithmetic. */
+double xtx_quad_exact(const int *col, const double *x, int count, xtx_len stride, const double *V, int p);
 static inline int xtx_row_arity(int op)
 {
     if (op < XTX_EXPR_ADD || op > XTX_EXPR_MAXIMUM) return 0;

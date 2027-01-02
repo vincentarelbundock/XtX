@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, matprod = "default")
@@ -37,11 +38,11 @@ local({
     X <- design_matrix(M)[, c(2L, 3L, 1L, 2L, 4L)]
     expect_identical(gram_diagonal(X, w), c(ok = 3, nan = NaN, missing = NA_real_, ok = 3, zero = 0))
 
-    ## Plain integer and logical columns share the same checked reducer.
+    ## Plain integer and logical columns share the same reducer.
     A <- cbind(a = c(2L, 2L, 1L), b = c(NA_integer_, 0L, 0L), c = c(3L, 3L, -2L))
     expect_identical(gram_diagonal(A, w), c(a = 3, b = NA_real_, c = 12))
     L <- cbind(z = c(FALSE, FALSE, TRUE), b = c(TRUE, TRUE, TRUE), m = c(NA, FALSE, FALSE))
-    expect_identical(gram_diagonal(L, c(1e16, 1, -1e16)), c(z = -1e16, b = 1, m = NA_real_))
+    expect_true(within_contract(gram_diagonal(L, c(1e16, 1, -1e16)), c(z = -1e16, b = 1, m = NA_real_), c(1e16, 2e16, 1e16)))
     expect_true(is.nan(gram_diagonal(L, c(Inf, 1, 1))[1L]))
     expect_identical(gram_diagonal(matrix(0L, 0L, 3L)), numeric(3L))
     expect_identical(gram_diagonal(matrix(FALSE, 3L, 0L)), numeric())

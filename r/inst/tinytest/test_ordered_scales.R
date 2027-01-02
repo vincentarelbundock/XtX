@@ -1,6 +1,7 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 ## Each local scale applies to the preceding row, including a resolved difference.
 library(XtX)
+source("helpers.R")
 old <- options(xtx.threads = 1L, matprod = "default")
 
 ## Compare shapes and exact values, ignoring labels and model attributes.
@@ -27,24 +28,26 @@ check_rows <- function(D, A) {
 }
 
 check_weighted <- function(D, A, w, key, pairs = FALSE) {
-    expected <- function(i) {
+    compare <- function(actual, i) {
         rows <- A[i, , drop = FALSE]
         if (pairs) {
             ## Rows are 3v and v. The exact sum of their weighted outer
-            ## products is (9 * (1 + eps) - (9 + 8 * eps)) vv' = eps vv'.
+            ## products is (9 * (1 + eps) - (9 + 8 * eps)) vv' = eps vv',
+            ## below the error of these products.
             v <- rows[seq.int(2L, nrow(rows), 2L), , drop = FALSE]
-            return(.Machine$double.eps * crossprod(v))
+            want <- .Machine$double.eps * crossprod(v)
+            return(expect_true(within_contract(unname(actual), unname(want), crossprod(abs(rows), abs(rows * w[i])))))
         }
-        crossprod(rows, rows * w[i])
+        same(actual, crossprod(rows, rows * w[i]))
     }
     gram <- crossprod(D, weights = w)
     same(gram, crossprod(D, D * w))
     same(gram, t(gram))
-    same(gram, expected(seq_len(nrow(A))))
+    compare(gram, seq_len(nrow(A)))
     grouped <- crossprod(D, weights = w, by = key)
     same(grouped, crossprod(D, D * w, by = key))
     same(grouped, aperm(grouped, c(2, 1, 3)))
-    for (k in sort(unique(key))) same(grouped[, , k], expected(which(key == k)))
+    for (k in sort(unique(key))) compare(grouped[, , k], which(key == k))
 }
 
 for (s in c(2^600, 2^-600)) {
@@ -120,8 +123,10 @@ for (D in input$inputs) {
     same(as.matrix(X[, j][c(2, 1, 4, 2), ]), ref[c(2, 1, 4, 2), j])
     expect_false(design_finite(X))
 }
-## An explicit weight multiplies already scaled entries. The answer
-## cannot depend on whether the two scales share a vector.
+## An explicit weight multiplies already scaled entries, whether or not
+## the two scales share a vector. Only the cross products can lose a weight
+## times the small column: half the least subnormal per row, times the large
+## column.
 M <- cbind(x = c(2^600, 2^600), y = c(2^-600, 2^-600))
 w <- rep(2^-600, 2L)
 s <- rep(1, 2L)
@@ -131,7 +136,9 @@ for (D in list(design_matrix(M), design_matrix(~ 0 + x + y, as.data.frame(M)))) 
         G <- crossprod(X, Y, weights = w)
         same(crossprod(X, Y * w), G)
         same(crossprod(X * w, Y), G)
-        same(G, matrix(c(2^601, 2^-599, 2^-599, 0), 2L))
+        under <- 2 * 2^(600 - 1075)
+        expect_true(within_contract(unname(G), matrix(c(2^601, 2^-599, 2^-599, 0), 2L),
+                                    matrix(c(2^601, 2^-599, 2^-599, 0), 2L), under = matrix(c(0, under, under, 0), 2L)))
     }
 }
 

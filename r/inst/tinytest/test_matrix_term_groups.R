@@ -1,5 +1,6 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L, xtx.structured = TRUE)
@@ -15,7 +16,8 @@ local({
         M <- model.matrix(y ~ 0 + Z, data)
         g <- design_groups(D, data["key"], levels = data.frame(key = c(2L, 0L, 1L, 9L)))
         ## The two large opposing terms are in the same group. Cancel
-        ## them analytically before computing the dense references.
+        ## them analytically before computing the dense references. They
+        ## leave a second-order error.
         M[c(1, 2047), 1L] <- 0
         refs <- lapply(seq_len(4L), function(k) M[g$codes == k, , drop = FALSE])
         for (threads in c(1L, 4L)) {
@@ -23,8 +25,9 @@ local({
             S <- design_statistic(D, "sum", by = g)
             expect_identical(dimnames(S), list(c("2", "0", "1", "9"), colnames(M)))
             for (k in seq_along(refs)) {
-                err <- abs(S[k, ] - colSums(refs[[k]]))
-                expect_true(all(err <= 4 * .Machine$double.eps * colSums(abs(refs[[k]]))))
+                ## (the 8 units are those of the reference)
+                mass <- colSums(abs(refs[[k]]))
+                expect_true(within_contract(unname(S[k, ]), unname(colSums(refs[[k]])), mass, 8, n = nrow(M), largest = 1e16))
             }
             expect_identical(design_statistic(D, "mean", by = g), S / tabulate(g$codes, 4L))
             expect_true(all(is.nan(design_statistic(D, "mean", by = g)[4L, ])))

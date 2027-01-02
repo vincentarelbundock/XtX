@@ -240,12 +240,13 @@ D6b <- design_matrix(~ 0 + x:f:g, d6b, contrasts.arg = list(g = matrix(c(1e10, 0
 X6b <- as.matrix(D6b)
 expect_true(close_na(D6b %*% rep(1, ncol(X6b)), X6b %*% rep(1, ncol(X6b))))
 
-# 7. The quadratic form gives NaN when X V overflows in an omitted column
+# 7. The quadratic form of finite operands is exact when X V overflows, also
+#    in an omitted column, where the host has 0 * Inf
 d7 <- data.frame(f = factor(c("a", "b", "c")), x = c(1e300, 1, 1))
 D7 <- design_matrix(~ 0 + f + x, d7)
 X7 <- as.matrix(D7)
 V7 <- matrix(1e10, 4, 4)
-expect_true(close_na(quadratic_diagonal(D7, V7), rowSums((X7 %*% V7) * X7)))
+expect_true(close_na(quadratic_diagonal(D7, V7), c(Inf, 4e10, 4e10)))
 
 # 8. Formula subclasses with their own method keep their dispatch, and
 #    omitted arguments stay omitted

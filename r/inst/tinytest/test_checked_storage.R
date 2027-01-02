@@ -1,4 +1,5 @@
 library(XtX)
+source("helpers.R")
 
 local({
     old <- options(xtx.threads = 1L)
@@ -19,10 +20,12 @@ local({
 
         expect_identical(design_statistic(X), plain)
         expect_identical(design_statistic(X, "mean"), plain / 5)
-        expect_identical(design_statistic(X, weights = w), weighted)
-        expect_identical(design_statistic(X, "mean", weights = w), weighted / 7)
-        expect_identical(design_statistic(X[, 1L], weights = w), weighted[[1L]])
-        expect_identical(design_statistic(X[, 1L, drop = FALSE], weights = w), weighted[1L])
+        ## (numeric by numeric without groups: the unit is within the error)
+        mass <- c(2^101, 0, 0)
+        expect_true(within_contract(design_statistic(X, weights = w), weighted, mass, n = 5))
+        expect_true(within_contract(design_statistic(X, "mean", weights = w), weighted / 7, mass / 7, n = 5))
+        expect_true(within_contract(design_statistic(X[, 1L], weights = w), weighted[[1L]], mass[1L], n = 5))
+        expect_true(within_contract(design_statistic(X[, 1L, drop = FALSE], weights = w), weighted[1L], mass[1L], n = 5))
         expect_identical(design_statistic(X, by = g), sums)
         expect_identical(design_statistic(X, "mean", by = g), sums / c(2, 0, 3))
         expect_identical(design_statistic(X, by = key, weights = w), dots[c(1, 3), ])

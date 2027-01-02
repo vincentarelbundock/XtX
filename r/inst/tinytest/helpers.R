@@ -119,6 +119,23 @@ within_roundoff <- function(got, ref) {
         all(abs(a[!bad] - b[!bad]) <= (2 * t / (1 - 2 * t)) * M[!bad])
 }
 
+# Whether `got` has the attributes of the exact sums `want`, and each finite cell lies within the bound of its class in
+# notes/architecture/ARITHMETIC.md. `mass`: the sums of the magnitudes of the terms. `c`: 520 for numeric by numeric,
+# 2 for a level or a group by a numeric, 0 for levels and sums of one operand, the additions of a row for a projection
+# (ncol(X)) and for a quadratic form (2 * ncol(X)). `n` and `largest`: the rows of the pass and its largest term, for the
+# second-order error (a projection has none: n = 0). `under`: what partial products that are subnormal can lose. A cell
+# that is not finite must be that of `want`, also one whose bound overflows, and a cell without mass must be zero.
+within_contract <- function(got, want, mass, c = 520, n = 0, largest = max(mass), under = 0) {
+    u <- 2^-53
+    if (!identical(attributes(got), attributes(want)) || length(got) != length(want)) return(FALSE)
+    got <- as.vector(got)
+    want <- as.vector(want)
+    second <- if (n > 0) 16 * n^3 * u^2 * largest else 0
+    bound <- u * abs(want) + c * u * as.vector(mass) + second + under
+    exact <- !is.finite(want) | !is.finite(bound)
+    identical(got[exact], want[exact]) && isTRUE(all(abs(got[!exact] - want[!exact]) <= bound[!exact]))
+}
+
 product_reference <- function(X, B) {
     list(value = X %*% B, absolute = abs(X) %*% abs(B), terms = ncol(X))
 }

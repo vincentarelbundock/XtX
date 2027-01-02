@@ -1,7 +1,8 @@
 if (!at_home()) exit_file("at home only: not run on CRAN")
 library(XtX)
+source("helpers.R")
 
-## Plain integer and logical matrices use the checked diagonal reducer.
+## Plain integer and logical matrices use the same diagonal reducer.
 local({
     old <- options(xtx.threads = 1L, matprod = "default")
     on.exit(options(old))
@@ -10,7 +11,7 @@ local({
     expect_identical(gram_diagonal(A, c(huge, -huge)), c(ok = 0, missing = NA_real_))
     expect_identical(typeof(A), "integer")
     B <- cbind(ok = c(TRUE, TRUE, TRUE), zero = c(TRUE, FALSE, TRUE))
-    expect_identical(gram_diagonal(B, c(1e16, 1, -1e16)), c(ok = 1, zero = 0))
+    expect_true(within_contract(gram_diagonal(B, c(1e16, 1, -1e16)), c(ok = 1, zero = 0), 2e16, n = 3))
     expect_identical(typeof(B), "logical")
     expect_identical(gram_diagonal(matrix(c(TRUE, NA), 2L)), NA_real_)
     expect_true(is.nan(gram_diagonal(matrix(c(0L, 1L), 2L), c(Inf, 1))))
@@ -22,8 +23,8 @@ local({
     on.exit(options(old))
     D <- design_matrix(~ 0 + x, data.frame(x = rep(1, 3)))
     u <- c(1e16, 1, -1e16)
-    expect_identical(as.vector(crossprod(D, u)), 1)
-    expect_identical(as.vector(crossprod(D, cbind(u, -u))), c(1, -1))
+    expect_true(within_contract(as.vector(crossprod(D, u)), 1, 2e16, n = 3))
+    expect_true(within_contract(as.vector(crossprod(D, cbind(u, -u))), c(1, -1), 2e16, n = 3))
 
     options(xtx.structured = TRUE)
     eps <- .Machine$double.eps

@@ -11,6 +11,7 @@ import pytest
 import XtX
 from XtX import quadratic_diagonal
 from _frames import design_matrix, to_polars
+from _sums import assert_quadratic
 
 
 def same(a, b):
@@ -619,16 +620,14 @@ def test_repeated_columns_nonfinite_and_large():
     close(E @ np.array([1.0, 2.0]), [6.0, 12.0])
 
 
-@pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_repeated_columns_scaled_quadratic_overflow():
-    # entries and scales each within range, their product squared beyond it: x s V s x overflows in the
-    # dense matrix (Inf - Inf) where summing V first would give 0
+    # entries and scales each within range, their product squared beyond it: x s V s x overflows in
+    # the dense matrix (Inf - Inf), but the exact value of finite operands is 0
     D = XtX.from_array(np.array([[1e90], [1.0]]))
     s = np.array([1e40, 1.0])
     V = np.diag([1e80, -1e80])
     for E in (s * D, s * D - D, s * (D - 0.5 * D)):
-        X = np.asarray(E)[:, [0, 0]]
-        same(quadratic_diagonal(E[:, [0, 0]], V), np.sum((X @ V) * X, axis=1))
+        same(quadratic_diagonal(E[:, [0, 0]], V), [0., 0.])
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
@@ -719,7 +718,7 @@ def test_selected_permuted_cancellation():
     D = XtX.from_array(np.array([[1., 1., 1., np.inf]]))
     V = np.zeros((3, 3))
     V[:, 0] = [1e110, -1e110, 1.]
-    same(quadratic_diagonal(D[:, [0, 2, 1]], V), [1.])
+    assert_quadratic(quadratic_diagonal(D[:, [0, 2, 1]], V), np.ones((1, 3)), V)
 
 
 def test_repeated_repair_blocks():

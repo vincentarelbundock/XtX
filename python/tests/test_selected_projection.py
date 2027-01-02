@@ -5,6 +5,7 @@ from numpy.testing import assert_array_equal as same
 import pytest
 
 import XtX
+from _sums import assert_rows
 
 
 @pytest.fixture(autouse=True)
@@ -32,9 +33,8 @@ def test_checked_predictions_with_one_and_many_responses(kind, threads):
     else:
         X = XtX.from_array(A) if kind == "dense" else XtX.Design(dense=A)
     b = np.array([2.**60, 1., -2.**60])
-    same(X @ b, A[:, 0])
-    same(X @ b[:, None], A[:, :1])
-    same(X @ np.column_stack((b, -b)), A[:, :2] * [1., -1.])
+    for B in (b, b[:, None], np.column_stack((b, -b))):
+        assert_rows(X @ B, A, B)
 
 
 def test_nonfinite_coefficients_observe_implicit_zeros():
@@ -146,7 +146,7 @@ def test_exceptional_projection_follows_selected_order():
 def test_mixed_range_projection_including_final_rows(threads):
     XtX.options(threads=threads)
     # The first and penultimate rows cancel opposite overflowing products.
-    # The last row has a true overflow. Two half-quanta still sum to q.
+    # The last row has a true overflow. Two half-quanta can be lost.
     n, q, m = 8195, 2.**-1074, np.finfo(float).max
     A = np.zeros((n, 5), order="F")
     A[:, 2] = 1.
@@ -154,9 +154,13 @@ def test_mixed_range_projection_including_final_rows(threads):
     A[-1] = [2., 0., 0., .5, .5]
     B = np.array([[1., 1., 1., 0., 0.], [m, -m, 1., 2., 0.], [0., 0., 1., q, q]]).T
     want = np.ones((n, 3))
-    want[[0, -2]] = [4., 1., q]
-    want[-1] = [2., np.inf, q]
-    same(XtX.from_array(A) @ B, want)
+    want[[0, -2]] = [4., 1., 0.]
+    want[-1] = [2., np.inf, 0.]
+    got = XtX.from_array(A) @ B
+    tiny = [0, -2, -1]
+    assert_rows(got[tiny], A[tiny], B)
+    got[tiny, 2] = 0.
+    same(got, want)
 
 
 @pytest.mark.parametrize("threads", [1, 4])
