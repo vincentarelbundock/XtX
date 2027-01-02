@@ -562,25 +562,20 @@ void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *ro
 {
     int first = 0;
 #if defined(__GNUC__)
-    for (; m-first >= 8; first += 8) {
-        double *to = rows+(xtx_len)first*stride;
-        int j = 0;
-        for (; p-j >= 4; j += 4) for (int half = 0; half < 8; half += 4) {
-            const double *from = x+(xtx_len)j*ld+first+half;
-            double *out = to+(xtx_len)half*stride+j;
-            vec a, b, c, d;
-            memcpy(&a,from,sizeof a);
-            memcpy(&b,from+ld,sizeof b);
-            memcpy(&c,from+2*(xtx_len)ld,sizeof c);
-            memcpy(&d,from+3*(xtx_len)ld,sizeof d);
-            SWAP_SIDES(a,b,c,d);
-            memcpy(out,&a,sizeof a);
-            memcpy(out+stride,&b,sizeof b);
-            memcpy(out+2*(xtx_len)stride,&c,sizeof c);
-            memcpy(out+3*(xtx_len)stride,&d,sizeof d);
-        }
-        for (; j < stride; j++) for (int i = 0; i < 8; i++)
-            to[(xtx_len)i*stride+j] = j < p ? x[(xtx_len)j*ld+first+i] : 0;
+    /* Squares of four by four. Missing columns are zero. */
+    for (; m-first >= 8; first += 8) for (int j = 0; j < stride; j += 4) for (int half = 0; half < 8; half += 4) {
+        const double *from = x+(xtx_len)j*ld+first+half;
+        double *out = rows+(xtx_len)(first+half)*stride+j;
+        vec a = {0}, b = {0}, c = {0}, d = {0};
+        memcpy(&a,from,sizeof a);
+        if (p-j > 1) memcpy(&b,from+ld,sizeof b);
+        if (p-j > 2) memcpy(&c,from+2*(xtx_len)ld,sizeof c);
+        if (p-j > 3) memcpy(&d,from+3*(xtx_len)ld,sizeof d);
+        SWAP_SIDES(a,b,c,d);
+        memcpy(out,&a,sizeof a);
+        memcpy(out+stride,&b,sizeof b);
+        memcpy(out+2*(xtx_len)stride,&c,sizeof c);
+        memcpy(out+3*(xtx_len)stride,&d,sizeof d);
     }
 #endif
     for (int i = first; i < m; i++) for (int j = 0; j < stride; j++)
