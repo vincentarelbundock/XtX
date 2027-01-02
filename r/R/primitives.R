@@ -1377,7 +1377,7 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
             if (!is.double(x)) storage.mode(x) <- "double"
         }
         S <- xtx_crossprod_kernel(if (design) x else list(dense = x), weights, group$codes, G)
-        if (p == 1L || G == 1L) dim(S) <- c(G, p) else S <- t(S)
+        if (p == 1L || G == 1L) dim(S) <- c(G, p) else S <- .Call(C_xtx_transpose, S)
         S <- xtx_replay_sums(x, S, group$codes, weights)
     } else {
         ## Convert integer and logical matrices or expand unsupported

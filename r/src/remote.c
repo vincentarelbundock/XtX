@@ -232,6 +232,23 @@ static const double *as_doubles(SEXP x)
     return z;
 }
 
+/* t() of a plain numeric matrix with few rows and many columns. It visits
+   some columns at a time, so that they stay in the cache. */
+SEXP xtx_transpose(SEXP x)
+{
+    int p = nrows(x), G = ncols(x);
+    SEXP ans = PROTECT(allocMatrix(REALSXP,G,p));
+    const double *from = REAL_RO(x);
+    double *to = REAL(ans);
+    for (int at = 0; at < G; at += 64) {
+        int end = G-at < 64 ? G : at+64;
+        for (int j = 0; j < p; j++) for (int g = at; g < end; g++)
+            to[g+(R_xlen_t)G*j] = from[j+(R_xlen_t)p*g];
+    }
+    UNPROTECT(1);
+    return ans;
+}
+
 /* anyNA() of a result, which is nearly always finite. */
 SEXP xtx_missing_cells(SEXP x)
 {

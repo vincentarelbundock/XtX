@@ -136,6 +136,7 @@ static inline int xtx_row_packet(SEXP designs, SEXP inputs, SEXP ops, SEXP resul
         XLENGTH(results) <= XTX_RESULT_WORDS*XTX_EXPR_MAX && !(XLENGTH(results)%XTX_RESULT_WORDS);
 }
 SEXP xtx_missing_cells(SEXP);
+SEXP xtx_transpose(SEXP);
 SEXP xtx_repair_rows(SEXP);
 SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);

@@ -1121,7 +1121,7 @@ xtx_crossprod_sparse <- function(W, X) {
         S <- matrix(0, G, p)
     } else if (jac_kernel_ok(xtx_unsub(X), dense = TRUE)) {
         codes <- rep.int(seq_len(G), counts)
-        S <- t(xtx_crossprod_kernel(X, W@x, codes, G, W@i))
+        S <- .Call(C_xtx_transpose, xtx_crossprod_kernel(X, W@x, codes, G, W@i))
         S <- xtx_replay_sums(X, S, codes, W@x, W@i)
     } else {
         ## A host-only design needs at most one source column at a time.

@@ -48,6 +48,26 @@ for (threads in 1:2) {
     for (key in names(all)) expect_identical(step(w = w, outputs = key), all[key])
 }
 
+## Group sums of strips of four columns, and of a last column alone. Zeros
+## need an estimate of their own, and missing values the host's arithmetic.
+n <- 5000L
+w <- rnorm(n)
+for (p in c(1L, 4L, 5L, 11L)) for (G in c(3L, 2500L)) for (threads in 1:2) {
+    options(xtx.threads = threads)
+    g <- c(seq_len(G), sample.int(G, n - G, TRUE))
+    X <- matrix(rnorm(n * p), n)
+    X[sample(length(X), length(X) / 2)] <- 0
+    expect_equal(unname(rowsum(design_matrix(X), g)), unname(base::rowsum(X, g)), tolerance = 1e-12)
+    expect_equal(unname(rowsum(w * design_matrix(X), g)), unname(base::rowsum(w * X, g)), tolerance = 1e-12)
+    whole <- round(4 * X)
+    expect_identical(unname(rowsum(design_matrix(whole), g)), unname(base::rowsum(whole, g)))
+    X[7L, p] <- NA
+    X[9L, 1L] <- Inf
+    S <- rowsum(design_matrix(X), g)
+    expect_identical(unname(is.na(S)), unname(is.na(base::rowsum(X, g))))
+    expect_identical(unname(is.infinite(S)), unname(is.infinite(base::rowsum(X, g))))
+}
+
 ## Many groups: each column has its own table of sums.
 n <- 30000L
 X <- matrix(rnorm(20 * n), n)

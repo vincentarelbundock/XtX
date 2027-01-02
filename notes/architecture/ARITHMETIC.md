@@ -146,14 +146,15 @@ to its level. A dense matrix of responses can instead use a checked
 rectangular product. Uncertain cells can replay the original terms.
 
 For a grouped dense transpose with direct inputs, a worker can own
-whole columns and reuse one table of G cells. This avoids merging
-copies of the full table. With few columns the row split can leave
-less work on the busiest worker. For n rows, p columns and R row
-workers, count `ceil(n/R) p` updates and `(R - 1) G p` merges. For
-C column workers count `ceil(p/C) n` updates. Use the row split when
-its table fits and its count is lower. Computed weights stay in the
-row program. Both schedules use the same accumulator. A failed
-screen in the column pass hands the reduction to the general row
+strips of four columns and reuse one table of G rows. This avoids merging
+copies of the full table. A row of the table has the compensated sums of
+the strip in one line of the cache. For a group of m rows the error of
+a sum is at most `(m DBL_EPSILON)² max |w| √m ‖x‖`, where ‖x‖ is the norm of
+the whole column. A strip with a cell above the target, such as the sum
+of zeros, or with a norm outside 10⁻⁵⁰ to 10⁵⁰, runs again one column at a time
+with a risk per cell. With few columns a row split can leave
+less work on the busiest worker. A failed
+screen hands the reduction to the general row
 program for the usual checks and replay.
 
 `gram_diagonal(X, weights = w)` reduces `Σᵢ wᵢ xᵢⱼ xᵢⱼ` for each requested

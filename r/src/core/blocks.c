@@ -582,34 +582,87 @@ void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *ro
         rows[(xtx_len)i*stride+j] = j < p ? x[(xtx_len)j*ld+i] : 0;
 }
 
-INLINE void scatter_rows(double *table, double *mass, const int *index, const double *a, const double *h,
-                         const double *rows, int stride, int width, int m, int residual)
+/* Four columns of the table at a time, straight from the columns. A
+   compensated addition keeps the residual of the sum, and of the product. */
+INLINE void scatter_columns(double *table, const int *index, const double *a, const double *x, int ld, int p,
+                            int stride, int m, int residual, double *norms)
 {
-    for (int i = 0; i < m; i++) {
-        double scale = a ? a[i] : 1;
-        const double *restrict x = rows+(xtx_len)i*stride;
-        double *restrict sum = table+(xtx_len)index[i]*2*width, *restrict error = sum+width;
-        mass[index[i]] += h ? h[i] : 1;
-        for (int j = 0; j < width; j += XTX_BLOCK_LANES) {
-            SIMD
-            for (int k = j; k < j+XTX_BLOCK_LANES; k++) {
-                double v = xtx_rounded_product(scale,x[k]);
-                double t = sum[k]+v, z = t-sum[k];
-                double c = (sum[k]-(t-z))+(v-z);
-                if (residual) c += fma(scale,x[k],-v);
-                error[k] += c;
-                sum[k] = t;
+    for (int j = 0; j < p; j += XTX_BLOCK_LANES) {
+        int lanes = p-j < XTX_BLOCK_LANES ? p-j : XTX_BLOCK_LANES, i = 0;
+#if defined(__GNUC__)
+        vec square[XTX_BLOCK_LANES] = {{0}};
+        for (; m-i >= XTX_BLOCK_LANES; i += XTX_BLOCK_LANES) {
+            vec row[XTX_BLOCK_LANES] = {{0}};
+            UNROLL
+            for (int k = 0; k < XTX_BLOCK_LANES; k++) if (k < lanes) {
+                const double *from = x+(xtx_len)(j+k)*ld+i;
+                PREFETCH(from+AHEAD);
+                memcpy(row+k,from,sizeof *row);
+                if (norms) square[k] += row[k]*row[k];
             }
+            SWAP_SIDES(row[0],row[1],row[2],row[3]);
+            /* The rows of a large table are far apart. */
+            if (m-i > 64+XTX_BLOCK_LANES) for (int k = 0; k < XTX_BLOCK_LANES; k++) {
+                const double *next = table+(xtx_len)index[i+64+k]*2*stride+j;
+                PREFETCH(next);
+                PREFETCH(next+stride);
+            }
+            UNROLL
+            for (int k = 0; k < XTX_BLOCK_LANES; k++) {
+                double *sum = table+(xtx_len)index[i+k]*2*stride+j;
+                vec s, e, v = row[k], low = {0}, t, z;
+                memcpy(&s,sum,sizeof s);
+                memcpy(&e,sum+stride,sizeof e);
+                if (a) {
+                    vec scale;
+                    SPLAT(scale,a[i+k]);
+                    v = scale*row[k];
+                    if (residual) FUSED(low,scale,row[k],-v);
+                }
+                t = s+v;
+                z = t-s;
+                e += (s-(t-z))+(v-z);
+                if (residual) e += low;
+                memcpy(sum,&t,sizeof t);
+                memcpy(sum+stride,&e,sizeof e);
+            }
+        }
+        if (norms) for (int k = 0; k < lanes; k++) for (int l = 0; l < XTX_BLOCK_LANES; l++) norms[j+k] += square[k][l];
+#endif
+        for (; i < m; i++) for (int k = j; k < j+lanes; k++) {
+            double *sum = table+(xtx_len)index[i]*2*stride+k, u = x[(xtx_len)k*ld+i];
+            double v = a ? xtx_rounded_product(a[i],u) : u, t = *sum+v, z = t-*sum;
+            sum[stride] += (*sum-(t-z))+(v-z);
+            if (residual) sum[stride] += fma(a[i],u,-v);
+            *sum = t;
+            if (norms) norms[k] += u*u;
         }
     }
 }
 
 CLONES
-void xtx_scatter_rows(double *table, double *mass, const int *index, const double *a, const double *h,
-                      const double *rows, int stride, int width, int m, int residual)
+void xtx_scatter_columns(double *table, double *mass, const int *index, const double *a, const double *h,
+                         const double *x, int ld, int p, int stride, int m, int residual, double *norms)
 {
-    if (residual && a) scatter_rows(table,mass,index,a,h,rows,stride,width,m,1);
-    else scatter_rows(table,mass,index,a,h,rows,stride,width,m,0);
+    if (!a) scatter_columns(table,index,NULL,x,ld,p,stride,m,0,norms);
+    else if (residual) scatter_columns(table,index,a,x,ld,p,stride,m,1,norms);
+    else scatter_columns(table,index,a,x,ld,p,stride,m,0,norms);
+    if (mass) for (int i = 0; i < m; i++) mass[index[i]] += h ? h[i] : 1;
+}
+
+CLONES
+int xtx_table_totals(double *out, int step, const double *table, int p, int stride, const double *size,
+                     const double *bound, xtx_len rows)
+{
+    /* Slack for the rounding of this comparison. */
+    const double relative = 0.99*XTX_DOT_RELATIVE;
+    int ok = 1;
+    for (xtx_len r = 0; r < rows; r++) for (int j = 0; j < p; j++) {
+        double z = table[2*stride*r+j]+table[2*stride*r+stride+j], most = relative*fabs(z);
+        out[r*step+j] = z;
+        ok &= (bound[j]*size[r] <= most) & (most < relative*DBL_MAX);
+    }
+    return ok;
 }
 
 /* ------------------------------------------------------------------------

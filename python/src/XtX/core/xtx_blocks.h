@@ -25,6 +25,14 @@ static inline int xtx_padded(int width)
     return (width+XTX_BLOCK_LANES-1)/XTX_BLOCK_LANES*XTX_BLOCK_LANES;
 }
 
+/* Columns of a table of sums. Its rows are not a multiple of 256 bytes
+   apart, which would map a column to a few sets of the cache. */
+static inline int xtx_table_stride(int width)
+{
+    int stride = xtx_padded(width);
+    return stride%16 ? stride : stride+XTX_BLOCK_LANES;
+}
+
 /* What is known of the weights, or of a column, in some rows. `least` is
    the smallest nonzero magnitude. */
 typedef struct {
@@ -77,11 +85,16 @@ static inline xtx_len xtx_tile_work(int p)
 /* Transpose a tile to rows of `stride` (a multiple of four), padded with zeros. */
 void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *rows);
 
-/* Add a[i] * rows[i] to the cells of row index[i]. A row of the table holds
-   `width` sums, then their corrections. `mass` gets |h[i]|, the squared norm
-   of the scale. With `residual`, products enter without error. */
-void xtx_scatter_rows(double *table, double *mass, const int *index, const double *a, const double *h,
-                      const double *rows, int stride, int width, int m, int residual);
+/* Add a[i] * x[i,] to the cells of row index[i]. A row of the table holds
+   `stride` sums, then their corrections. `mass` can get |h[i]|, the squared
+   norm of the scale. With `residual`, products enter without error. `norms`
+   can get the sum of squares of each column of x. */
+void xtx_scatter_columns(double *table, double *mass, const int *index, const double *a, const double *h,
+                         const double *x, int ld, int p, int stride, int m, int residual, double *norms);
+/* The sums of such a table, `step` apart for each row. Returns zero if a
+   relative error can exceed the target, when it is below bound[j]*size[row]. */
+int xtx_table_totals(double *out, int step, const double *table, int p, int stride, const double *size,
+                     const double *bound, xtx_len rows);
 
 /* Sums by level of products w*x*y whose magnitudes are below 2^exponent.
    Each product is split at a fixed bit: the high parts add exactly between

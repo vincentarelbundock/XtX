@@ -549,7 +549,6 @@ typedef struct product_plan {
        for each pair where they are vectors. */
     enum { NO_BLOCK, TILES, DOTS } block_kind;
     int tile;              /* rows */
-    int from[2], to[2];    /* the numeric columns that row jobs use */
     int lazy;              /* look at the range of a column only if its dot is doubtful */
     int deferred[2];       /* or if the norms of the columns of a side do not vouch for it */
     int factors;           /* of a product: columns and the weight */
@@ -718,7 +717,7 @@ static void request_rows(product_plan *q, int side, const encoding *axis, operan
     }
     if (missing < XTX_BLOCK_LANES) return;
     if (axis) ((encoding *)axis)->used = 1;
-    int width = last-first+1, stride = xtx_padded(width), buckets = axis ? axis->buckets : 1;
+    int width = last-first+1, stride = xtx_table_stride(width), buckets = axis ? axis->buckets : 1;
     double rows = (double)buckets*(q->groups+q->excluded);
     int factors = q->weighted+(operand_id(q,scale) != 0);
     row_job *job = q->jobs+q->njobs;
@@ -727,8 +726,6 @@ static void request_rows(product_plan *q, int side, const encoding *axis, operan
         .base=(xtx_len)fmin(q->size,(double)PTRDIFF_MAX/2),
         .mass=(xtx_len)fmin(q->size+rows*2*stride,(double)PTRDIFF_MAX/2)};
     q->size += rows*(2.*stride+1);
-    if (q->to[side] == 0 || first < q->from[side]) q->from[side] = first;
-    if (last >= q->to[side]) q->to[side] = last+1;
     for (int k = first; k <= last; k++) {
         cell_set *c = q->sets+out[(xtx_len)k*step].id;
         if (c->kind != UNPLACED) continue;
@@ -1028,7 +1025,7 @@ static void observe_range(product_state *s, xtx_extent e, double least, double m
 /* Buffers of a worker for one block of rows. */
 typedef struct {
     int *group, *index, *slot;
-    double *tile, *rows;
+    double *tile;
     xtx_terms terms;
 } row_scratch;
 
@@ -1109,45 +1106,43 @@ static void add_tiles(const product_plan *q, product_state *s, row_panel *const 
         for (int c = 0; c < side[k]->dense; c++) observe_grid(s->grid[k]+c,pack[k]+(xtx_len)c*side[k]->lead,m,q->bits);
     }
     observe_grid(&s->weights,w,m,q->bits);
-    int nx = q->side[0]->dense, ny = q->side[1]->dense;
+    int nx = q->side[0]->dense, ny = q->side[1]->dense, sweep[2] = {-1,-1};
+    for (int j = 0; j < q->njobs; j++) {
+        const row_job *job = q->jobs+j;
+        const double *u = operand_values(side,job->scale,first);
+        observe_grid(s->scales+j,u,m,q->bits);
+        /* A pass over all columns can add their squares too. */
+        if (!w && !u && !job->first && job->width == side[job->side]->dense) sweep[q->same ? 0 : job->side] = j;
+    }
+    double scale[XTX_TILE_MOST], size[XTX_TILE_MOST];
     for (int at = 0; at < m; at += q->tile) {
         int rows = m-at < q->tile ? m-at : q->tile;
         const double *h = w ? w+at : NULL;
         if (s->mixed) for (int k = 0; k < (q->same ? 1 : 2); k++)
-            if (pack[k]) xtx_block_norms(s->norms[k],pack[k]+at,(int)side[k]->lead,side[k]->dense,h,rows);
-        if (q->block_kind != TILES) continue;
-        xtx_tile_product(pack[0]+at,nx,(int)side[0]->lead,q->same ? NULL : pack[1]+at,ny,(int)side[1]->lead,h,rows,
-                         !s->tiled,q->split,z->tile,s->sum,s->error);
-        s->tiled = 1;
-    }
-    double scale[XTX_TILE_ROWS], size[XTX_TILE_ROWS];
-    for (int k = 0; k < 2; k++) {
-        const row_panel *x = side[k];
-        if (!q->to[k]) continue;
-        /* The padding can hold the next columns. Its sums are not read. */
-        int from = q->from[k], width = q->to[k]-from, stride = xtx_padded(width), step = 3072/stride;
-        step = step < 32 ? 32 : step > XTX_TILE_ROWS ? XTX_TILE_ROWS : step/8*8;
-        for (int at = 0; at < m; at += step) {
-            int rows = m-at < step ? m-at : step;
-            const double *h = w ? w+at : NULL;
-            xtx_tile_rows(pack[k]+(xtx_len)from*x->lead+at,(int)x->lead,rows,width,stride,z->rows);
-            for (int j = 0; j < q->njobs; j++) {
-                const row_job *job = q->jobs+j;
-                if (job->side != k) continue;
-                const double *u = operand_values(side,job->scale,first), *a = h;
-                if (!at) observe_grid(s->scales+j,u,m,q->bits);
-                if (u) {
-                    u += at;
-                    for (int i = 0; i < rows; i++) {
-                        scale[i] = h ? h[i]*u[i] : u[i];
-                        size[i] = fabs(scale[i]*u[i]);
-                    }
-                    a = scale;
-                } else if (h) for (int i = 0; i < rows; i++) size[i] = fabs(h[i]);
-                const int *index = cell_index(p,job->axis,NULL,job->buckets,start,at,rows,z);
-                xtx_scatter_rows(s->cells+job->base,s->cells+job->mass,index,a,a ? size : NULL,
-                                 z->rows+job->first-from,stride,job->stride,rows,!job->rounded);
-            }
+            if (pack[k] && sweep[k] < 0)
+                xtx_block_norms(s->norms[k],pack[k]+at,(int)side[k]->lead,side[k]->dense,h,rows);
+        if (q->block_kind == TILES) {
+            xtx_tile_product(pack[0]+at,nx,(int)side[0]->lead,q->same ? NULL : pack[1]+at,ny,(int)side[1]->lead,h,
+                             rows,!s->tiled,q->split,z->tile,s->sum,s->error);
+            s->tiled = 1;
+        }
+        for (int j = 0; j < q->njobs; j++) {
+            const row_job *job = q->jobs+j;
+            const row_panel *x = side[job->side];
+            const double *u = operand_values(side,job->scale,first), *a = h;
+            if (u) {
+                u += at;
+                for (int i = 0; i < rows; i++) {
+                    scale[i] = h ? h[i]*u[i] : u[i];
+                    size[i] = fabs(scale[i]*u[i]);
+                }
+                a = scale;
+            } else if (h) for (int i = 0; i < rows; i++) size[i] = fabs(h[i]);
+            const int *index = cell_index(p,job->axis,NULL,job->buckets,start,at,rows,z);
+            xtx_scatter_columns(s->cells+job->base,s->cells+job->mass,index,a,a ? size : NULL,
+                                pack[job->side]+(xtx_len)job->first*x->lead+at,(int)x->lead,job->width,job->stride,rows,
+                                !job->rounded,
+                                s->mixed && (sweep[0] == j || sweep[1] == j) ? s->norms[job->side] : NULL);
         }
     }
 }
@@ -2943,29 +2938,81 @@ static int mapped_product(const row_panel *x, const row_panel *y, int G, int wor
 }
 
 typedef struct {
+    const row_pass *pass;
     const xtx_row_design *d;
-    xtx_partition by;
     const double *w;
-    xtx_dot *sums;
-    long double scale;
-    double *out;
+    double most, *out;        /* most: of |w| */
+    /* By worker: `size` is known after its first strip. */
+    struct { double *table, *count, *size, norms[XTX_BLOCK_LANES]; int sized; } *workers;
 } column_task;
 
-/* Assign complete columns. A worker reuses one table for all of its
-   columns, even when an interrupt check splits a column into chunks. */
+/* One column at a time, with an estimate for each sum. */
+static void finish_columns(const column_task *job, int t, int j, int width)
+{
+    const row_pass *p = job->pass;
+    xtx_len n = job->d->n, G = p->by.domain;
+    double *out = job->out+j;
+    xtx_dot *s = (xtx_dot *)job->workers[t].table;
+    for (int k = 0; k < width; k++) {
+        memset(s,0,(size_t)G*sizeof(*s));
+        group_column(s,p->by,0,(int)n,job->d->matrix+n*(j+k),job->w);
+        for (xtx_len g = 0; g < G; g++) out[k+job->d->p*g] = xtx_dot_value(s+g,p->error_scale);
+    }
+}
+
+/* One strip of columns, from its table. With m rows in a group, its
+   compensated sum is off by less than (m epsilon)^2 times the sum of
+   |w x|, which is below max |w| sqrt(m) |x|. */
+static void finish_strip(const column_task *job, int t, int j, int width)
+{
+    const row_pass *p = job->pass;
+    xtx_len n = job->d->n, G = p->by.domain;
+    const double *count = job->workers[t].count;
+    double *size = job->workers[t].size, *out = job->out+j, bound[XTX_BLOCK_LANES];
+    if (!job->workers[t].sized)
+        for (xtx_len g = 0; g < G; g++) size[g] = (count[g]+3)*(count[g]+3)*sqrt(count[g]);
+    job->workers[t].sized = 1;
+    int ok = 1;
+    for (int k = 0; k < width; k++) {
+        double norm = sqrt(job->workers[t].norms[k]);
+        bound[k] = DBL_EPSILON*DBL_EPSILON*job->most*norm;
+        /* The squares of a small column can all have underflowed. */
+        ok &= norm > 1e-50 && norm < 1e50;
+    }
+    ok &= xtx_table_totals(out,job->d->p,job->workers[t].table,width,XTX_BLOCK_LANES,size,bound,G);
+    if (!ok) finish_columns(job,t,j,width);
+}
+
+/* Assign strips of columns. A worker reuses one table for all of its
+   strips, even when an interrupt check splits a strip into chunks. */
 static void group_columns(void *ctx, int t, xtx_len at, xtx_len end, int first, int last)
 {
     (void)first; (void)last;
     column_task *job = ctx;
-    xtx_len n = job->d->n, p = job->d->p, G = job->by.domain;
-    xtx_dot *s = job->sums+t*G;
+    const row_pass *p = job->pass;
+    const xtx_row_design *d = job->d;
+    xtx_len n = d->n, rows = (xtx_len)p->by.domain+1;
+    double *table = job->workers[t].table, *count = job->workers[t].count;
+    int group[XTX_TILE_MOST];
     while (at < end) {
-        xtx_len j = at/n, row = at%n;
+        int j = (int)(at/n)*XTX_BLOCK_LANES, width = d->p-j < XTX_BLOCK_LANES ? d->p-j : XTX_BLOCK_LANES;
+        xtx_len row = at%n;
         int m = (int)(n-row < end-at ? n-row : end-at);
-        if (row == 0) memset(s,0,(size_t)G*sizeof(*s));
-        group_column(s,job->by,row,m,job->d->matrix+at,job->w ? job->w+row : NULL);
-        if (row+m == n) for (xtx_len g = 0; g < G; g++)
-            job->out[j+p*g] = xtx_dot_value(s+g,job->scale);
+        if (m > XTX_TILE_MOST) m = XTX_TILE_MOST;
+        if (width == 1) {
+            /* A smaller table, which more often fits the caches. */
+            if (!row) finish_columns(job,t,j,1);
+            at += n-row < end-at ? n-row : end-at;
+            continue;
+        }
+        if (!row) {
+            memset(table,0,2*XTX_BLOCK_LANES*(size_t)rows*sizeof(double));
+            memset(job->workers[t].norms,0,sizeof job->workers[t].norms);
+        }
+        group_index(p,row,m,group);
+        xtx_scatter_columns(table,job->workers[t].sized ? NULL : count,group,job->w ? job->w+row : NULL,NULL,d->matrix+n*j+row,(int)n,width,
+                            XTX_BLOCK_LANES,m,1,job->workers[t].norms);
+        if (row+m == n) finish_strip(job,t,j,width);
         at += m;
     }
 }
@@ -2989,15 +3036,17 @@ static int grouped_score(row_pass *p, const xtx_row_design *d, int root,
         }
     } else if (op[0] != XTX_EXPR_ONE) return 0;
     if (n > INT_MAX) return 0;
-    xtx_len cap = (xtx_len)(XTX_RED_MAX_BYTES/sizeof(xtx_dot))/G;
+    size_t cells = 2*XTX_BLOCK_LANES*((size_t)G+1);
+    xtx_len cap = (xtx_len)(XTX_RED_MAX_BYTES/sizeof(double)/cells);
     if (!cap) return 0;
-    int T = xtx_reduce_threads(p->threads,d->p,(double)n*d->p,0);
+    int strips = (d->p+XTX_BLOCK_LANES-1)/XTX_BLOCK_LANES, T = xtx_reduce_threads(p->threads,strips,(double)n*d->p,0);
     if (T > cap) T = (int)cap;
-    /* Count updates on the longest worker plus serial merges. When
-       columns leave workers idle a row split can still do less work. */
+    /* Count updates on the longest worker. When columns leave workers idle
+       a row split can still do less work. Each of its workers has a table to
+       clear and to merge, which takes as long as some six updates per cell. */
     int rows = budget->workers;
-    double row_work = (xtx_block_count(n,rows)+(double)(rows-1)*G)*d->p;
-    double col_work = (double)xtx_block_count(d->p,T)*n;
+    double row_work = (xtx_block_count(n,rows)+(rows > 1 ? 6.*rows*G : 0))*d->p;
+    double col_work = fmin(d->p,(double)xtx_block_count(strips,T)*XTX_BLOCK_LANES)*n;
     if (d->p <= budget->capacity/G && row_work < col_work) return 0;
     /* All results in this call share a pinned partition. A successful
        full check covers the remaining columns, row batches and retries. */
@@ -3005,10 +3054,21 @@ static int grouped_score(row_pass *p, const xtx_row_design *d, int root,
         if (!valid_groups(p->by,0,n)) return 0;
         p->groups_checked = 1;
     }
+    xtx_extent weights = w ? xtx_block_extent(w,(int)n) : (xtx_extent){1,1,1,0,1};
+    if (!weights.finite || weights.most > 1e150 || weights.least < 1e-150) return 0;
     void *mark = xtx_mark();
-    column_task job = {d,p->by,w,xtx_alloc(T*G,sizeof(xtx_dot)),p->error_scale,out};
+    column_task job = {.pass=p,.d=d,.w=w,.most=weights.most,.out=out,.workers=xtx_alloc(T,sizeof(*job.workers))};
+    for (int t = 0; t < T; t++) {
+        /* A row of the table is a line of the cache. */
+        job.workers[t].table = xtx_alloc(cells+8,sizeof(double));
+        job.workers[t].table += (64-(uintptr_t)job.workers[t].table%64)%64/sizeof(double);
+        job.workers[t].count = xtx_alloc(2*((size_t)G+1),sizeof(double));
+        job.workers[t].size = job.workers[t].count+G+1;
+        memset(job.workers[t].count,0,((size_t)G+1)*sizeof(double));
+        job.workers[t].sized = 0;
+    }
     /* Include initialization and finalization, even for empty groups. */
-    xtx_reduce_batches(n*d->p,T,(int)n,1,1+2.*G/n,group_columns,&job);
+    xtx_reduce_batches(n*strips,T,(int)n,1,4+8.*G/n,group_columns,&job);
     xtx_release(mark);
     /* Every active nonfinite weight or entry also leaves a nonfinite
        cell. Let the row program perform exact or host replay. */
@@ -3054,8 +3114,8 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
     p->route[k] = GENERAL;
     xtx_len size = shape.width*G;
     /* One row of sums per group leaves the caches if there are many groups.
-       The sums of a single column can still fit. */
-    if (p->by.codes && a >= 0 && b < 0 && d[a].matrix && !p->diagonal && size > 4*XTX_BLAS_PANEL &&
+       The sums of a few columns can still fit. */
+    if (p->by.codes && a >= 0 && b < 0 && d[a].matrix && !p->diagonal &&
         grouped_score(p,d+a,root,budget,p->out[k])) {
         p->route[k] = COMPLETE;
         p->offset[k+1] = p->offset[k];
@@ -3430,7 +3490,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     /* Columns are never a power of two apart, which would map a row of
        them to a few sets of the cache. */
-    xtx_len lead = ((xtx_len)block+7)/8*8+8, tile = 0, own = 0, row = 0;
+    xtx_len lead = ((xtx_len)block+7)/8*8+8, tile = 0, own = 0;
     int plans = 0;
     for (int k = 0; k < nr; k++) if (p.plan[k]) {
         const product_plan *q = p.plan[k];
@@ -3439,7 +3499,6 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         xtx_len size = q->block_kind != TILES ? 0 : q->split ? q->split*xtx_strip_work((int)nx) : xtx_tile_work((int)nx);
         if (size > tile) tile = size;
         if (!q->split && size > own) own = size;
-        if (q->njobs) row = nx > ny ? (nx > row ? nx : row) : (ny > row ? ny : row);
     }
     row_worker *workers = xtx_alloc(T,sizeof(*workers));
     for (int t = 0; t < T; t++) {
@@ -3455,8 +3514,6 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
             z->slot = z->index+block;
             /* The first worker calls the threads that share a tile. */
             if (t ? own : tile) z->tile = xtx_alloc(t ? own : tile,sizeof(double));
-            /* A block of columns is padded to whole vectors. */
-            if (row) z->rows = xtx_alloc((XTX_TILE_ROWS+1)*((size_t)row+2*XTX_BLOCK_LANES),sizeof(double));
         }
         for (int j = 0; j < nodes; j++) {
             row_panel *x = panels+ops[3*j+1];
