@@ -113,7 +113,9 @@ int xtx_block_levels(int *level, const int *codes, int origin, int domain, int m
 void xtx_add_index(int *restrict index, const int *restrict level, int step, int m);
 
 /* z += x*b, several columns at a time. */
-void xtx_block_project(double *restrict z, const double *const *x, const double *b, int p, int m);
+void xtx_block_project(double *restrict z, const double *start, const double *const *x, const double *b, int p, int m);
+void xtx_block_take(double *restrict z, const double *coef, const int *index, int m);
+int xtx_block_accept(const double *z, double bound, int m);
 /* z += u*coef[index], u can be NULL */
 void xtx_block_lookup(double *restrict z, const double *coef, const int *index, const double *u, int m);
 

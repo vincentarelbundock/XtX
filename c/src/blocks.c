@@ -51,6 +51,9 @@ typedef int64_t bits __attribute__((vector_size(8*WIDTH)));
 #define SMALL_SIZE(out,a) do { vec a_ = (a); \
     for (int i_ = 0; i_ < WIDTH; i_++) a_[i_] = a_[i_] == 0 ? -INFINITY : -fabs(a_[i_]); \
     (out) = a_; } while (0)
+#define SIZE(out,a) do { vec a_ = (a); \
+    for (int i_ = 0; i_ < WIDTH; i_++) a_[i_] = fabs(a_[i_]); \
+    (out) = a_; } while (0)
 #define SPLAT(out,v) do { for (int i_ = 0; i_ < WIDTH; i_++) (out)[i_] = (v); } while (0)
 #define PREFETCH(p) __builtin_prefetch(p)
 #define UNROLL _Pragma("GCC unroll 4")
@@ -61,6 +64,7 @@ typedef int64_t bits;
 #define FUSED(out,a,b,c) ((out) = fma(a,b,c))
 #define LARGER(out,a,b) ((out) = (a) > (b) ? (a) : (b))
 #define SMALL_SIZE(out,a) ((out) = (a) == 0 ? -INFINITY : -fabs(a))
+#define SIZE(out,a) ((out) = fabs(a))
 #define SPLAT(out,v) ((out) = (v))
 #define PREFETCH(p) ((void)0)
 #define UNROLL
@@ -117,25 +121,23 @@ CLONES
 double xtx_block_most(const double *x, int m)
 {
     enum { PARTS = LANES/WIDTH };
-    vec high[PARTS], low[PARTS];
-    for (int k = 0; k < PARTS; k++) {
-        SPLAT(high[k],0);
-        SPLAT(low[k],0);
-    }
+    vec high[PARTS];
+    for (int k = 0; k < PARTS; k++) SPLAT(high[k],0);
     int i = 0;
     for (; m-i >= LANES; i += LANES) {
+        PREFETCH(x+i+AHEAD);
+        PREFETCH(x+i+AHEAD+8);
         UNROLL
         for (int k = 0; k < PARTS; k++) {
             vec a;
             memcpy(&a,x+i+k*WIDTH,sizeof a);
+            SIZE(a,a);
             LARGER(high[k],a,high[k]);
-            LARGER(low[k],-a,low[k]);
         }
     }
-    double top[2*LANES], most = 0;
+    double top[LANES], most = 0;
     memcpy(top,high,sizeof high);
-    memcpy(top+LANES,low,sizeof low);
-    for (int k = 0; k < 2*LANES; k++) if (top[k] > most) most = top[k];
+    for (int k = 0; k < LANES; k++) if (top[k] > most) most = top[k];
     for (; i < m; i++) if (fabs(x[i]) > most) most = fabs(x[i]);
     return most;
 }
@@ -701,10 +703,30 @@ void xtx_add_index(int *restrict index, const int *restrict level, int step, int
    Projections
    ------------------------------------------------------------------------ */
 
+/* Starts at a constant, or adds to the values if this is NULL. */
 CLONES
-void xtx_block_project(double *restrict z, const double *const *x, const double *b, int p, int m)
+void xtx_block_project(double *restrict z, const double *start, const double *const *x, const double *b, int p, int m)
 {
     int j = 0;
+    if (start) {
+        double a = *start;
+        if (p >= 4) {
+            const double *x0 = x[0], *x1 = x[1], *x2 = x[2], *x3 = x[3];
+            double b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
+            SIMD
+            for (int i = 0; i < m; i++) z[i] = (((a+x0[i]*b0)+x1[i]*b1)+x2[i]*b2)+x3[i]*b3;
+            j = 4;
+        } else if (p) {
+            const double *x0 = x[0];
+            double b0 = b[0];
+            SIMD
+            for (int i = 0; i < m; i++) z[i] = a+x0[i]*b0;
+            j = 1;
+        } else {
+            SIMD
+            for (int i = 0; i < m; i++) z[i] = a;
+        }
+    }
     for (; p-j >= 4; j += 4) {
         const double *x0 = x[j], *x1 = x[j+1], *x2 = x[j+2], *x3 = x[j+3];
         double b0 = b[j], b1 = b[j+1], b2 = b[j+2], b3 = b[j+3];
@@ -717,6 +739,21 @@ void xtx_block_project(double *restrict z, const double *const *x, const double 
         SIMD
         for (int i = 0; i < m; i++) z[i] += x0[i]*b0;
     }
+}
+
+void xtx_block_take(double *restrict z, const double *coef, const int *index, int m)
+{
+    for (int i = 0; i < m; i++) z[i] = coef[index[i]];
+}
+
+/* Is each sum far above the bound of its error? */
+CLONES
+int xtx_block_accept(const double *z, double bound, int m)
+{
+    double bad = 0;
+    SIMD_SUM(bad)
+    for (int i = 0; i < m; i++) bad += xtx_projection_accepted(z[i],bound) ? 0. : 1.;
+    return bad == 0;
 }
 
 void xtx_block_lookup(double *restrict z, const double *coef, const int *index, const double *u, int m)
