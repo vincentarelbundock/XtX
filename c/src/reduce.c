@@ -3530,13 +3530,6 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
     return XTX_ROW_OK;
 }
 
-static xtx_extent column_extent(const double *v, xtx_len n)
-{
-    xtx_extent e = {INFINITY,0,0,0,1};
-    for (xtx_len at = 0; at < n; at += 65536) xtx_extent_join(&e,xtx_block_extent(v+at,n-at < 65536 ? (int)(n-at) : 65536));
-    return e;
-}
-
 /* The dot product of a column and the weight shows its own overflow. It can
    lose terms by underflow only if it is tiny. Then look at the range. */
 static void inspect_columns(const row_pass *p, product_plan *q, const row_panel *x, int a, int block,
@@ -3549,7 +3542,7 @@ static void inspect_columns(const row_pass *p, product_plan *q, const row_panel 
         int tiny = q->weighted && cells[i].base != 0 && !(fabs(cells[i].sum+cells[i].error) >= DBL_MIN/DBL_EPSILON);
         if (isfinite(cells[i].bound) && !tiny) continue;
         if (weight) {
-            s->weight = column_extent(weight,p->by.n);
+            s->weight = xtx_block_extent(weight,p->by.n);
             observe_range(s,s->weight,XTX_WEIGHT_LEAST,XTX_WEIGHT_MOST);
             weight = NULL;
         }
@@ -3587,7 +3580,7 @@ static void observe_deferred(product_plan *q, int threads)
         (void)threads;
 #endif
         for (c = 0; c < count; c++) {
-            e[c] = column_extent(x->columns[x->value_of[first+c]].value,q->total);
+            e[c] = xtx_block_extent(x->columns[x->value_of[first+c]].value,q->total);
         }
         for (c = 0; c < count; c++) observe_range(q->states,e[c],XTX_VALUE_LEAST,XTX_VALUE_MOST);
         q->deferred[k] = 0;

@@ -39,7 +39,7 @@ typedef struct {
     double least, most;
     int positive, negative, finite;
 } xtx_extent;
-xtx_extent xtx_block_extent(const double *x, int m);
+xtx_extent xtx_block_extent(const double *x, xtx_len m);
 static inline void xtx_extent_join(xtx_extent *a, xtx_extent b)
 {
     if (b.least < a->least) a->least = b.least;

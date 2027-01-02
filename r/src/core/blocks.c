@@ -104,7 +104,7 @@ int xtx_block_finite(const double *x, int m)
 
 /* A difference a-a is zero, or NaN if a is not finite. */
 CLONES
-xtx_extent xtx_block_extent(const double *x, int m)
+xtx_extent xtx_block_extent(const double *x, xtx_len m)
 {
     enum { PAIR = 8/WIDTH };
     vec high[PAIR], low[PAIR], tiny[PAIR];   /* tiny: minus the smallest */
@@ -114,12 +114,13 @@ xtx_extent xtx_block_extent(const double *x, int m)
     double rest[8] = {0}, bad = 0;
     for (int k = 0; k < PAIR; k++) { high[k] = low[k] = zero; tiny[k] = none; }
     vec odd = zero;
-    for (int i = 0; i < m; i += 8) {
+    for (xtx_len i = 0; i < m; ) {
         const double *from = x+i;
         if (m-i < 8) {
-            memcpy(rest,x+i,(size_t)(m-i)*sizeof(double));
+            memcpy(rest,from,(size_t)(m-i)*sizeof(double));
             from = rest;
-        }
+            i = m;
+        } else i += 8;
         UNROLL
         for (int k = 0; k < PAIR; k++) {
             vec a, size;
