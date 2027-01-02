@@ -548,12 +548,18 @@ static double merge_cells(const row_totals *r, xtx_len pos, xtx_len count)
     return xtx_dot_value(&sum,r->error_scale);
 }
 
-/* Merge in bucket order. Keep the margin of an ordinary rectangle as
-   an unrounded reduction. On a diagonal the margin is just its entry. */
-static inline void scatter(double *out, xtx_len width, int symmetric, int row, int col, double v)
+/* Structural zeros are already final. Store each computed cell and its
+   transpose together. A doubtful cell needs only one upper-triangle
+   mark for the existing exact replay, which mirrors after repair. */
+static inline int scatter(double *out, xtx_len width, int symmetric, int row, int col, double v)
 {
-    if (symmetric && row > col) out[col+width*row] = v;
-    else out[row+width*col] = v;
+    int valid = isfinite(v);
+    if (symmetric && row != col) {
+        if (row > col) { int tmp = row; row = col; col = tmp; }
+        if (valid) out[col+width*row] = v;
+    }
+    out[row+width*col] = v;
+    return valid;
 }
 
 /* One output gathers a signed set of level buckets. A map selects
@@ -626,23 +632,24 @@ static double gather_levels(const row_totals *r, const moment *m, support a, sup
     return xtx_dot_value(&sum,r->error_scale);
 }
 
-static void scatter_moments(const row_panel *x, const row_panel *y, int width,
+static int scatter_moments(const row_panel *x, const row_panel *y, int width,
                             const row_totals *totals, double *out, const xtx_len *slots, int group)
 {
+    int valid = 1;
     moment m = first_moment(x,y,slots);
     while (next_moment(&m,x,y)) {
         const row_column *a = m.a, *b = m.b;
         if (m.diagonal && !a->signs && !b->signs) {
             /* Only the same level can be active on both sides. Each
                side omits at most the first bucket of this axis. */
-            if (m.full) out[0] = merge_cells(totals,m.offset,m.size);
+            if (m.full) valid &= scatter(out,width,x == y,0,0,merge_cells(totals,m.offset,m.size));
             for (int k = 0; k < m.size; k++) {
                 int i = k-(int)(m.size-a->levels->width);
                 int j = k-(int)(m.size-b->levels->width);
                 double z = merge_cells(totals,m.offset+k,1);
-                if (i >= 0 && j >= 0) scatter(out,width,x == y,a->col+i,b->col+j,z);
-                if (a->full && j >= 0) scatter(out,width,x == y,0,b->col+j,z);
-                if (b->full && i >= 0 && a != b) scatter(out,width,x == y,a->col+i,0,z);
+                if (i >= 0 && j >= 0) valid &= scatter(out,width,x == y,a->col+i,b->col+j,z);
+                if (a->full && j >= 0) valid &= scatter(out,width,x == y,0,b->col+j,z);
+                if (b->full && i >= 0 && a != b) valid &= scatter(out,width,x == y,a->col+i,0,z);
             }
             continue;
         }
@@ -652,10 +659,11 @@ static void scatter_moments(const row_panel *x, const row_panel *y, int width,
             support right = select_levels(&m,b,j,group);
             for (int i = 0; i < rows && (a != b || i <= j); i++) {
                 support left = select_levels(&m,a,i,group);
-                scatter(out,width,x == y,left.out,right.out,gather_levels(totals,&m,left,right));
+                valid &= scatter(out,width,x == y,left.out,right.out,gather_levels(totals,&m,left,right));
             }
         }
     }
+    return valid;
 }
 
 /* A grouping replicates the same compact layout in each group.
@@ -1643,9 +1651,9 @@ static int route_product(row_pass *p, int k, const row_panel *base,
     return XTX_ROW_OK;
 }
 
-/* Store the requested public layout. A symmetric product computes
-   only the upper triangle. The final mirror happens after exact work. */
-static void merge_product(const row_pass *p, int k, const row_panel *base, row_totals totals)
+/* Complete mapped products as they scatter. Indicator diagonals copy
+   checked intercept products. Only an uncertain result needs replay. */
+static void merge_product(row_pass *p, int k, const row_panel *base, row_totals totals)
 {
     const int *r = p->results+XTX_RESULT_WORDS*k;
     int a = r[1], b = r[2], G = p->by.domain;
@@ -1666,9 +1674,10 @@ static void merge_product(const row_pass *p, int k, const row_panel *base, row_t
         }
         xtx_len width = d->p;
         xtx_len length = width*(b < 0 ? 1 : p->design[b].p);
+        int valid = 1;
         if (b >= 0 || p->by.codes) xtx_zero(out,length*G);
         for (int g = 0; g < G; g++, out += length, totals.offset += size/G) {
-            scatter_moments(base+a,b < 0 ? &unit : base+b,(int)width,&totals,out,p->slots[k],g);
+            valid &= scatter_moments(base+a,b < 0 ? &unit : base+b,(int)width,&totals,out,p->slots[k],g);
             int h = base[a].intercept;
             if (a == b && h >= 0) {
                 for (int j = 0; j < base[a].active; j++) {
@@ -1681,6 +1690,7 @@ static void merge_product(const row_pass *p, int k, const row_panel *base, row_t
                 }
             }
         }
+        if (valid) p->route[k] = COMPLETE;
     } else if (p->by.codes && p->route[k] == DENSE_SCORE) {
         xtx_len width = p->design[a].p;
         for (xtx_len j = 0; j < width; j++)
