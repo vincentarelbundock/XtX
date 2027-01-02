@@ -184,17 +184,24 @@ SEXP xtx_c_key_groups(SEXP key)
 }
 
 /* Is a < b in any locale, for texts in this order by their bytes?  Yes when
-   they first differ in an ASCII digit of two numbers with as many digits:
-   the digits are in order everywhere, and so are such numbers where a locale
-   compares the numbers in a text by value.  A character beyond ASCII after
-   the digits can change what they are (a keycap, a digit of another script). */
+   both are ASCII and first differ in a digit of two numbers with as many
+   digits: the digits are in order everywhere, and so are such numbers where a
+   locale compares the numbers in a text by value.  Other characters are left
+   to the session, which may not even have them. */
+static int ascii(const char *s)
+{
+    while (*s && (unsigned char) *s < 128) s++;
+    return !*s;
+}
+
 static int digits_decide(const char *a, const char *b)
 {
 #define DIGIT(c) ((c) >= '0' && (c) <= '9')
-    while (*a && *a == *b) a++, b++;
-    if (!DIGIT(*a) || !DIGIT(*b)) return 0;
-    while (DIGIT(*a) && DIGIT(*b)) a++, b++;
-    return !DIGIT(*a) && !DIGIT(*b) && (unsigned char) *a < 128 && (unsigned char) *b < 128;
+    const char *x = a, *y = b;
+    while (*x && *x == *y) x++, y++;
+    if (!DIGIT(*x) || !DIGIT(*y)) return 0;
+    while (DIGIT(*x) && DIGIT(*y)) x++, y++;
+    return !DIGIT(*x) && !DIGIT(*y) && ascii(a) && ascii(b);
 #undef DIGIT
 }
 
@@ -208,8 +215,7 @@ SEXP xtx_c_key_collate(SEXP levels)
     if (G > INT_MAX) error("too many groups");
     int *at = (int *) R_alloc((size_t) G + 1, sizeof(int));
     for (R_xlen_t i = 0; i + 1 < G; i++) {
-	SEXP a = STRING_ELT(levels, i), b = STRING_ELT(levels, i + 1);
-	if (getCharCE(a) == CE_BYTES || getCharCE(b) == CE_BYTES || !digits_decide(CHAR(a), CHAR(b))) at[m++] = (int) i + 1;
+	if (!digits_decide(CHAR(STRING_ELT(levels, i)), CHAR(STRING_ELT(levels, i + 1)))) at[m++] = (int) i + 1;
     }
     SEXP out = allocVector(INTSXP, m);
     if (m) memcpy(INTEGER(out), at, sizeof(int) * (size_t) m);

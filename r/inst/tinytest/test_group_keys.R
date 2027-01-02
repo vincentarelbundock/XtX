@@ -77,7 +77,7 @@ for (v in list(x, enc2utf8(s), i)) {
 open_pairs <- function(x) .Call(XtX:::C_xtx_key_collate, x)
 expect_identical(open_pairs(c("firm_01", "firm_02", "firm_10", "firm_9", "firm_x")), 3:4)
 expect_identical(open_pairs(c("a", "a1", "b")), 1:2) # a prefix, letters
-expect_identical(open_pairs(c("1", "2\u20e3")), 1L) # more than ASCII after the digits
+for (x in list(c("1", "2\u20e3"), c("\u00e91", "\u00e92"), c("1", "2\u00e9"))) expect_identical(open_pairs(x), 1L) # more than ASCII
 expect_identical(open_pairs(c("x1a9", "x2")), integer()) # what follows the digits is not compared
 for (x in list(character(), "a")) expect_identical(open_pairs(x), integer())
 draw <- function(n) {
