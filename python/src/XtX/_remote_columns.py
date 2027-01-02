@@ -23,7 +23,6 @@ import numpy as np
 from . import _core
 from ._numpy import floats
 from ._optional import pd
-from ._structure import kron_contrasts
 from ._remote import _exact_key, _RemoteRows, _sql_column, _sql_compare, _sql_double, _sql_fn
 from ._remote_source import in_turn
 
@@ -130,27 +129,6 @@ def _enum_dict(D: Any, col: str) -> list | None:
     return cache[col]
 
 
-def _parts(D: Any):
-    """The levels, contrasts and rows of B of each term of the design, as the core's predictor reads them
-    (R's D$sql_terms): L the levels of each factor, C the Kronecker product of the factors' contrasts (the first
-    factor varying fastest), cols the 1-based design columns of the term."""
-    Ls, Cs, cols = [], [], []
-    for t in D._structure.terms:
-        if t.count <= 0:
-            Ls.append(None)
-            Cs.append(None)
-            cols.append(None)
-            continue
-        fac = [c for c in t.components if c.kind == "f"]
-        C = kron_contrasts(fac)  # (an index map and its columns, or the table)
-        if (C[1] if isinstance(C, tuple) else C.shape[1]) != t.count:
-            raise NotImplementedError("a term of this design has columns that remote predictions do not describe.")
-        Ls.append([int(c.nrc) for c in fac])
-        Cs.append(C)
-        cols.append(list(range(t.off + 1, t.off + t.count + 1)))
-    return Ls, Cs, cols
-
-
 def predict_sql(D: Any, B: np.ndarray | None) -> tuple:
     """SQL expressions and joins for X B. With B=None, select each design
     column in order, reading only its own term."""
@@ -165,9 +143,8 @@ def predict_sql(D: Any, B: np.ndarray | None) -> tuple:
             levels.append(None)
             is_enum.append(False)
             dicts.append(None)
-    Ls, Cs, cols = _parts(D)
     operand = D.p if B is None else np.asfortranarray(B, dtype=np.float64)
-    return _core.sql_predict(D._desc, levels, is_enum, dicts, Ls, Cs, cols, operand, B is None)
+    return _core.sql_predict(D._desc, levels, is_enum, dicts, D._terms, operand, B is None)
 
 
 def design_mult(D: Any, B: Any, label: str | None = ".fitted") -> "RemoteColumn":

@@ -530,6 +530,37 @@ static void hard_basis(int k, int h, const double *R, const int *order, double *
     }
 }
 
+/* Can split() only return zero? For the original unpivoted Cholesky
+   factor, bound both induced norms of D R^-1 by triangular substitution
+   with absolute off-diagonal entries. D contains the column norms.
+   This bounds the inverse of the normalized Gram without forming it.
+   See notes/architecture/opportunities/qr.md for the rounding allowance. */
+static int easy_columns(int p, const double *G, const double *R)
+{
+    double g = (2. * p + 12) * DBL_EPSILON, loss = p * g;
+    if (32 * loss >= 1) return 0;
+    double *b = xtx_alloc(p, sizeof(double));
+    double one = 0, inf = 0;
+    for (int j = 0; j < p; j++) {
+        const double *r = R + (size_t) j * p;
+        double s = sqrt(G[j * ((size_t)p + 1)]);
+        for (int i = 0; i < j; i++) s += fabs(r[i]) * b[i];
+        b[j] = s / r[j];
+        if (!(b[j] > 0 && isfinite(b[j]))) return 0;
+        one = fmax(one, b[j]);
+    }
+    for (int i = 0; i < p; i++) b[i] = 1;
+    for (int j = p - 1; j >= 0; j--) {
+        const double *r = R + (size_t) j * p;
+        double x = b[j] / r[j], s = x * sqrt(G[j * ((size_t)p + 1)]);
+        if (!(s > 0 && isfinite(s))) return 0;
+        inf = fmax(inf, s);
+        for (int i = 0; i < j; i++) b[i] += fabs(r[i]) * x;
+    }
+    double lower = ((1 - loss) / one) * ((1 - loss) / inf);
+    return lower > 32 * loss + (1 + 8 * g) / XTX_QR_CENTER;
+}
+
 static int split(int k, const double *G, double *R, int *order, double *W)
 {
     size_t k1 = k;
@@ -763,7 +794,7 @@ static void residuals(const design *D, const double *G, const double *R, int ran
    is the kappa^2 of the columns kept, or infinite when a suspect is
    independent, so that X'X does not tell the rank. */
 static int gram_factor(const design *D, int remote, const double *G, double tol, double n,
-		       double *R, int *pivot, double *loss)
+		       double *R, int *pivot, double *loss, int *unpivoted)
 {
     int p = D->p, blocked = p > 0 && n >= p, m = 0, z = 0;
     size_t p1 = p;
@@ -788,7 +819,10 @@ static int gram_factor(const design *D, int remote, const double *G, double tol,
 	    if (!(R[j * (p1 + 1)] > sqrt(2 * suspect_band(tol) * G[j * (p1 + 1)]))) ok = 0;
 	    pivot[j] = j + 1;
 	}
-	if (ok && (*loss = kappa2(p, p, R)) < 1 / gram_error(n)) return p;
+	if (ok && (*loss = kappa2(p, p, R)) < 1 / gram_error(n)) {
+            *unpivoted = 1;
+            return p;
+        }
     }
     int *found = xtx_alloc(p1 + 1, sizeof(int));
     int trust_zeros = smallest > 0 && smallest * smallest > 1e-300;
@@ -881,7 +915,8 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
     if (!xtx_core_all_finite(G, p1 * p)) return XTX_QR_NOT_FINITE;
     ask(host, "rows", 0, NULL, &n, 1);
     double loss;
-    int rank = gram_factor(&D, remote, G, tol, n, R, pivot, &loss);
+    int unpivoted = 0;
+    int rank = gram_factor(&D, remote, G, tol, n, R, pivot, &loss, &unpivoted);
     if (rank < 0) return XTX_QR_NO_FACTOR;
     int sure = loss < INFINITY;
     if (sure && rank == 0) return 0;
@@ -912,6 +947,8 @@ int xtx_qr_factor(xtx_qr_ask *ask, void *host, int p, double tol, int remote,
        depend on whether we can represent the change of basis. Remote
        scans retain their separate cost policy. */
     if (remote && !shifted && loss <= XTX_QR_AGAIN) return rank;
+
+    if (!remote && !shifted && unpivoted && easy_columns(p, G, R)) return rank;
 
     /* The passes recover the factor of the hard columns. When X'X
        could not tell the rank, apply lm()'s rule to the result. */

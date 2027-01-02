@@ -6,7 +6,7 @@ import pytest
 from formulaic import model_matrix
 
 import XtX
-from XtX import _core, _remote_columns
+from XtX import _core
 from _frames import design_matrix, duckdb
 
 
@@ -60,7 +60,7 @@ def test_predictions_with_repeated_and_dense_coefficients(con):
     same(values(D @ B), ref @ B)
 
 
-def test_dense_contrasts_keep_signed_and_empty_columns(con, monkeypatch):
+def test_dense_contrasts_keep_signed_and_empty_columns(con):
     # Exercise the table form of a contrast without relying on a formula
     # frontend to support this particular encoding on a database.
     frame = con.execute("SELECT * FROM d ORDER BY id").df()
@@ -69,19 +69,21 @@ def test_dense_contrasts_keep_signed_and_empty_columns(con, monkeypatch):
     coding = np.arange(D.p**2, dtype=float).reshape(D.p, D.p) % 5 - 2
     coding[:, :2] = 0
     coding[:2, 1] = [1, -1]
-    monkeypatch.setattr(_remote_columns, "kron_contrasts", lambda fac: coding)
+    term = D._terms[0]
+    term[6][term[2].index(0)] = coding
     same(values(XtX.column_stack([D])), np.asarray(model_matrix(formula, frame)) @ coding)
 
 
 @pytest.mark.parametrize("mapped", [False, True])
-def test_zero_contrast_keeps_its_numeric_multiplier(con, monkeypatch, mapped):
+def test_zero_contrast_keeps_its_numeric_multiplier(con, mapped):
     con.execute("""CREATE TABLE t AS SELECT * FROM
                    (VALUES (1, 'a', 2.), (2, 'b', 'Infinity'::DOUBLE)) v(id, h, x)""")
     D = design_matrix("~ 0 + h:x", con, table="t")
     # The first column is zero at both levels. It still reads x, so
     # its second row is 0 * Inf. Both levels activate the second column.
     coding = (np.array([1, 1], dtype=np.int32), 2) if mapped else np.array([[0., 1.], [0., 1.]])
-    monkeypatch.setattr(_remote_columns, "kron_contrasts", lambda fac: coding)
+    term = D._terms[0]
+    term[6][term[2].index(0)] = coding
     same(values(XtX.column_stack([D])), [[0., 2.], [np.nan, np.inf]])
 
 
@@ -96,7 +98,7 @@ def test_selector_checks_levels_at_read_time(con):
 def test_implicit_width_requires_selector_mode_and_matches_description(con):
     D = design_matrix("~ 0 + x", con, table="d")
     assert D.p == 1
-    args = (D._desc, [None], [False], [None], *_remote_columns._parts(D))
+    args = (D._desc, [None], [False], [None], D._terms)
     for width, select in [(1, False), (True, True), (0, True), (-1, True), (2, True), (2**31, True)]:
         with pytest.raises((ValueError, OverflowError)):
             _core.sql_predict(*args, width, select)

@@ -35,10 +35,8 @@ of the other factor.
   one and leaves a declared level absent.
 - **SQL rows.** One group per observation with unit weights recovers
   each mathematical row, ordered by its key. This avoids assuming a
-  scan order in DuckDB. R checks both formula contrasts remotely.
-  Python's remote formula parser accepts the default treatment coding.
-  For the sum coding the Python script constructs two numeric columns
-  in DuckDB with `CASE` expressions. Both languages check the resulting
+  scan order in DuckDB. Both languages check treatment and sum coding
+  directly in the formulas and compare the resulting
   interaction columns and the rectangular product of two remote designs.
 - **Products.** Signed weights are integer multiples of one eighth. The
   entries and all intermediate sums of the dense oracle are exactly

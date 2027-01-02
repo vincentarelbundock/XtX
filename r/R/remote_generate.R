@@ -172,9 +172,8 @@ xtx_sql_request <- function(D, req, guard = FALSE) {
 ## The statement text comes from the core (xtx_sqlpred_*() in core/sql.c, Kata
 ## h7xr), which Python calls too; the host gives the levels of each factor
 ## (and the values of the ENUM type of its column, whose position is the code
-## in constant time), and for each term its levels per factor, C_t and the
-## rows of B of its columns. Values and names are the core's; the products
-## C_t B_t are the core's too.
+## in constant time), and the same terms and numeric products as assembly.
+## The core computes C_t B_t directly from the component encodings.
 xtx_sql_predict <- function(D, B = NULL, select = FALSE, positions = NULL) {
     ## The native call takes either a coefficient matrix and logical flag,
     ## or one-based column positions and the integer width of the design.
@@ -192,7 +191,6 @@ xtx_sql_predict <- function(D, B = NULL, select = FALSE, positions = NULL) {
     }
     vars <- D$vars
     types <- D$src$types
-    st <- D$sql_terms
     enum <- vapply(vars, function(v) v$kind == "factor" && identical(types[[v$col]], "factor"), NA)
     levs <- lapply(vars, function(v) if (v$kind != "numeric") as.character(v$levels))
     dict <- lapply(seq_along(vars), function(j) {
@@ -202,25 +200,9 @@ xtx_sql_predict <- function(D, B = NULL, select = FALSE, positions = NULL) {
         d <- levels(D$src$proto[[vars[[j]]$col]])
         if (!is.null(d)) as.character(d)
     })
-    has <- vapply(st, function(t) length(t$cols) > 0L, NA)
-    .Call(
-        C_xtx_c_sql_predict,
-        xtx_sql_args(D),
-        levs,
-        enum,
-        dict,
-        lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$L)),
-        lapply(seq_along(st), function(k) {
-            if (has[k]) {
-                C <- st[[k]]$C
-                storage.mode(C) <- "double"
-                C
-            }
-        }),
-        lapply(seq_along(st), function(k) if (has[k]) as.integer(st[[k]]$cols)),
-        B,
-        select
-    )
+    units <- xtx_sql_units(D)
+    .Call(C_xtx_c_sql_predict, xtx_sql_args(D), levs, enum, dict,
+          units$desc, units$unit, units$u, B, select)
 }
 
 

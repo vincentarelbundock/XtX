@@ -103,3 +103,15 @@ def test_unweighted_means_retry_only_infinite_totals():
     assert_array_equal(X[:, [0, 0]].mean(axis=1), A[:, 0])
     assert_array_equal(X[:, []].mean(axis=1), np.full(X.n, np.nan))
     assert_array_equal(X[:0].mean(), np.full(X.p, np.nan))
+
+
+def test_grouped_columns_keep_each_product_residual_and_tail():
+    d = 2.**-27
+    # Each group has two rows with a product rounding to 1 before
+    # scaling. Cover complete column batches and a short tail.
+    scales = np.exp2(np.arange(19) - 9)
+    X = XtX.from_array(np.asfortranarray(np.outer([1 + d, -1., -1., 1 + d], scales)))
+    g = XtX.design_groups(X, [0, 1, 0, 1])
+    w = np.array([1 - d, 1., 1., 1 - d])
+    expected = np.tile(-d * d * scales, (2, 1))
+    assert_array_equal(XtX.design_statistic(X, by=g, weights=w).values, expected)

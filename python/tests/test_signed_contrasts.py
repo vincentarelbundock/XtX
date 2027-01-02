@@ -121,3 +121,16 @@ def test_signed_cancellation_replays_original_rows():
         for k, cells in ref.items():
             for result in (ordinary, prepared):
                 assert_allclose(result[k], cells.astype(float), rtol=2.**-26, atol=0., equal_nan=False)
+
+
+def test_diagonal_squares_signed_support_and_replays_zeros():
+    x = np.array([1., 1., 1., 2., 3.])
+    table = np.array([[1., 0.], [0., 1.], [-1., -1.]])
+    d = _signed(np.array([2, 2, 2, 0, 1]), x, table)
+    w = np.array([2.**60, 1., -2.**60, 2., -1.])
+    assert_array_equal(XtX.gram_diagonal(d, weights=w), [2., 0., 3., 0., 9., -8.])
+    a = np.asarray(d)
+    for bad in (np.inf, np.nan):
+        w = np.array([1., 1., 1., bad, 1.])
+        with np.errstate(invalid="ignore"):
+            assert_array_equal(XtX.gram_diagonal(d, weights=w), (a * (w[:, None]*a)).sum(axis=0))

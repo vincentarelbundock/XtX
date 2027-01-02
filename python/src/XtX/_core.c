@@ -732,7 +732,16 @@ static int design_build(design *D, Py_ssize_t n, int p, PyObject *terms, PyObjec
 	    }
 	}
 	xtx_core_term_end(T);
-	if (T->kc < 0 || T->ns < 0 || (long long) T->kc * T->ns != count) {
+	/* A large level grid can disable structured arithmetic even when
+	   the encoded term has only a few columns. Check its output width
+	   independently and leave the sentinel intact for the row reader. */
+	double kc = T->kc, ns = T->ns;
+	if (T->L < 0) {
+	    kc = ns = 1;
+	    for (int f = 0; f < T->nf; f++) kc *= T->fnc[f];
+	    for (int j = 0; j < T->nn; j++) ns *= T->nnc[j];
+	}
+	if (kc > INT_MAX / 2 || ns > INT_MAX / 2 || kc * ns != count) {
 	    PyErr_SetString(PyExc_ValueError, "a term's components do not make its count of columns");
 	    return -1;
 	}
@@ -1219,7 +1228,7 @@ static void do_rows_op(void *v)
 {
     rows_op_job *a = v;
     xtx_jrows J;
-    jspec_rows(a->X, &J, a->op == 0 || a->op == 1);
+    jspec_rows(a->X, &J, a->op == 0 || a->op == 1 || a->op == 6);
     const int *cols = a->X->cols ? PyArray_DATA(a->X->cols) : NULL;
     int k = a->X->cols ? (int)PyArray_SIZE(a->X->cols) : J.p;
     switch (a->op) {
@@ -1302,7 +1311,7 @@ static PyObject *py_rows(PyObject *self, PyObject *args)
     }
     out = PyArray_EMPTY(nd, dims, type, 1);
     if (!out) goto fail;
-    if ((op == 0 || (op == 1 && G)) && K && !X.left.data.count && !X.outer.data.count &&
+    if ((op == 0 || (op == 1 && G) || op == 6) && K && !X.left.data.count && !X.outer.data.count &&
         product_base(&X, NULL) < 0) goto fail;
     /* A selection may reuse a positive verdict from this pinned design,
        never trigger a check of inactive buffers. Read it under the GIL. */
@@ -2689,13 +2698,17 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
 	int *kind = ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 2), &nc);
 	int *var = kind ? ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 3), &n2) : NULL;
 	if (!var) return -1;
+	if (n2 != nc || off < 0 || count < 0 || count > p || off > p-count) goto invalid_remote_term;
 	int *size = ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 4), &n2);
+	if (size && n2 != nc) goto invalid_remote_term;
 	int *fnc = size ? ints_of(&R->P, R->keep, PySequence_Fast_GET_ITEM(el, 5), &n2) : NULL;
 	if (!fnc) return -1;
+	if (n2 != nc) goto invalid_remote_term;
 	PyObject *cm = PySequence_Fast_GET_ITEM(el, 6), *Cm = PySequence_Fast_GET_ITEM(el, 7), *cml = NULL;
 	if (cm != Py_None) {
 	    cml = seq_of(cm, R->keep, "invalid contrasts");
 	    if (!cml) return -1;
+	    if (PySequence_Fast_GET_SIZE(cml) != nc) goto invalid_remote_term;
 	}
 	sterm *T = &D->t[t];
 	if (nc == 0) {
@@ -2730,10 +2743,14 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
 		    if (cml) {
 			PyObject *mo = PySequence_Fast_GET_ITEM(cml, c);
 			if (mo != Py_None) {
-			    m = (const double *) keep_array(R, mo, NPY_FLOAT64, NULL, 1);
+			    Py_ssize_t len;
+			    m = (const double *) keep_array(R, mo, NPY_FLOAT64, &len, 1);
 			    if (!m) return -1;
+			    if (size[c] < 0 || fnc[c] < 0 || (size_t)len != (size_t)size[c]*fnc[c])
+				goto invalid_remote_term;
 			}
 		    }
+		    if (!m && Cm == Py_None) goto invalid_remote_term;
 		    xtx_core_term_factor(T, var[c], 1, NULL, 0, m, size[c], fnc[c]);
 		} else {
 		    xtx_core_term_numeric(T, var[c], NULL, size[c]);
@@ -2743,11 +2760,16 @@ static int remote_terms(remote *R, PyObject *desc, int p, int nvar, double cap)
 	}
 	C[t] = NULL;
 	if (Cm != Py_None) {
-	    C[t] = (const double *) keep_array(R, Cm, NPY_FLOAT64, NULL, 1);
+	    Py_ssize_t len;
+	    C[t] = (const double *) keep_array(R, Cm, NPY_FLOAT64, &len, 1);
 	    if (!C[t]) return -1;
+	    if (T->L < 0 || (size_t)len != (size_t)T->L*count) goto invalid_remote_term;
 	}
     }
     return 0;
+invalid_remote_term:
+    PyErr_SetString(PyExc_ValueError, "invalid remote term dimensions");
+    return -1;
 }
 
 /* The items: (t1, u1, t2, u2, k, vars, codes, grp, m): the terms (0-based)
@@ -2858,11 +2880,7 @@ typedef struct {
     int nvar, npart, select, Kc, p;
     const int *is_enum, *nlev, *ndict;
     const char *const **lev, *const **dict;
-    int *Lt;
-    const int **L;
-    const double **C;
-    const int **map;          /* per part: an index map for C (C NULL), or NULL */
-    const int **cols;
+    const xtx_rdesign *terms;
     const double *B;
     /* out: freed by the caller, whatever happened */
     char **expr, *joins;
@@ -2885,9 +2903,10 @@ static void do_sql_predict(void *v)
 	xtx_sqlpred_strict(q);
 	for (int j = 0; j < a->nvar && ok; j++)
 	    if (!xtx_sqlpred_levels(q, j + 1, a->nlev[j], a->lev[j], a->is_enum[j], a->ndict[j], a->dict[j])) ok = 0;
-	for (int t = 0; t < a->npart && ok; t++)
-	    if (a->L[t] && !(a->map[t] ? xtx_sqlpred_part_map(q, t + 1, a->Lt[t], a->L[t], a->map[t], a->cols[t])
-			     : xtx_sqlpred_part(q, t + 1, a->Lt[t], a->L[t], a->C[t], a->cols[t]))) ok = 0;
+	for (int t = 0; t < a->npart && ok; t++) {
+	    xtx_rpart part = {&a->terms->t[t], a->terms->C[t], 0};
+	    if (part.term->count && !xtx_sqlpred_part(q, t+1, part)) ok = 0;
+	}
 	if (ok) a->rc = xtx_sqlpred_build(q, a->Kc, a->p, a->B, NULL);
 	if (a->rc == 0) {
 	    for (int k = 0; k < a->Kc; k++) {
@@ -2900,34 +2919,29 @@ static void do_sql_predict(void *v)
     }
 }
 
-/* sql_predict(description, levels, is_enum, dict, L, C, cols, B, select) -> (expressions, joins):
-   X B as SQL for the rows of the source (xtx_sqlpred_*()).  levels, is_enum and dict have one entry per variable
-   (levels and dict: a list of strings or None); L, C and cols one per part (None for a part without columns): the
-   levels of each factor, the contrasts (levels x columns) and the 1-based rows of B of the columns. B is p x K.
-   In selector mode the integer p stands for all columns in order, without allocating an identity. */
+/* Share the term descriptors with remote assembly. With a selector
+   the integer p stands for every column in order. */
 static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 {
-    PyObject *desc_o, *lev_o, *enum_o, *dict_o, *L_o, *C_o, *cols_o, *B_o, *sel_o, *keepl = PyList_New(0),
-	     *out = NULL;
+    PyObject *desc_o, *lev_o, *enum_o, *dict_o, *terms, *B_o, *sel_o, *out = NULL;
+    remote R;
+    if (remote_open(&R) < 0) return NULL;
+    PyObject *keepl = R.keep;
     pool P = {0};
     sqldesc d = {0};
     pred_job job = {0};
     PyArrayObject *B = NULL;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "OOOOOOOOO", &desc_o, &lev_o, &enum_o, &dict_o, &L_o, &C_o, &cols_o, &B_o,
+    if (!PyArg_ParseTuple(args, "OOOOOOO", &desc_o, &lev_o, &enum_o, &dict_o, &terms, &B_o,
 			  &sel_o)) goto done;
     if (sqldesc_parse(&d, &P, keepl, desc_o) < 0) goto done;
     {
 	Py_ssize_t nv = d.nvar, np = d.npart, n;
 	PyObject *lev = seq_of(lev_o, keepl, "invalid levels"), *en = lev ? seq_of(enum_o, keepl, "invalid types") : NULL,
-		 *dc = en ? seq_of(dict_o, keepl, "invalid dictionaries") : NULL,
-		 *Ls = dc ? seq_of(L_o, keepl, "invalid parts") : NULL, *Cs = Ls ? seq_of(C_o, keepl, "invalid parts") : NULL,
-		 *cl = Cs ? seq_of(cols_o, keepl, "invalid parts") : NULL;
+		 *dc = en ? seq_of(dict_o, keepl, "invalid dictionaries") : NULL;
 	int sel = PyObject_IsTrue(sel_o), width = 0;
-	if (!cl || sel < 0) goto done;
+	if (!dc || sel < 0) goto done;
 	if (PySequence_Fast_GET_SIZE(lev) != nv || PySequence_Fast_GET_SIZE(en) != nv ||
-	    PySequence_Fast_GET_SIZE(dc) != nv || PySequence_Fast_GET_SIZE(Ls) != np ||
-	    PySequence_Fast_GET_SIZE(Cs) != np || PySequence_Fast_GET_SIZE(cl) != np) {
+	    PySequence_Fast_GET_SIZE(dc) != nv) {
 	    PyErr_SetString(PyExc_ValueError, "invalid description of the design for the predictions");
 	    goto done;
 	}
@@ -2939,13 +2953,7 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	job.ndict = (const int *) pool_alloc(&P, (size_t) nv * sizeof(int));
 	job.lev = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
 	job.dict = (const char *const **) pool_alloc(&P, (size_t) nv * sizeof(char **));
-	job.Lt = (int *) pool_alloc(&P, (size_t) np * sizeof(int));
-	job.L = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
-	job.C = (const double **) pool_alloc(&P, (size_t) np * sizeof(double *));
-	job.map = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
-	job.cols = (const int **) pool_alloc(&P, (size_t) np * sizeof(int *));
-	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict || !job.Lt || !job.L || !job.C ||
-	    !job.map || !job.cols) goto done;
+	if (!job.is_enum || !job.nlev || !job.ndict || !job.lev || !job.dict) goto done;
 	for (Py_ssize_t j = 0; j < nv; j++) {
 	    PyObject *l = PySequence_Fast_GET_ITEM(lev, j), *dj = PySequence_Fast_GET_ITEM(dc, j);
 	    int e = PyObject_IsTrue(PySequence_Fast_GET_ITEM(en, j));
@@ -2959,49 +2967,16 @@ static PyObject *py_sql_predict(PyObject *self, PyObject *args)
 	    ((int *) job.ndict)[j] = dj == Py_None ? 0 : (int) n;
 	}
 	for (Py_ssize_t t = 0; t < np; t++) {
-	    PyObject *l = PySequence_Fast_GET_ITEM(Ls, t), *c = PySequence_Fast_GET_ITEM(Cs, t),
-		     *k = PySequence_Fast_GET_ITEM(cl, t);
 	    int nc = d.pcols[t];
-	    if (nc < 0 || nc > INT_MAX - width || (l == Py_None && nc)) {
+	    if (nc < 0 || nc > INT_MAX - width) {
 		PyErr_SetString(PyExc_ValueError, "invalid part width for SQL prediction");
 		goto done;
 	    }
 	    width += nc;
-	    if (!nc) continue;
-	    job.L[t] = ints_of(&P, keepl, l, &n);
-	    if (!job.L[t]) goto done;
-	    if (n != d.pnS[t]) { PyErr_SetString(PyExc_ValueError, "one level count per factor"); goto done; }
-	    job.cols[t] = ints_of(&P, keepl, k, &n);
-	    if (!job.cols[t]) goto done;
-	    if (n != nc) { PyErr_SetString(PyExc_ValueError, "one row of B per column of a part"); goto done; }
-	    if (PyTuple_Check(c)) {
-		/* (map, ncols): an index map of the part's rows */
-		PyObject *mo;
-		int mapped;
-		if (!PyArg_ParseTuple(c, "Oi", &mo, &mapped)) goto done;
-		PyArrayObject *Ma = as_array(mo, NPY_INT32, 0, 1);
-		if (!Ma) goto done;
-		if (PyList_Append(keepl, (PyObject *) Ma) < 0) { Py_DECREF(Ma); goto done; }
-		Py_DECREF(Ma);
-		if (PyArray_NDIM(Ma) != 1 || PyArray_DIM(Ma, 0) > INT_MAX || mapped != nc) {
-		    PyErr_SetString(PyExc_ValueError, "invalid contrast map");
-		    goto done;
-		}
-		job.Lt[t] = (int) PyArray_DIM(Ma, 0);
-		job.map[t] = (const int *) PyArray_DATA(Ma);
-		continue;
-	    }
-	    PyArrayObject *Ca = as_array(c, NPY_FLOAT64, 1, 2);
-	    if (!Ca) goto done;
-	    if (PyList_Append(keepl, (PyObject *) Ca) < 0) { Py_DECREF(Ca); goto done; }
-	    Py_DECREF(Ca);
-	    if (PyArray_NDIM(Ca) != 2 || PyArray_DIM(Ca, 0) > INT_MAX || PyArray_DIM(Ca, 1) != nc) {
-		PyErr_SetString(PyExc_ValueError, "invalid contrast matrix");
-		goto done;
-	    }
-	    job.Lt[t] = (int) PyArray_DIM(Ca, 0);
-	    job.C[t] = (const double *) PyArray_DATA(Ca);
 	}
+	if (remote_terms(&R, terms, width, (int)nv, 0) < 0) goto done;
+	if (R.D.nt != np) { PyErr_SetString(PyExc_ValueError, "one term per SQL part"); goto done; }
+	job.terms = &R.D;
 	job.p = width;
 	if (PyLong_Check(B_o)) {
 	    long p = PyLong_AsLong(B_o);
@@ -3042,7 +3017,7 @@ done:
     free(job.joins);
     Py_XDECREF(B);
     pool_free(&P);
-    Py_DECREF(keepl);
+    remote_free(&R);
     return out;
 }
 
@@ -3128,40 +3103,39 @@ static PyObject *py_group_size(PyObject *self, PyObject *args)
     return PyFloat_FromDouble(xtx_group_size(groups, p, q));
 }
 
-/* cell_design(G, p, parts) -> X (G x p, Fortran order): the design of G cells.  A part is
-   (cols (0-based design columns), codes (int32 arrays, 1-based levels, 0: missing), strides, ms (float64 arrays,
-   the numeric columns multiplied in), C (levels x len(cols), float64)). */
+/* cell_design(G, p, nvar, terms, parts), with the codes and
+   ordered numeric columns of each part in the grouped scan. */
 static PyObject *py_cell_design(PyObject *self, PyObject *args)
 {
-    PyObject *parts_o, *keepl = PyList_New(0), *out = NULL;
-    int G, p;
+    PyObject *parts_o, *terms, *out = NULL;
+    int G, p, nvar;
+    remote R;
+    if (remote_open(&R) < 0) return NULL;
+    PyObject *keepl = R.keep;
     pool P = {0};
     xtx_cellpart *q = NULL;
     Py_ssize_t np;
-    if (!keepl) return NULL;
-    if (!PyArg_ParseTuple(args, "iiO", &G, &p, &parts_o)) goto done;
+    if (!PyArg_ParseTuple(args, "iiiOO", &G, &p, &nvar, &terms, &parts_o)) goto done;
+    if (remote_terms(&R, terms, p, nvar, 0) < 0) goto done;
     {
 	PyObject *pl = seq_of(parts_o, keepl, "invalid parts");
 	if (!pl) goto done;
 	np = PySequence_Fast_GET_SIZE(pl);
+	if (np != R.D.nt) { PyErr_SetString(PyExc_ValueError, "one part per term"); goto done; }
 	q = (xtx_cellpart *) pool_alloc(&P, (size_t) np * sizeof(xtx_cellpart));
 	if (!q) goto done;
 	for (Py_ssize_t t = 0; t < np; t++) {
 	    PyObject *el = seq_of(PySequence_Fast_GET_ITEM(pl, t), keepl, "invalid part");
 	    if (!el) goto done;
-	    if (PySequence_Fast_GET_SIZE(el) != 5) { PyErr_SetString(PyExc_ValueError, "invalid part"); goto done; }
-	    Py_ssize_t nc, ns, nst, nm;
-	    int *cols = ints_of(&P, keepl, PySequence_Fast_GET_ITEM(el, 0), &nc);
-	    PyObject *codes = cols ? seq_of(PySequence_Fast_GET_ITEM(el, 1), keepl, "invalid codes") : NULL;
-	    if (!codes) goto done;
-	    double *strides = doubles_of(&P, keepl, PySequence_Fast_GET_ITEM(el, 2), &nst);
-	    PyObject *ms = strides ? seq_of(PySequence_Fast_GET_ITEM(el, 3), keepl, "invalid columns") : NULL;
+	    if (PySequence_Fast_GET_SIZE(el) != 2) { PyErr_SetString(PyExc_ValueError, "invalid part"); goto done; }
+	    PyObject *codes = seq_of(PySequence_Fast_GET_ITEM(el, 0), keepl, "invalid codes");
+	    PyObject *ms = codes ? seq_of(PySequence_Fast_GET_ITEM(el, 1), keepl, "invalid columns") : NULL;
 	    if (!ms) goto done;
-	    ns = PySequence_Fast_GET_SIZE(codes);
-	    nm = PySequence_Fast_GET_SIZE(ms);
-	    if (nst != ns) { PyErr_SetString(PyExc_ValueError, "one stride per factor"); goto done; }
-	    for (Py_ssize_t j = 0; j < nc; j++)
-		if (cols[j] < 0 || cols[j] >= p) { PyErr_SetString(PyExc_ValueError, "column out of range"); goto done; }
+	    Py_ssize_t ns = PySequence_Fast_GET_SIZE(codes), nm = PySequence_Fast_GET_SIZE(ms);
+	    if (ns != R.D.t[t].nf || nm != R.D.t[t].nn) {
+		PyErr_SetString(PyExc_ValueError, "invalid cell columns");
+		goto done;
+	    }
 	    const int **code = (const int **) pool_alloc(&P, (size_t) (ns > 0 ? ns : 1) * sizeof(int *));
 	    const double **mv = (const double **) pool_alloc(&P, (size_t) (nm > 0 ? nm : 1) * sizeof(double *));
 	    if (!code || !mv) goto done;
@@ -3183,38 +3157,8 @@ static PyObject *py_cell_design(PyObject *self, PyObject *args)
 		Py_DECREF(a);
 		if (bad) { PyErr_SetString(PyExc_ValueError, "the numeric columns must have one value per cell"); goto done; }
 	    }
-	    PyObject *C_o = PySequence_Fast_GET_ITEM(el, 4);
-	    if (PyTuple_Check(C_o)) {
-		/* (map, ncols): an index map of the rows of C */
-		PyObject *mo;
-		int mnc;
-		if (!PyArg_ParseTuple(C_o, "Oi", &mo, &mnc)) goto done;
-		PyArrayObject *Ma = as_array(mo, NPY_INT32, 0, 1);
-		if (!Ma) goto done;
-		if (PyList_Append(keepl, (PyObject *) Ma) < 0) { Py_DECREF(Ma); goto done; }
-		Py_DECREF(Ma);
-		const int *mp = (const int *) PyArray_DATA(Ma);
-		int bad = PyArray_NDIM(Ma) != 1 || mnc != nc;
-		for (npy_intp a = 0; !bad && a < PyArray_SIZE(Ma); a++) bad = mp[a] >= mnc;
-		if (bad) { PyErr_SetString(PyExc_ValueError, "invalid contrast map"); goto done; }
-		q[t].C = NULL;
-		q[t].map = mp;
-		q[t].L = (int) PyArray_SIZE(Ma);
-		q[t].ncol = (int) nc; q[t].col = cols; q[t].nS = (int) ns; q[t].code = code; q[t].strides = strides;
-		q[t].nM = (int) nm; q[t].M = mv;
-		continue;
-	    }
-	    PyArrayObject *C = as_array(C_o, NPY_FLOAT64, 1, 2);
-	    if (!C) goto done;
-	    q[t].C = (const double *) PyArray_DATA(C);
-	    q[t].map = NULL;
-	    q[t].L = PyArray_NDIM(C) == 2 ? (int) PyArray_DIM(C, 0) : (int) PyArray_SIZE(C);
-	    int badc = (PyArray_NDIM(C) == 2 ? PyArray_DIM(C, 1) : 1) != nc;
-	    if (PyList_Append(keepl, (PyObject *) C) < 0) { Py_DECREF(C); goto done; }
-	    Py_DECREF(C);
-	    if (badc) { PyErr_SetString(PyExc_ValueError, "C must have one column per design column of the part"); goto done; }
-	    q[t].ncol = (int) nc; q[t].col = cols; q[t].nS = (int) ns; q[t].code = code; q[t].strides = strides;
-	    q[t].nM = (int) nm; q[t].M = mv;
+	    q[t].part = (xtx_rpart){&R.D.t[t], R.D.C[t], 0};
+	    q[t].code = code; q[t].nM = (int) nm; q[t].M = mv;
 	}
     }
     {
@@ -3226,7 +3170,7 @@ static PyObject *py_cell_design(PyObject *self, PyObject *args)
     }
 done:
     pool_free(&P);
-    Py_DECREF(keepl);
+    remote_free(&R);
     return out;
 }
 

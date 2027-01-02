@@ -574,17 +574,21 @@ void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double
     for (xtx_len e = 0; e < (xtx_len) G * p; e++) X[e] = 0.0;
     for (int t = 0; t < np; t++) {
 	const xtx_cellpart *q = &part[t];
+	const sterm *T = q->part.term;
+	if (!T || T->L < 1 || T->off < 0 || T->count > p - T->off)
+	    xtx_error("invalid cell layout");
 	for (int i = 0; i < G; i++) {
-	    /* the level as a double, as the host computes it, then its row of C */
-	    double lev = 0.0;
-	    for (int s = 0; s < q->nS; s++) lev = lev + ((double) q->code[s][i] - 1) * q->strides[s];
-	    int ok = lev >= 0 && lev < q->L;
-	    for (int s = 0; s < q->nS && ok; s++) ok = q->code[s][i] != INT_MIN;
-	    for (int j = 0; j < q->ncol; j++) {
-		double v = !ok ? na : q->C ? q->C[(xtx_len) (long) lev + (xtx_len) q->L * j]
-		    : q->map[(long) lev] == j ? 1.0 : 0.0;
+	    int level = 0, ok = 1;
+	    for (int f = 0; f < T->nf; f++) {
+		int a = q->code[f][i];
+		if (a < 1 || a > T->nrc[f]) { ok = 0; break; }
+		level += (a - 1) * T->lstride[f];
+	    }
+	    for (int j = 0; j < T->count; j++) {
+		if (!xtx_part_column(q->part, j)) continue;
+		double v = ok ? xtx_part_value(q->part, level, j) : na;
 		for (int m = 0; m < q->nM; m++) v = q->M[m][i] * v;
-		xtx_len at = i + (xtx_len) G * q->col[j];
+		xtx_len at = i + (xtx_len) G * (T->off + j);
 		X[at] = X[at] + v;
 	    }
 	}

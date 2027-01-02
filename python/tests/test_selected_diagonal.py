@@ -71,3 +71,29 @@ def test_selected_gram_diagonal_scaled_difference(w):
     with np.errstate(invalid="ignore"):
         ref = (np.asarray(w)[:, None] * dense ** 2).sum(0)
     np.testing.assert_array_equal(XtX.gram_diagonal(selected, weights=w), ref)
+
+
+def test_selected_products_bind_only_active_numeric_columns(monkeypatch):
+    from XtX import _rows
+
+    a = np.arange(24, dtype=np.longdouble).reshape(4, 6)
+    # On platforms with extended precision this column overflows on a cast.
+    a[:, 1] = np.finfo(a.dtype).max
+    keep = [2, 2, 0]
+    d = XtX.Design(dense=a)[:, keep]
+    x = a[:, keep].astype(float)
+    dense_core = _rows.dense_core
+
+    def narrow(panel):
+        assert panel.shape[1] <= 2
+        return dense_core(panel)
+
+    monkeypatch.setattr(_rows, "dense_core", narrow)
+    monkeypatch.setattr(_core, "block_rows", lambda _: 2)
+    w = np.array([1., 0., -2., 3.])
+    with np.errstate(over="raise"):
+        np.testing.assert_array_equal(XtX.gram_diagonal(d, weights=w), w @ (x*x))
+        np.testing.assert_array_equal(d.crossprod(weights=w), x.T @ (w[:, None]*x))
+        np.testing.assert_array_equal(d.T @ w, x.T @ w)
+        np.testing.assert_array_equal(d @ np.ones(3), x.sum(1))
+        np.testing.assert_array_equal(XtX.quadratic_diagonal(d, np.eye(3)), (x*x).sum(1))

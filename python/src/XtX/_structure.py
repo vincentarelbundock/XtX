@@ -67,24 +67,6 @@ class Component:
         return self.dtypes
 
 
-def kron_contrasts(fac: list[Component]) -> Any:
-    """The Kronecker product of the contrasts of the factors `fac` (the first varying fastest): (index map, columns)
-    when every factor has an index map, else the dense table."""
-    if len(fac) == 1 and fac[0].cmap is not None:
-        return fac[0].cmap, len(fac[0].names)  # (not a copy)
-    if fac and all(c.cmap is not None for c in fac):
-        m, k = np.zeros(1, dtype=np.int64), 1
-        for c in fac:  # (kron(C2, C1): row a2 L1 + a1, column j2 k1 + j1)
-            a = c.cmap.astype(np.int64)
-            m = np.where((a[:, None] >= 0) & (m[None, :] >= 0), a[:, None] * k + m[None, :], -1).ravel()
-            k *= len(c.names)
-        return m.astype(np.int32), k
-    C = np.ones((1, 1))
-    for c in fac:
-        C = np.kron(np.asarray(c.dense_contrast(), dtype=np.float64), C)
-    return np.asfortranarray(C)
-
-
 @dataclass
 class Term:
     """One scoped term: its first column, its columns and its components."""

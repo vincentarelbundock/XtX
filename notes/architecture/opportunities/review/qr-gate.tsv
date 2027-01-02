@@ -1,0 +1,6 @@
+case	trials	accepted	split_nonzero
+near-pair	99	60	39
+near-combination	48	36	10
+permuted	48	36	10
+dense-scaled	48	48	0
+equicorrelated	48	24	9

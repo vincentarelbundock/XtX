@@ -51,35 +51,40 @@ static int layout(plan *a, const sctx *s, int reductions)
     int intercept = 0, first = 0, factors = 0, slopes = 0, numeric = 0;
     for (int j = 0; j < s->nt; j++) {
         const sterm *t = s->t+j;
-        if (t->L < 1 || t->count < 1 || t->nf > 1 || t->nn > 1) return 0;
+        if (t->L < 1 || t->count < 1 || (!reductions && t->nf > 1) || t->nn > 1) return 0;
         if (t->nf) {
-            if (t->count != t->fnc[0]) return 0;
+            if (t->count != t->kc) return 0;
             /* An explicit indicator matrix and its compact map must
                select the same arithmetic, even under cancellation.
                Only copy the term descriptors when a conversion is needed. */
-            if (!t->cmap[0]) {
-                if (!t->cm[0]) return 0;
-                int levels = t->nrc[0];
+            for (int f = 0; f < t->nf; f++) {
+                if (t->cmap[f]) continue;
+                if (!t->cm[f]) return 0;
+                int levels = t->nrc[f];
                 int *col = xtx_alloc(levels, sizeof(int));
                 double *val = xtx_alloc(levels, sizeof(double));
-                int units = xtx_core_selection(t->cm[0],NULL,levels,t->fnc[0],col,val);
+                int units = xtx_core_selection(t->cm[f],NULL,levels,t->fnc[f],col,val);
                 for (int k = 0; units && k < levels; k++)
                     if (col[k] >= 0 && val[k] != 1) units = 0;
-                /* The reducer can check signed tables separately.
-                   Callback and variance layouts require indicators. */
-                if (!units && !reductions) return 0;
-                if (units && !mapped) {
+                /* Signed tables have a separate single-factor decoder.
+                   A crossed term must select at most one column per row. */
+                if (!units) {
+                    if (!reductions || t->nf > 1) return 0;
+                    continue;
+                }
+                if (!mapped) {
                     mapped = xtx_alloc(1,sizeof(sctx));
                     *mapped = *s;
                     mapped->t = xtx_alloc(s->nt,sizeof(sterm));
                     memcpy(mapped->t,s->t,s->nt*sizeof(sterm));
                     a->design = mapped;
                 }
-                if (units) {
-                    mapped->t[j].cmap = xtx_alloc(1,sizeof(int *));
-                    mapped->t[j].cmap[0] = col;
+                if (t == s->t+j) {
+                    mapped->t[j].cmap = xtx_alloc(t->nf,sizeof(*t->cmap));
+                    memcpy(mapped->t[j].cmap,t->cmap,t->nf*sizeof(*t->cmap));
                     t = mapped->t+j;
                 }
+                t->cmap[f] = col;
             }
             if (t->nn) {
                 if (t->nnc[0] != 1) return 0;

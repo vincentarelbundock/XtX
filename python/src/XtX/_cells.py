@@ -6,37 +6,16 @@ from . import _core, _options
 from ._numpy import unwrap
 from ._remote import RemoteDesign
 from ._remote_columns import RemoteColumn
-from ._structure import kron_contrasts
-
-
-def _parts(D):
-    """The parts that have columns, for the cells: (cols (0-based), S (variable ids), strides, M (sorted names), C).
-
-    C (combined levels x columns) is the Kronecker product of the contrasts of the factors of the term, the
-    first factor varying fastest, in the columns of the term; (index map, columns) when every factor has one.
-    """
-    out = []
-    Sv_, Mv_, st_ = D._desc[7:10]
-    for k, t in enumerate(D._structure.terms):
-        if t.count == 0:
-            continue
-        fac = [c for c in t.components if c.kind == "f"]
-        if len(fac) == 1 and fac[0].cmap is None:
-            C = np.asfortranarray(fac[0].contrast, dtype=np.float64)  # (its contrast itself, not a copy)
-        else:
-            C = kron_contrasts(fac)
-        out.append((list(range(t.off, t.off + t.count)), list(Sv_[k]), [float(s) for s in st_[k]],
-                    sorted(Mv_[k]), C))
-    return out
 
 
 def _cell_design(D, df):
-    """The design of the cells (the rows of the result `df` of the scan)."""
+    """Use the same factor encodings as the moment and prediction kernels."""
     parts = []
-    for cols, S, strides, M, C in _parts(D):
-        codes = [D._codes(j, df[f"__xtx_c{j}"]) for j in S]
-        parts.append((cols, codes, strides, [np.ascontiguousarray(df[m].to_numpy(dtype=np.float64)) for m in M], C))
-    return _core.cell_design(len(df), D.p, parts)
+    for factors, numeric in zip(*D._desc[7:9]):
+        codes = [D._codes(j, df[f"__xtx_c{j}"]) for j in factors]
+        values = [np.ascontiguousarray(df[m].to_numpy(dtype=np.float64)) for m in sorted(numeric)]
+        parts.append((codes, values))
+    return _core.cell_design(len(df), D.p, len(D._vars), D._terms, parts)
 
 
 def design_cells(D, *, by=None, **columns):

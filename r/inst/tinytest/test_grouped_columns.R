@@ -80,3 +80,15 @@ local({
         }
     }
 })
+
+local({
+    ## The first product rounds to a power of two. Its residual must
+    ## survive across complete column batches and the short tail.
+    d <- 2^-27
+    scales <- 2^((-9):9)
+    X <- outer(c(1 + d, -1, -1, 1 + d), scales)
+    g <- design_groups(X, data.frame(key = c(0L, 1L, 0L, 1L)))
+    w <- c(1 - d, 1, 1, 1 - d)
+    want <- outer(c(1, 1), -d * d * scales)
+    expect_identical(unname(design_statistic(X, "sum", by = g, weights = w)), want)
+})

@@ -394,8 +394,8 @@ estimate. This prevents a false zero from skipping replay.
 
 The estimate uses the maximum number of rounding steps along any
 contribution's path. For a single dense product allow n + 2. In a
-weighted Gram or a row-tiled rectangular product each partial sum
-starts from zero (`beta = 0` in DGEMM). Even a column that loses range
+row-tiled Gram or rectangular product each partial sum starts from
+zero (`beta = 0` in DSYRK or DGEMM). Even a column that loses range
 during packing is recomputed from its original operands into a fresh
 tile sum. For m rows per tile
 and b nonempty tiles, allow m + 2 steps within a tile and at most b − 1
@@ -411,7 +411,10 @@ rectangle with 512 × 8 outputs, the same panel budget permits 126 rows
 at a time across both inputs. The 159 partial sums give at most 286
 rounding steps in place of 20,002. When a fresh partial result would
 exceed the BLAS panel budget, the rectangular product retains the full
-length estimate. Neither change relaxes the acceptance test.
+length estimate. For an unweighted Gram, each tile spans at least as
+many rows as columns unless the last tile is shorter. Extra worker
+sums and partials must fit the reduction budget. When even one partial
+would exceed it, use a single DSYRK with the full length estimate.
 
 This bound is **conditional on the BLAS implementation**. It assumes
 ordinary binary64 dot products or fused multiply-adds with no more

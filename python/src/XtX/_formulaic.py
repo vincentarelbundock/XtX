@@ -358,7 +358,11 @@ class FormulaicMaterializer(FormulaMaterializer):
     With ``materializer_params={"include": ["w", "firm"]}``, rows missing either extra column are
     dropped without adding regressors. A one-sided formula string, such as ``"~ w + firm"``, works too.
     A numeric design can have zero complete rows. Factor levels are read on the first request
-    for a product, column layout or model spec.
+    for a product, column layout or model spec. A categorical column can use
+    Formulaic's built-in contrasts, for example ``C(f, contr.sum)`` or
+    ``C(f, contr.treatment("B"), levels=["A", "B", "C"])``. Remote contrast
+    arguments and levels must be literals. Formulaic constructs the contrast
+    from the level labels while the rows stay in the database.
     Each product reads the rows again, so that they must stay the same. A DuckDB relation or view that draws a sample
     or calls a random function is an error: store its rows in a table first. A product whose scan counts another number
     of rows than an earlier one is an error too, and so is a new level of a factor. Other changes are not seen: rows

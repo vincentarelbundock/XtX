@@ -92,7 +92,7 @@ xtx_remote_squared <- function(D) {
     D$sql_terms <- lapply(D$sql_terms, function(t) {
         ## The Gram generator squares the scaled numeric product once
         ## per part, before the squared contrasts are applied.
-        t$C <- t$C * t$C
+        if (!is.null(t$C)) t$C <- t$C * t$C
         t
     })
     if (!is.null(D$sql_comps)) {

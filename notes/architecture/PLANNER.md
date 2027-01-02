@@ -62,22 +62,21 @@ can execute the transpose program with group codes. The prepared score
 and the ordinary score then use the same compensated arithmetic. This is
 why the regression test for a unit residual belongs in both interfaces.
 
-An ordinary full weighted product reaches the compiler's
-primitive table through [xtx_gram_matrix](../../r/R/algebra.R) or
-[_full_product](../../python/src/XtX/_algebra.py). These identify the
-operands and scale. The same C function chooses between supplied and
-computed weights, dense tiles, mapped terms and general accumulation for
-a prepared function. The reducer can retry a product without replaying
-unrelated products. It distinguishes a completed product with overflowing
-cells from a decline. A prepared calculation requires finite results.
-Ordinary calls can keep finite neighboring cells and fall back to the
-host's arithmetic when missing values require it.
+Ordinary products enter through [xtx_gram_sel](../../r/R/algebra.R)
+or [_gram_sel](../../python/src/XtX/_algebra.py). A [row view](../../c/src/rows.c)
+retains selections, scale order and grouping. Python packs selected
+columns before conversion, restoring their order and multiplicity in the
+view. Completed batches of response columns survive a later decline.
 
-[Row views](../../c/src/rows.c) describe selections and combinations.
-They can skip unused terms, preserve repeated positions and attach group
-codes to the original rows. A Gram diagonal needs just the diagonal cells.
-The same [reducer](../../c/src/reduce.c) chooses how to accumulate the
-product. A prepared binding can also reuse [structural offsets](SPEC-design_matrix_metadata.md)
+The [reducer](../../c/src/reduce.c) builds the same input and result
+records for scores, Grams and Gram diagonals. A diagonal has one result
+per column and multiplies the original entry twice. For signed unit
+contrasts it uses the positive support of each column. Nonfinite weights
+can require a retry with all structural zeros present. A completed
+overflow preserves finite neighboring cells in ordinary algebra.
+Prepared calculations require finite results.
+
+A prepared binding can also reuse [structural offsets](SPEC-design_matrix_metadata.md)
 for an eligible pair of inputs. Optional offsets contain no numeric answers.
 The [arithmetic target](ARITHMETIC.md) starts after the inputs are formed.
 

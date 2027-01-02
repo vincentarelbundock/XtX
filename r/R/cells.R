@@ -148,17 +148,9 @@ xtx_sql_cells <- function(D) {
 
 ## The design of the cells (the rows of `res`, a result of the scan).
 xtx_sql_cell_design <- function(D, res) {
-    ## (each part's contrasts; the numeric columns multiplied in the locale's order, as ever)
-    parts <- lapply(Filter(function(t) length(t$cols) > 0L, D$sql_terms), function(Tt) {
-        list(
-            as.integer(Tt$cols),
-            as.integer(Tt$S),
-            as.numeric(Tt$strides),
-            sort(Tt$M),
-            if (is.double(Tt$C)) Tt$C else matrix(as.double(Tt$C), nrow(Tt$C))
-        )
-    })
-    X <- .Call(C_xtx_remote_cell_design, res, parts, D$p)
+    ## Retain the locale's multiplication order for numeric columns.
+    parts <- lapply(D$sql_terms, function(t) list(as.integer(t$S), sort(t$M)))
+    X <- .Call(C_xtx_remote_cell_design, res, list(parts, xtx_sql_units(D), length(D$vars)), D$p)
     dimnames(X) <- list(NULL, D$colnames)
     attr(X, "assign") <- D$assign
     X

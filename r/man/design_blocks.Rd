@@ -20,6 +20,13 @@ level, numeric columns vary fastest. Unselected levels give zeros.
 \item \code{encoding} supplies a numeric matrix of contrasts in place of
 \code{positions}. Each row corresponds to one code. All contrast columns
 are used, each multiplied by the columns of \code{values} in order.
+\item \code{factors} replaces the block's \code{codes}, \code{positions} and \code{encoding}
+for interactions. Supply an ordered list of components, each with
+\code{codes} and one of increasing level \code{positions}, an \code{encoding} matrix
+or a \code{map}. A map gives one column number per level, with 0 for
+omitted levels. Numbers may repeat. The largest gives the width.
+Supply one name per combination of columns. Numeric columns
+vary fastest, then the first factor, then the second and so on.
 }}
 
 \item{n}{Row count before selection. Required unless \code{valid} is supplied.}
@@ -66,4 +73,13 @@ D \%*\% seq_len(ncol(D))
 w <- c(2, -1, 3, 0, 1, -2)
 crossprod(D, D * w)
 qr(D)$rank
+
+## Cross two indicators of f with the two levels of h.
+h <- rep(1:2, each = 3)
+H <- design_blocks(list(list(
+    names = c("B1", "C1", "B2", "C2"),
+    factors = list(list(codes = f, positions = 2:3),
+                   list(codes = h, positions = 1:2))
+)), n = length(h))
+as.matrix(H)
 }

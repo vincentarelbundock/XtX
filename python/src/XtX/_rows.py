@@ -8,7 +8,7 @@ from . import _core
 from ._numpy import floats
 from ._options import n_threads
 
-_MULT, _CROSSPROD, _QUAD, _FINITE, _DENSE = 0, 1, 3, 4, 5
+_MULT, _CROSSPROD, _QUAD, _FINITE, _DENSE, _GRAM_DIAG = 0, 1, 3, 4, 5, 6
 
 
 def numeric(a, what="The operand"):
@@ -50,70 +50,33 @@ def crossprod(x, W, codes=None, G=1):
     return _product(x, _CROSSPROD, None if W is None else column_major(W), codes, G)
 
 
-def conversion(parent):
-    """Return unscaled sources for packing only if a numeric part needs conversion."""
-    from ._algebra import DesignCombination
-
-    parts = parent._parts if isinstance(parent, DesignCombination) else ((parent, parent._scale),)
-    matrices = []
-    convert = False
-    for d, _ in parts:
-        a = d._matrix_view() if d._scale is None else d._unscaled()._matrix_view()
-        if a is not None:
-            if a.shape != d.shape:
-                raise ValueError("The stored matrix no longer matches the design dimensions.")
-            convert |= not _ready(a)
-        matrices.append(a)
-    return (parts, matrices) if convert else None
-
-
 def _product(x, op, W, codes=None, G=1):
-    from ._algebra import DesignCombination, _unsub
-    from ._design import Design, _take_scales
+    from ._algebra import _bind_product, _column_positions, _jspec, _needs_conversion, _unsub
 
     parent, cols = _unsub(x)
-    sources = conversion(parent)
-    if sources is None:
-        return call(x, op, W, codes, G)
-    parts, matrices = sources
+    if op == _GRAM_DIAG and cols is not None:
+        # Direct DesignColumns construction can supply negative or wide indices.
+        cols = _column_positions(cols, parent.columns)
+    threads = n_threads()
+    if not _needs_conversion(parent):
+        return _core.rows(op, _jspec(parent, cols), W, codes, G, threads)
     if not x.n or not x.p:
         # An empty selection need not convert its nonempty parent.
-        return call(Design(dense=np.empty(x.shape)), op, W, codes, G)
+        return _core.rows(op, dense_core(np.empty(x.shape)), W, codes, G, threads)
 
-    # Convert complete rows for X B and diag(X V X'), complete columns for X' W.
-    # No dot product is split across panels. Keep all scales on their
-    # original operands, including the outer scale of a sum.
-    by_row = op != _CROSSPROD
+    # Every panel contains complete dot products. Slice scales only for row panels.
+    by_row = op in (_MULT, _QUAD)
     size = x.n if by_row else x.p
     width = _core.block_rows(max(parent.p, x.p) if by_row else x.n)
 
     def panel(window):
-        rows = window if by_row else slice(None)
-        j = slice(None) if by_row else window
-        columns = j if cols is None else cols[j]
-
-        def block(i):
-            a = matrices[i]
-            if a is not None:
-                data = a[rows, columns]
-            elif by_row:
-                data = parts[i][0]._fill_rows(rows.start, rows.stop)[:, columns]
-            else:
-                data = np.asarray(parts[i][0][:, columns])
-            return Design(dense=column_major(data))
-
-        left = block(0)
-        if len(parts) == 1:
-            left._scale = _take_scales(parent._scale, rows)
-            return call(left, op, W, codes, G)
-        right = left if matrices[0] is matrices[1] else block(1)
-        pair = [(d, _take_scales(s, rows)) for d, (_, s) in zip((left, right), parts)]
-        combo = DesignCombination(pair, _take_scales(parent._outer, rows), _checked=True)
-        return call(combo, op, W, codes, G)
+        spec = _bind_product(parent, cols, [], rows=window if by_row else None,
+                             columns=None if by_row else window)
+        return _core.rows(op, spec, W, codes, G, threads)
 
     if size <= width:
         return panel(slice(0, size))
-    if op == _QUAD:
+    if op in (_QUAD, _GRAM_DIAG):
         out = np.empty(size)
     else:
         k = 1 if W is None or W.ndim == 1 else W.shape[1]

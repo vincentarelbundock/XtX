@@ -25,7 +25,7 @@ import numpy as np
 
 from . import _core, _rows
 from ._design import Design, _LocalMatrix, _append_scale, _as_weights, _check_labels, _take_scales
-from ._numpy import floats, unwrap
+from ._numpy import unwrap
 from ._options import n_threads
 
 
@@ -443,53 +443,76 @@ def _unsub(x: Any) -> tuple:
     return x, None
 
 
-def _jspec(x: Any, cols: Any, bind=_core_design) -> tuple:
-    """Describe row arithmetic once for all kernels, independent of the
-    response, weights, groups and requested columns."""
+def _jspec(x: Any, cols: Any, bind=_core_design, rows=None) -> tuple:
+    """Keep the scale of each operand and any outer scale in evaluation order."""
+    def scale(s):
+        return s if rows is None else _take_scales(s, rows)
+
     c = None if cols is None else np.ascontiguousarray(cols, dtype=np.int32)
     if isinstance(x, DesignCombination):
         (d1, s1), (d2, s2) = x._parts
-        return (bind(d1), s1, bind(d2), s2, c, x._outer)
-    return (bind(x), x._scale, None, None, c)
+        return (bind(d1), scale(s1), bind(d2), scale(s2), c, scale(x._outer))
+    return (bind(x), scale(x._scale), None, None, c)
+
+
+def _needs_conversion(parent):
+    """Check each borrowed matrix before selecting or converting a panel."""
+    parts = parent._parts if isinstance(parent, DesignCombination) else ((parent, parent._scale),)
+    convert = False
+    for d, _ in parts:
+        a = (d if d._scale is None else d._unscaled())._matrix_view()
+        if a is not None:
+            if a.shape != d.shape:
+                raise ValueError("The stored matrix no longer matches the design dimensions.")
+            convert |= not _rows._ready(a)
+    return convert
+
+
+def _bind_product(parent, cols, bases, *, rows=None, columns=None):
+    """Bind one operand. Share unscaled inputs only within a panel or Gram pair.
+
+    Select before converting. The column map restores repeats and request order
+    in the kernel, including separate coefficient positions for a projection.
+    """
+    take = None
+    if columns is not None and cols is None:
+        take = columns
+    elif cols is not None and (rows is not None or columns is not None or _needs_conversion(parent)):
+        take, cols = np.unique(cols if columns is None else cols[columns], return_inverse=True)
+        if take.size and (take[0] < 0 or take[-1] >= parent.p):
+            raise IndexError("column index out of range")
+        if len(take) == parent.p:
+            take = None
+
+    def bind(d):
+        for base, selected, handle in bases:
+            if d._same_base(base) and (take is selected or np.array_equal(take, selected)):
+                return handle
+        if rows is None and take is None:
+            handle = _core_design(d)
+        else:
+            raw = d if d._scale is None else d._unscaled()
+            matrix = raw._matrix_view()
+            j = slice(None) if take is None else take
+            if matrix is not None:
+                data = matrix[slice(None) if rows is None else rows, j]
+            elif rows is not None:
+                data = raw._fill_rows(rows.start, rows.stop)[:, j]
+            else:
+                data = np.asarray(raw[:, j])
+            handle = _rows.dense_core(data)
+        bases.append((d, take, handle))
+        return handle
+
+    return _jspec(parent, cols, bind, rows)
 
 
 def _gram_sel(x: Any, cx: Any, y: Any, cy: Any, w: Any = None, codes: Any = None,
               G: int = 1) -> np.ndarray:
     """Pass both views intact. C resolves weights, symmetry and the product kernel."""
-    # Preserve base identity for this call, including the borrowed parts
-    # of a combination. The native symmetry check still compares scales
-    # and column selections. No borrowed handle survives the product.
     bases = []
-
-    def bind(d, take=None):
-        for base, selected, handle in bases:
-            if d._same_base(base) and (take is selected or np.array_equal(take, selected)):
-                return handle
-        if take is None:
-            handle = _core_design(d)
-        else:
-            # Both parts of a sum use the same column map. Its structured
-            # companion, if any, is unscaled and expands only the kept columns.
-            raw = d if d._scale is None else d._unscaled()
-            matrix = raw._matrix_view()
-            data = matrix[:, take] if matrix is not None else np.asarray(raw[:, take])
-            handle = _rows.dense_core(floats(data))
-        bases.append((d, take, handle))
-        return handle
-
-    def spec(parent, cols):
-        if cols is not None and _rows.conversion(parent) is not None:
-            # Pack each distinct unscaled column once, then let C read
-            # the original order, repeats and scale chains as usual.
-            take, order = np.unique(cols, return_inverse=True)
-            if take.size and (take[0] < 0 or take[-1] >= parent.p):
-                raise IndexError("column index out of range")
-            if len(take) < parent.p:
-                return _jspec(parent, order, lambda d: bind(d, take))
-        return _jspec(parent, cols, bind)
-
-    a = spec(x, cx)
-    b = None if y is None else spec(y, cy)
+    a = _bind_product(x, cx, bases)
+    b = None if y is None else _bind_product(y, cy, bases)
     out = _core.gram_sel(a, b, w, codes, int(G), n_threads())
     return out.swapaxes(-2, -1)
 

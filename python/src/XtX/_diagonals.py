@@ -11,13 +11,9 @@ from typing import Any
 
 import numpy as np
 
-from . import _core
-from ._algebra import _column_positions, _jspec, _unsub
+from . import _rows
 from ._design import Design, _LocalMatrix, _as_weights
-from ._options import n_threads
 from ._numpy import floats, unwrap
-
-_GRAM_DIAG = 6
 
 
 def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
@@ -54,11 +50,7 @@ def gram_diagonal(x: Any, *, weights: Any = None) -> Any:
     w = _as_weights(weights, x.n, x)
     if x.p == 0:
         return np.zeros(0)
-    parent, cols = _unsub(x)
-    if cols is not None:
-        # Check positions before _jspec narrows them to native int32.
-        cols = _column_positions(cols, parent.columns)
-    return _core.rows(_GRAM_DIAG, _jspec(parent, cols), w, None, 1, n_threads())
+    return _rows._product(x, _rows._GRAM_DIAG, w)
 
 
 def _remote_gram_diag(D: Any, w: Any, scale: Any) -> np.ndarray:

@@ -37,21 +37,21 @@ typedef struct {
     const int *rows, *cols;
 } sign_table;
 
-static int *sign_view(const double *x, int n, int p, xtx_len di, xtx_len dj, int nnz)
+static int *sign_view(const double *x, int n, int p, xtx_len di, xtx_len dj, int nnz, int square)
 {
     int *v = xtx_alloc((size_t)n+1+nnz,sizeof(int));
     int k = v[0] = n+1;
     for (int i = 0; i < n; i++) {
         for (int j = 0; j < p; j++) {
             double a = x[di*i+dj*j];
-            if (a != 0) v[k++] = a > 0 ? j+1 : -1-j;
+            if (a != 0) v[k++] = square || a > 0 ? j+1 : -1-j;
         }
         v[i+1] = k;
     }
     return v;
 }
 
-static const sign_table *signed_levels(const sterm *t, double *budget)
+static const sign_table *signed_levels(const sterm *t, double *budget, int diagonal)
 {
     const double *x = t->cm[0];
     int n = t->nrc[0], p = t->count;
@@ -65,12 +65,16 @@ static const sign_table *signed_levels(const sterm *t, double *budget)
     if (bytes > *budget) return NULL;
     *budget -= bytes;
     sign_table *s = xtx_alloc(1,sizeof(*s));
-    *s = (sign_table){x,n,p,sign_view(x,n,p,1,n,(int)count),sign_view(x,p,n,n,1,(int)count)};
+    /* A diagonal uses the support of each column with both signs
+       squared to +1. Keep the original table for exact row replay. */
+    *s = (sign_table){x,n,p,sign_view(x,n,p,1,n,(int)count,0),
+                            sign_view(x,p,n,n,1,(int)count,diagonal)};
     return s;
 }
 
 typedef struct partition {
     xtx_partition rows;
+    const sterm *crossed;  /* ordered indicator components, instead of a code buffer */
     encoding *maps;
     struct partition *next;
     unsigned char design[XTX_EXPR_MAX];
@@ -123,17 +127,40 @@ typedef struct {
 
 enum { EXPR_VALUES = (64 * 1024) / sizeof(double) };
 
+/* Column positions in a crossed term depend on all maps and strides.
+   Only identical positions can share a decoder and diagonal moments.
+   The numeric slope is separate and may differ between consumers. */
+static int same_crossing(const sterm *a, const sterm *b, xtx_len n)
+{
+    if (!a || a->nf != b->nf) return 0;
+    for (int f = 0; f < a->nf; f++) {
+        if (!xtx_same_partition(xtx_membership(a,f,n),xtx_membership(b,f,n)) ||
+            a->fnc[f] != b->fnc[f] || a->fstride[f] != b->fstride[f]) return 0;
+        if (a->cmap[f] != b->cmap[f] &&
+            memcmp(a->cmap[f],b->cmap[f],(size_t)a->nrc[f]*sizeof(int))) return 0;
+    }
+    return 1;
+}
+
 static const encoding *bind_encoding(row_pass *p, const sterm *t, xtx_len n, int design)
 {
-    xtx_partition rows = xtx_membership(t,0,n);
+    int crossed = t->nf > 1;
+    xtx_partition rows = crossed ? (xtx_partition){.n=n} : xtx_membership(t,0,n);
     partition *q = p->partitions;
-    while (q && !xtx_same_partition(q->rows,rows)) q = q->next;
+    while (q && !(crossed ? same_crossing(q->crossed,t,n) : xtx_same_partition(q->rows,rows)))
+        q = q->next;
     if (!q) {
         q = xtx_alloc(1,sizeof(*q));
         *q = (partition){.rows=rows,.next=p->partitions};
+        if (crossed) {
+            q->crossed = t;
+            q->maps = xtx_alloc(1,sizeof(encoding));
+            *q->maps = (encoding){.axis=q,.width=t->count,.shift=-1};
+        }
         p->partitions = q;
     }
     q->design[design] = 1;
+    if (crossed) return q->maps;
     const int *map = t->cmap[0];
     int width = map ? t->count : rows.domain;
     int shift = rows.domain-width;
@@ -172,7 +199,7 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id)
         const sign_table *table = NULL;
         if (t->nf && !t->cmap[0]) {
             size = t->nrc[0];
-            if (size > design->n || !(table = signed_levels(t,&budget))) return 0;
+            if (size > design->n || !(table = signed_levels(t,&budget,p->diagonal))) return 0;
             double average = (table->cols[t->count]-table->cols[0])/(double)t->count;
             if (xtx_same_partition(p->by,xtx_membership(t,0,design->n))) average = 1;
             x->support = fmax(x->support,fmax(average,1));
@@ -189,7 +216,7 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id)
         if (!t->nn && !t->nf) x->intercept = t->off;
         const encoding *levels = t->nf ? bind_encoding(p,t,design->n,id) : NULL;
         const encoding *fixed = NULL;
-        if (levels && xtx_same_partition(p->by,xtx_membership(t,0,design->n))) {
+        if (t->nf == 1 && xtx_same_partition(p->by,xtx_membership(t,0,design->n))) {
             /* Every row in group g selects map[g], or no column. The
                accumulator can ignore this axis and scatter it once. */
             fixed = levels;
@@ -208,6 +235,25 @@ static int decode_levels(const partition *q, xtx_len at, int m, size_t start)
 {
     xtx_partition rows = q->rows;
     const encoding *only = q->maps;
+    if (q->crossed) {
+        /* Compute output offsets directly in this worker's panel. No
+           table over the Cartesian domain or per-observation joint key.
+           Check every code even if an earlier map omitted this row. */
+        const sterm *t = q->crossed;
+        int *index = only->indices+start;
+        for (int f = 0; f < t->nf; f++) {
+            xtx_partition axis = xtx_membership(t,f,rows.n);
+            const int *map = t->cmap[f];
+            for (int i = 0; i < m; i++) {
+                unsigned level = xtx_group_at(axis,at+i);
+                if (level >= (unsigned)axis.domain) return 0;
+                int j = map[level], base = f ? index[i] : 0;
+                if (j >= t->fnc[f]) return 0;
+                index[i] = j < 0 || base < 0 ? -1 : base+j*t->fstride[f];
+            }
+        }
+        return 1;
+    }
     if (!only->next && only->shift >= 0) {
         unsigned bad = 0;
         int *restrict index = only->indices+start;
@@ -678,14 +724,14 @@ static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
 XTX_FMA_DISPATCH
 static void column_product(const row_panel *x, const row_panel *y,
                            const double *w, xtx_dot *sums, xtx_len first, int m,
-                           const xtx_len *slots, xtx_partition by, xtx_len stride)
+                           const xtx_len *slots, xtx_partition by, xtx_len stride, int diagonal)
 {
     moment cell = first_moment(x,y,slots);
     while (next_moment(&cell,x,y)) {
         if (cell.shared) continue;
         const row_column *a = cell.a, *b = cell.b;
         const double *u = a->value ? a->value+first : NULL;
-        const double *v = b->value ? b->value+first : NULL;
+        const double *v = diagonal ? u : b->value ? b->value+first : NULL;
         xtx_dot *dst = sums+cell.offset;
         if (!a->index && !b->index && !by.codes) {
             xtx_dot_block(dst,w,u,v,m);
@@ -1120,7 +1166,7 @@ static void accumulate_rows(void *ctx, int t, xtx_len start, xtx_len end, int fi
                 const double *scale = ones ? NULL : w;
                 xtx_len stride = (p->offset[k+1]-p->offset[k])/p->by.domain;
                 column_product(a < 0 ? &unit : panels+a,b < 0 ? &unit : panels+b,
-                               scale,dst,at,m,p->slots[k],p->by,stride);
+                               scale,dst,at,m,p->slots[k],p->by,stride,p->diagonal);
             } else {
                 row_strip strip = {.end=p->offset[k+1]-p->offset[k],.fast=dst};
                 row_product(p,panels,k,at,m,w,strip);
@@ -1349,36 +1395,53 @@ typedef struct {
     double **sum, *partial;
 } rectangle;
 
-static void rectangle_tiles(void *ctx, int worker, xtx_len start, xtx_len end, int first, int last)
+static void product_tile(const xtx_row_design *a, const xtx_row_design *b,
+                         xtx_len at, int m, double *out)
 {
-    (void)last;
-    rectangle *r = ctx;
-    int n = (int)r->a->n, p = r->a->p, q = r->b->p;
-    xtx_len cells = (xtx_len)p*q;
-    double *sum = r->sum[worker], *part = r->partial+worker*cells;
-    for (xtx_len i = start; i < end; i += r->rows) {
-        int m = end-i < r->rows ? (int)(end-i) : r->rows;
-        xtx_dgemm("T","N",p,q,m,1,r->a->matrix+i,n,r->b->matrix+i,n,0,first ? sum : part,p);
-        if (!first) for (xtx_len j = 0; j < cells; j++) sum[j] += part[j];
-        first = 0;
-    }
+    int n = (int)a->n, p = a->p;
+    if (a == b) xtx_dsyrk("U","T",p,m,1,a->matrix+at,n,0,out,p);
+    else xtx_dgemm("T","N",p,b->p,m,1,a->matrix+at,n,b->matrix+at,n,0,out,p);
 }
 
-/* The same rounding-depth bound as a weighted Gram. Start each tile
-   from zero. Using beta = 1 could carry the previous sum through every
-   row again. Each worker needs one partial panel beside its sum. */
+static void rectangle_tiles(void *ctx, int worker, xtx_len start, xtx_len end, int first, int last)
+{
+    rectangle *r = ctx;
+    xtx_len p = r->a->p, q = r->b->p;
+    double *sum = r->sum[worker], *part = r->partial+worker*p*q;
+    for (xtx_len i = start; i < end; i += r->rows) {
+        int m = end-i < r->rows ? (int)(end-i) : r->rows;
+        product_tile(r->a,r->b,i,m,first ? sum : part);
+        if (!first) for (xtx_len j = 0; j < q; j++) {
+            xtx_len count = r->a == r->b ? j+1 : p;
+            for (xtx_len k = j*p; k < j*p+count; k++) sum[k] += part[k];
+        }
+        first = 0;
+    }
+    /* SYRK writes only the upper triangle. The worker merge reads both. */
+    if (last && r->a == r->b) xtx_mirror_upper(sum,p);
+}
+
+/* Start each tile from zero. With beta = 1 the previous sum could
+   participate in every row. For a Gram, use at least p rows so that
+   a tile reads at least as many entries as its output has cells. */
 static xtx_len rectangular_product(const xtx_row_design *a, const xtx_row_design *b,
                                    int threads, double *out)
 {
     int n = (int)a->n, p = a->p, q = b->p;
     xtx_len cells = (xtx_len)p*q;
-    int rows = xtx_block_rows((xtx_len)p+q,XTX_BLAS_PANEL);
-    if (rows >= n || cells > XTX_BLAS_PANEL) {
-        xtx_dgemm("T","N",p,q,n,1,a->matrix,n,b->matrix,n,0,out,p);
+    int rows = xtx_block_rows(a == b ? p : (xtx_len)p+q,XTX_BLAS_PANEL);
+    if (a == b && rows < p) rows = p;
+    /* T partials and T-1 extra sums share the reduction budget.
+       A rectangle also keeps its existing single-panel cell limit. */
+    xtx_len panels = (xtx_len)(XTX_RED_MAX_BYTES/sizeof(double))/cells;
+    if (rows >= n || !panels || (a != b && cells > XTX_BLAS_PANEL)) {
+        product_tile(a,b,0,n,out);
+        if (a == b) xtx_mirror_upper(out,p);
         return n;
     }
     xtx_len blocks = xtx_block_count(n,rows);
     int T = xtx_reduce_threads(threads,blocks,(double)n*cells,2*cells);
+    if (T > (panels+1)/2) T = (int)((panels+1)/2);
     rectangle r = {a,b,rows,xtx_chunk_acc(out,T,cells),xtx_alloc(T*cells,sizeof(double))};
     xtx_reduce_batches(n,T,rows,rows,cells,rectangle_tiles,&r);
     xtx_combine(r.sum,T,cells);
@@ -1400,7 +1463,6 @@ static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const
             return XTX_ROW_DECLINED;
         }
     } else {
-        int n = (int)a->n;
         if (a != b) {
             left = xtx_alloc(a->p,sizeof(*left));
             right = xtx_alloc(b->p,sizeof(*right));
@@ -1412,12 +1474,7 @@ static int dense_product(const xtx_row_design *a, const xtx_row_design *b, const
             return XTX_ROW_DECLINED;
         }
         ready = flags == PRODUCT_READY;
-        if (ready) {
-            if (a == b) {
-                xtx_dsyrk("U","T",a->p,n,1,a->matrix,n,0,out,a->p);
-                xtx_mirror_upper(out,a->p);
-            } else depth = rectangular_product(a,b,threads,out);
-        }
+        if (ready) depth = rectangular_product(a,b,threads,out);
     }
     check_product(a,b,w,out,left,right,ready,threads,depth);
     xtx_release(mark);
@@ -1733,9 +1790,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     row_panel base[XTX_EXPR_MAX] = {0};
     for (int j = 0; j < nd; j++) {
-        /* A Gram diagonal has a score's shape but squares each entry.
-           Only the dense and general readers implement that contraction. */
-        if (diagonal || !p.use.design[j]) continue;
+        if (!p.use.design[j]) continue;
         const sctx *s = d[j].score_parent ? d[j].score_parent : d[j].validated ? d[j].S : NULL;
         if (!s) continue;
         void *mark = xtx_mark();
@@ -1919,7 +1974,7 @@ int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
                        int k, int threads, double *out)
 {
     if (d->matrix && !transpose && k > 1 && d->n <= INT_MAX &&
-        dense_projection(d,b,k,threads,out)) return 1;
+        dense_projection(d,b,k,threads,out)) return k;
     xtx_len in = transpose ? d->n : d->p, result = transpose ? d->p : d->n;
     xtx_row_input inputs[XTX_EXPR_MAX];
     int ops[3*XTX_EXPR_MAX], results[XTX_RESULT_WORDS*XTX_EXPR_MAX];
@@ -1939,11 +1994,40 @@ int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
         int status = xtx_reduce_rows(1,d,nr,inputs,nr,ops,nr,results,dest,threads,
                                      xtx_group_membership(NULL,d->n,1,0),XTX_ROW_ORDINARY,NULL);
         xtx_release(mark);
-        if (status == XTX_ROW_DECLINED) return 0;
+        if (status == XTX_ROW_DECLINED) return first;
         first += nr;
         if (first < k && xtx_check_interrupt) xtx_check_interrupt();
     }
-    return 1;
+    return k;
+}
+
+/* select_view already borrows a plain matrix. Scores, Grams and
+   diagonals share their input record and exceptional-value retry. */
+static void ordinary_product(xtx_row_design *d, int right, xtx_row_input w, int order,
+                             xtx_partition by, int threads, double *out, int diagonal)
+{
+    int weighted = w.real != NULL;
+    int input[] = {weighted ? XTX_EXPR_INPUT : XTX_EXPR_ONE,weighted ? 0 : -1,-1};
+    int product[] = {0,0,right,0};
+    int count = right == 1 ? 2 : 1;
+    for (;;) {
+        void *mark = xtx_mark();
+        int status = reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,diagonal,NULL);
+        xtx_release(mark);
+        if (status != XTX_ROW_DECLINED) return;
+        /* Mapped terms skip structural zeros. Replay nonfinite operands
+           with all entries present and the original scale order. */
+        if (!d[0].score_parent && !d[0].validated && (count == 1 || !d[1].validated))
+            xtx_error("invalid row product");
+        d[0].score_parent = NULL;
+        for (int j = 0; j < count; j++) d[j].validated = 0;
+    }
+}
+
+void xtx_reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int order,
+                        xtx_partition by, int threads, double *out)
+{
+    ordinary_product(d,right,w,order,by,threads,out,0);
 }
 
 /* A diagonal has the shape and storage of a score. Its second factor
@@ -1954,14 +2038,8 @@ void xtx_reduce_diagonal(xtx_row_design d, const double *w, int threads, double 
         xtx_clear_output(out,d.p);
         return;
     }
-    void *mark = xtx_mark();
-    xtx_row_input weight = {w,NULL,d.n};
-    int input[] = {w ? XTX_EXPR_INPUT : XTX_EXPR_ONE,w ? 0 : -1,-1};
-    int result[] = {0,0,-1,0};
-    int status = reduce_rows(1,&d,w != NULL,&weight,1,input,1,result,&out,threads,
-                             xtx_group_membership(NULL,d.n,1,0),XTX_ROW_SCALE_LEFT,1,NULL);
-    xtx_release(mark);
-    if (status == XTX_ROW_DECLINED) xtx_error("invalid weighted diagonal");
+    ordinary_product(&d,-1,(xtx_row_input){w,NULL,d.n},XTX_ROW_SCALE_LEFT,
+                     xtx_group_membership(NULL,d.n,1,0),threads,out,1);
 }
 
 void xtx_dense_gram_diag(const double *x, xtx_len n, int p, const double *w, int threads, double *out)

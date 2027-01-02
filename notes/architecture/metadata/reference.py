@@ -114,14 +114,7 @@ def formula(spec, data):
 
 def run(con):
     con.register("data_frame", frame)
-    # The remote formula parser accepts C(column) without a contrast.
-    # Express the sum basis as two numeric columns in the source table.
-    con.execute("""
-        CREATE TABLE observations AS SELECT *,
-            CASE f WHEN 'A' THEN 1 WHEN 'B' THEN 0 ELSE -1 END AS ea,
-            CASE f WHEN 'B' THEN 1 WHEN 'A' THEN 0 ELSE -1 END AS eb
-        FROM data_frame
-    """)
+    con.execute("CREATE TABLE observations AS SELECT * FROM data_frame")
     relation = con.table("observations")
     direct = XtX.from_blocks([dict(names=other, codes=h)], n=len(i))
     local = formula("~ 0 + h", frame)
@@ -148,8 +141,8 @@ def run(con):
             continue
         spec = "~ x * f" if is_treatment else "~ x * C(f, contr.sum)"
         L = formula(spec, frame)
-        R = formula(spec if is_treatment else "~ x + ea + eb + x:ea + x:eb", relation)
-        same(R.columns, L.columns if is_treatment else ["Intercept", "x", "ea", "eb", "x:ea", "x:eb"])
+        R = formula(spec, relation)
+        same(R.columns, L.columns)
         check(L, local, A, "formula " + mode, mode=mode)
         check(R, sql, A, "DuckDB " + mode, remote=True, mode=mode)
 

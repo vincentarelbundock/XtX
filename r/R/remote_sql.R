@@ -3,7 +3,7 @@
 ## Term t of the design has X_t[i, ] = N_t(i) C_t[F_t(i), ], where F_t(i)
 ## is the combined level of the factors S_t of the term (the first factor
 ## varying fastest), N_t(i) the product of its numeric variables, and C_t a
-## small matrix with one row per combined level. Then
+## conceptual matrix with one row per combined level. Then
 ##
 ##     (X'WX)[cols_s, cols_t] = C_s' M_st C_t,
 ##     M_st[a, b] = sum over rows with F_s = a, F_t = b of w N_s N_t,
@@ -139,19 +139,9 @@ xtx_sql_num <- function(expr, types, con, env = NULL) {
     tryCatch(list(sql = tr(expr)), xtx_untranslatable = function(e) list(reason = conditionMessage(e)))
 }
 
-## Term structures (S, M, L, strides, cols, C) of a remote design. A term
-## with a matrix variable (a variable computed in R with several columns,
-## such as poly(x, 2)) is the sum of one part per column of the matrix (per
-## combination of columns, with several such variables): each part has the
-## columns of the term, its own C and one scalar numeric per variable, so
-## the parts of a design may share columns, and their products add up.
-## `term`: the index of the part's term in D$terms; `M`: the names of its
-## numeric columns in the base query (xtx_sql_base()).
-##
-## The C of each part comes from the set-up of the prepared prototype
-## design (`setup`: xtx_sql_layout()), the one source of the columns of the
-## design. Only when there is no such set-up is it read off a design built
-## on a grid of levels (xtx_sql_layout_grid()).
+## A matrix variable creates one part per numeric column combination.
+## The parts share the term's contrast descriptors. Only a grid fallback
+## without prototype metadata needs a full contrast table for each part.
 xtx_sql_prepare <- function(D, setup = NULL) {
     vi <- match(xtx_terms_vars(D$plan$terms)$names, names(D$vars))
     kinds <- vapply(D$vars, function(v) v$kind, "")
@@ -182,37 +172,30 @@ xtx_sql_prepare <- function(D, setup = NULL) {
             )
         }
     }
-    C <- xtx_sql_layout(D, setup, out, vi, nk)
-    ## (which of the two built the layout: "setup" or "grid")
-    D$sql_layout <- if (is.null(C)) "grid" else "setup"
-    ## the components of each part's term (factors with their contrasts,
-    ## numeric variables), for the assembly of the products
-    ## (xtx_sql_units()): only from the set-up
-    D$sql_comps <- attr(C, "comps")
-    attr(C, "comps") <- NULL
-    if (is.null(C)) {
-        C <- xtx_sql_layout_grid(D, out, vi, nk)
+    comps <- xtx_sql_layout(D, setup, out, vi, nk)
+    D$sql_comps <- comps
+    D$sql_layout <- if (is.null(comps)) "grid" else "setup"
+    if (is.null(comps)) {
+        if (any(vapply(out, function(t) as.double(t$Lt) * length(t$cols) > the$table_cap, NA))) {
+            stop("Too many combined levels for the remote contrast grid.", call. = FALSE)
+        }
+        grid <- xtx_sql_layout_grid(D, out, vi, nk)
     }
-    D$sql_terms <- Map(
-        function(part, Ct) {
-            if (identical(D$na, "pass") && any(nk[part$Mv] > 1L)) {
-                ## A matrix variable may be missing in just one of its columns.
-                ## Keep the input indices and the columns written by this part.
-                part$na_cols <- attr(Ct, "part_cols") %||% part$cols[colSums(Ct != 0) > 0]
-                attr(Ct, "part_cols") <- NULL
-            } else {
-                part$Mv <- part$u <- NULL
-            }
-            part$C <- Ct
-            part
-        },
-        out,
-        C
-    )
+    D$sql_terms <- lapply(seq_along(out), function(r) {
+        part <- out[[r]]
+        if (identical(D$na, "pass") && any(nk[part$Mv] > 1L)) {
+            ## A matrix variable may be missing in just one of its columns.
+            part$na_cols <- if (is.null(comps)) part$cols[colSums(grid[[r]] != 0) > 0] else comps[[r]]$na_cols
+        } else {
+            part$Mv <- part$u <- NULL
+        }
+        if (is.null(comps)) part$C <- grid[[r]]
+        part
+    })
     D
 }
 
-## The matrices C of the parts (xtx_sql_prepare()) from the set-up of the
+## The components of the parts (xtx_sql_prepare()) from the set-up of the
 ## prototype design (the list of C_xtx_setup: see src/modelmatrix.c), which
 ## fixed its columns. The schema records the component slots in each
 ## term, with selector 1 for contrasts or 2 for indicators. Use nlevs
@@ -224,9 +207,7 @@ xtx_sql_prepare <- function(D, setup = NULL) {
 ## sum_i c_i * stride_i (c_i 0-based; stride_i the product of the columns
 ## of the variables of the term before i, factors and numerics alike), so
 ## the columns of a part (the columns `u` of its numeric variables) need
-## not be consecutive. The rows of C are the combined levels, the first
-## factor varying fastest: C is the Kronecker product of the factors'
-## contrast matrices, written into the columns of the part.
+## not be consecutive. Keep the component maps in their original order.
 ##
 ## Nothing here reads the values of the prototype's variables: the layout
 ## does not depend on whether the in-memory kernels would accept them.
@@ -239,7 +220,6 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
     }
     nterms <- setup$nterms
     schema <- setup$schema
-    out <- vector("list", length(parts))
     comps <- vector("list", length(parts))
     for (r in seq_along(parts)) {
         part <- parts[[r]]
@@ -248,7 +228,6 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
             if (!identical(setup$intercept, 1L)) {
                 return(NULL)
             }
-            out[[r]] <- matrix(1, 1L, 1L)
             comps[[r]] <- list(kind = integer(), var = integer(), size = integer(), fnc = integer(), cm = list())
             next
         }
@@ -260,7 +239,6 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
             return(NULL)
         }
         if (count == 0L) {
-            out[[r]] <- matrix(0, part$Lt, 0L)
             next
         }
         start <- schema$offset[t$index]
@@ -306,29 +284,18 @@ xtx_sql_layout <- function(D, setup, parts, vi, nk) {
             fnc = ifelse(isf, as.integer(nc), 1L),
             cm = cm
         )
-        ## the Kronecker product of the contrasts, and the 0-based column
-        ## of each of its columns among those of the term
-        K <- NULL
-        col <- sum((as.numeric(part$u) - 1) * stride[!isf])
-        for (a in which(isf)) {
-            ma <- if (inherits(cm[[a]], "xtx_cmap")) unname(xtx_contr_dense(cm[[a]])) else cm[[a]]
-            K <- if (is.null(K)) ma else kronecker(ma, K)
-            col <- as.vector(outer(col, (seq_len(nc[a]) - 1) * stride[a], `+`))
+        ## SQL already multiplies scalar numeric columns. They need no
+        ## assembly slot. Check the remaining width against SMAXC once.
+        keep <- isf | nc > 1L
+        if (sum(keep) >= 32L) return(NULL)
+        comps[[r]] <- lapply(comps[[r]], `[`, keep)
+        if (identical(D$na, "pass") && any(nc[!isf] > 1L)) {
+            col <- sum((as.numeric(part$u) - 1) * stride[!isf])
+            for (a in which(isf)) col <- as.vector(outer(col, (seq_len(nc[a]) - 1) * stride[a], `+`))
+            comps[[r]]$na_cols <- part$cols[col + 1]
         }
-        if (is.null(K)) {
-            K <- matrix(1, 1L, 1L)
-        }
-        if (identical(as.numeric(col), as.numeric(seq_len(count) - 1L))) {
-            Ct <- K
-        } else {
-            Ct <- matrix(0, part$Lt, count)
-            Ct[, col + 1] <- K
-            if (identical(D$na, "pass")) attr(Ct, "part_cols") <- part$cols[col + 1]
-        }
-        out[[r]] <- Ct
     }
-    attr(out, "comps") <- comps
-    out
+    comps
 }
 
 ## FALLBACK, used only when the prototype design has no set-up
@@ -598,7 +565,7 @@ xtx_sql_colsums <- function(D, group, w, mean, group_totals = NULL, diagonal = F
         all(vapply(
             st[terms],
             function(t) {
-                !length(t$S) && length(t$cols) == 1L && identical(as.vector(t$C), 1)
+                !length(t$S) && length(t$cols) == 1L && (is.null(t$C) || identical(as.vector(t$C), 1))
             },
             NA
         ))

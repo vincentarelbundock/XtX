@@ -21,7 +21,7 @@
    of `fnc` columns, or no cm for a general term; kind 1 a numeric variable
    with `size` columns), `var` their 0-based variables, and C the contrast
    matrix of a general term (else NULL). */
-static void build_rdesign(xtx_rdesign *D, SEXP desc, int p, int nvar, SEXP cap_)
+void build_rdesign(xtx_rdesign *D, SEXP desc, int p, int nvar, SEXP cap_)
 {
     int nt = LENGTH(desc);
     D->p = p;
@@ -252,22 +252,28 @@ SEXP xtx_core_defaults(void)
     return out;
 }
 
-/* The design of the cells of a scan: parts = list per part of list(col (1-based design columns),
-   S (variables, from 1), strides, M (names of the numeric columns), C (L x ncol)); `res` the data frame of the
-   cells (codes __xtx_c<j>, numeric columns by name). */
-SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
+/* A grouped scan supplies the codes and the ordered numeric columns.
+   Its parts refer to the same assembly terms used by the SQL predictor. */
+SEXP xtx_remote_cell_design(SEXP res, SEXP input, SEXP p_)
 {
+    SEXP parts = VECTOR_ELT(input, 0), units = VECTOR_ELT(input, 1);
     int G = LENGTH(res) ? LENGTH(VECTOR_ELT(res, 0)) : 0, p = asInteger(p_), np = LENGTH(parts);
+    xtx_rdesign D;
+    build_rdesign(&D, VECTOR_ELT(units, 0), p, asInteger(VECTOR_ELT(input, 2)), R_NilValue);
     SEXP nms = PROTECT(getAttrib(res, R_NamesSymbol));
     xtx_cellpart *q = (xtx_cellpart *) R_alloc(np > 0 ? np : 1, sizeof(xtx_cellpart));
-    for (int t = 0; t < np; t++) {
-	SEXP el = VECTOR_ELT(parts, t), col = VECTOR_ELT(el, 0), S = VECTOR_ELT(el, 1), st = VECTOR_ELT(el, 2),
-	     M = VECTOR_ELT(el, 3), C = VECTOR_ELT(el, 4);
+    int used = 0;
+    for (int r = 0; r < np; r++) {
+	int unit = INTEGER(VECTOR_ELT(units, 1))[r]-1, u = INTEGER(VECTOR_ELT(units, 2))[r];
+	if (unit < 0) continue;
+	if (unit >= D.nt || u < 0 || u >= D.t[unit].ns) error("invalid cell unit");
+	int t = used++;
+	q[t].part = (xtx_rpart){&D.t[unit], D.C[unit], u};
+	SEXP el = VECTOR_ELT(parts, r), S = VECTOR_ELT(el, 0), M = VECTOR_ELT(el, 1);
 	int nS = LENGTH(S), nM = LENGTH(M);
-	int *cc = (int *) R_alloc(LENGTH(col) > 0 ? LENGTH(col) : 1, sizeof(int));
+	if (nS != D.t[unit].nf) error("invalid cell codes");
 	const int **code = (const int **) R_alloc(nS > 0 ? nS : 1, sizeof(int *));
 	const double **mv = (const double **) R_alloc(nM > 0 ? nM : 1, sizeof(double *));
-	for (int j = 0; j < LENGTH(col); j++) cc[j] = INTEGER(col)[j] - 1;
 	for (int s = 0; s < nS; s++) {
 	    char nm[32];
 	    snprintf(nm, sizeof nm, "__xtx_c%d", INTEGER(S)[s]);
@@ -285,11 +291,10 @@ SEXP xtx_remote_cell_design(SEXP res, SEXP parts, SEXP p_)
 		}
 	    if (!mv[m]) error("internal error: the cells have no column %s", CHAR(STRING_ELT(M, m)));
 	}
-	q[t].ncol = LENGTH(col); q[t].col = cc; q[t].nS = nS; q[t].code = code; q[t].strides = REAL(st);
-	q[t].nM = nM; q[t].M = mv; q[t].L = nrows(C); q[t].C = REAL(C); q[t].map = NULL;
+	q[t].code = code; q[t].nM = nM; q[t].M = mv;
     }
     SEXP out = PROTECT(allocMatrix(REALSXP, G, p));
-    xtx_core_cell_design(G, p, np, q, NA_REAL, REAL(out));
+    xtx_core_cell_design(G, p, used, q, NA_REAL, REAL(out));
     UNPROTECT(2);
     return out;
 }

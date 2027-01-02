@@ -1,0 +1,78 @@
+--- a/c/src/reduce.c
++++ b/c/src/reduce.c
+@@ -1602,6 +1602,62 @@
+     return xtx_core_all_finite(out,G*d->p);
+ }
+
++/* Prototype: count and stably bucket the active rows, then reuse the
++   checked dense engine on one packed group at a time. The caller frees
++   this scope even on decline. A partial output is never accepted. */
++static int grouped_gram(row_pass *p, const xtx_row_design *d, int root, double *out)
++{
++    xtx_len n = d->n, width = d->p;
++    int G = p->by.domain;
++    const int *codes = p->by.codes, *op = p->ops+3*root;
++    const double *w = NULL;
++    if (op[0] == XTX_EXPR_INPUT) {
++        const xtx_row_input *v = p->columns+op[1];
++        if (!v->real || v->length != n) return XTX_ROW_DECLINED;
++        w = v->real;
++    } else if (op[0] != XTX_EXPR_ONE) return XTX_ROW_DECLINED;
++
++    double bytes = ((double)G+1+n)*sizeof(int);
++    if (n > INT_MAX || bytes > XTX_RED_MAX_BYTES) return XTX_ROW_DECLINED;
++    if (!p->groups_checked && !valid_groups(p->by,0,n)) return XTX_ROW_DECLINED;
++    p->groups_checked = 1;
++    int *start = xtx_alloc(G+1,sizeof(int));
++    memset(start,0,(G+1)*sizeof(int));
++    for (xtx_len i = 0; i < n; i++) if (codes[i]) start[codes[i]-1]++;
++    int largest = 0, total = 0;
++    for (int g = 0; g < G; g++) {
++        if (largest < start[g]) largest = start[g];
++        total += start[g];
++        start[g] = total;
++    }
++    start[G] = total;
++    if (bytes+(double)largest*(width+(w != NULL))*sizeof(double) > XTX_RED_MAX_BYTES)
++        return XTX_ROW_DECLINED;
++    int *index = xtx_alloc(total ? total : 1,sizeof(int));
++    for (int i = (int)n; i-- > 0; )
++        if (codes[i]) index[--start[codes[i]-1]] = i;
++    double *x = xtx_alloc(largest ? largest*width : 1,sizeof(double));
++    double *weights = w && largest ? xtx_alloc(largest,sizeof(double)) : NULL;
++    int status = XTX_ROW_OK;
++    for (int g = 0; g < G; g++, out += width*width) {
++        xtx_len m = start[g+1]-start[g];
++        if (!m) {
++            xtx_zero(out,width*width);
++            continue;
++        }
++        const int *rows = index+start[g];
++        for (xtx_len j = 0; j < width; j++)
++            for (xtx_len i = 0; i < m; i++) x[j*m+i] = d->matrix[j*n+rows[i]];
++        if (w) for (xtx_len i = 0; i < m; i++) weights[i] = w[rows[i]];
++        xtx_row_design group = {.matrix=x,.n=m,.p=d->p,.validated=d->validated};
++        int result = dense_product(&group,&group,weights,p->threads,out);
++        if (result == XTX_ROW_DECLINED) return result;
++        if (result == XTX_ROW_OVERFLOW) status = result;
++        if (xtx_check_interrupt) xtx_check_interrupt();
++    }
++    return status;
++}
++
+ /* A primitive is a program with a single result. Select its kernel from
+    the same operand, weight and grouping descriptors used by every other
+    program. Finish direct dense products here. Stage only row expressions
+@@ -1618,6 +1674,12 @@
+     if (!p->out[k] || (p->by.codes && a == XTX_ROW_OUTPUT)) return XTX_ROW_DECLINED;
+     if (rows > PTRDIFF_MAX/(xtx_len)sizeof(double)/cols/G) return XTX_ROW_DECLINED;
+     p->route[k] = GENERAL;
++    if (p->by.codes && a >= 0 && a == b && d[a].matrix) {
++        void *mark = xtx_mark();
++        int status = grouped_gram(p,d+a,root,p->out[k]);
++        xtx_release(mark);
++        if (completed(p,status)) p->route[k] = COMPLETE;
++    }
+     if (!p->by.codes && a >= 0 && b >= 0 && d[a].matrix && d[b].matrix) {
+         /* A failed range scan for a raw product can leave just one
+            invalid column. Keep the original descriptors and scale side

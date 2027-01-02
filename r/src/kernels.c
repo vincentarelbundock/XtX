@@ -125,10 +125,21 @@ static SEXP bind_jac(rjac *R, int product, const rjac *previous, const rjac *nex
     return keep;
 }
 
+/* A validated base is eligible only if the core can use it as is
+   after resolving scales. Dense matrices need no structured checks. */
+static int product_layout_ok(const rjac *R)
+{
+    return R->J.nd == 1 && R->J.p && !xtx_matrix_view(&R->S[0]) && xtx_row_layout_ok(R->base[0]);
+}
+
 static SEXP build_jac(rjac *R, SEXP x, SEXP cols, int product)
 {
     jac_input(R, x, cols);
-    return bind_jac(R, product, NULL, NULL);
+    SEXP keep = PROTECT(bind_jac(R, product, NULL, NULL));
+    if (product && isNull(cols) && !R->J.scale[0].count && !R->J.outer.count)
+        R->J.validated = product_layout_ok(R);
+    UNPROTECT(1);
+    return keep;
 }
 
 static const int *rows_ptr(SEXP rows)
@@ -155,13 +166,6 @@ static int *selected_cols(SEXP cols, int p)
     return c;
 }
 
-/* A validated base is eligible only if the core can use it as is
-   after resolving scales. Dense matrices need no structured checks. */
-static int product_layout_ok(const rjac *R)
-{
-    return R->J.nd == 1 && R->J.p && !xtx_matrix_view(&R->S[0]) && xtx_row_layout_ok(R->base[0]);
-}
-
 /* Project a whole design or the given columns. Only a gather of
    representative rows needs the full row reader at binding time. */
 SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
@@ -170,8 +174,6 @@ SEXP xtx_jac_project(SEXP x, SEXP cols, SEXP B, SEXP rows, SEXP nthreads_)
     if (gather && (TYPEOF(rows) != INTSXP || !isNull(cols))) error("Invalid projection rows.");
     rjac R;
     PROTECT(build_jac(&R, x, cols, !gather));
-    if (!gather && isNull(cols) && !R.J.scale[0].count && !R.J.outer.count)
-        R.J.validated = product_layout_ok(&R);
     int k = isNull(cols) ? R.J.p : LENGTH(cols);
     const int *selected = isNull(cols) ? NULL : selected_cols(cols, R.J.p);
     int K = isMatrix(B) ? ncols(B) : 1;
@@ -216,9 +218,7 @@ static int score_inputs(const rjac *R)
 SEXP xtx_jac_crossprod(SEXP x, SEXP cols, SEXP W, SEXP group, SEXP G_, SEXP rows, SEXP nthreads_)
 {
     rjac R;
-    PROTECT(build_jac(&R, x, cols, 1));
-    if (isNull(rows) && isNull(cols) && !R.J.scale[0].count && !R.J.outer.count)
-        R.J.validated = product_layout_ok(&R);
+    PROTECT(build_jac(&R, x, cols, isNull(rows)));
     if (!isNull(rows) && TYPEOF(rows) != INTSXP) error("expected integer row positions");
     R_xlen_t n = nrows_of(rows, R.J.n);
     int K = isMatrix(W) ? ncols(W) : 1;

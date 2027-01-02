@@ -632,8 +632,10 @@ void xtx_free_layouts(xtx_layouts *layouts);
 int xtx_reduce_rows(int nd, const xtx_row_design *designs, int nc, const xtx_row_input *columns,
                     int nodes, const int *ops, int nr, const int *results, double **out, int threads,
                     xtx_partition by, int ordinary, xtx_layouts *layouts);
-/* A matrix right operand, one direction per column. Return zero for
-   ordinary exceptional arithmetic, which needs the complete row reader. */
+void xtx_reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int order,
+                        xtx_partition by, int threads, double *out);
+/* Return the number of complete leading columns. Only the remaining
+   directions require the ordinary reader for exceptional arithmetic. */
 int xtx_reduce_columns(const xtx_row_design *d, int transpose, const double *b,
                        int k, int threads, double *out);
 static inline int xtx_row_arity(int op)
@@ -1258,24 +1260,42 @@ static inline double xtx_group_size(int groups, int p, int q)
 #define XTX_SCAN_VALUES 262144
 #define XTX_COMPRESS_MAX 1000000
 /* ---- y0cf: the design of the cells of a grouped scan ---- */
-/* A part of a term for the cells of a grouped scan: the design columns it
-   fills (col, 0-based, ncol of them), its factors' codes (code[i], per cell,
-   1-based, with `strides`) and numeric columns (M[i], per cell, multiplied
-   in the order given), and its contrast matrix C (L x ncol, column-major),
-   or with C NULL its index map (see sterm).
-   The row of a cell is C[level] times the numeric columns, level =
-   sum (code - 1) * stride; a level outside 0 .. L - 1 makes the row `na`. */
+/* One numeric product of a term. Only an opaque grid layout has a
+   precomputed joint contrast C. Other layouts share the assembly terms. */
 typedef struct {
-    int ncol;
-    const int *col;
-    int nS;
+    const sterm *term;
+    const double *C;
+    int u;
+} xtx_rpart;
+
+static inline int xtx_part_column(xtx_rpart part, int j)
+{
+    const sterm *T = part.term;
+    if (part.C || T->ns == 1) return 1;
+    for (int m = 0, u = part.u; m < T->nn; u /= T->nnc[m++])
+        if (j / T->nstride[m] % T->nnc[m] != u % T->nnc[m]) return 0;
+    return 1;
+}
+
+static inline double xtx_part_value(xtx_rpart part, size_t level, int j)
+{
+    const sterm *T = part.term;
+    if (part.C) return part.C[level + (size_t)T->L * j];
+    double x = 1.0;
+    for (int f = 0; f < T->nf; f++) {
+        int k = j / T->fstride[f] % T->fnc[f];
+        int a = (int)(level % T->nrc[f]);
+        level /= T->nrc[f];
+        x *= T->cm[f] ? T->cm[f][a + (size_t)T->nrc[f]*k] : T->cmap[f][a] == k;
+    }
+    return x;
+}
+
+typedef struct {
+    xtx_rpart part;
     const int *const *code;
-    const double *strides;
     int nM;
     const double *const *M;
-    int L;
-    const double *C;
-    const int *map;  /* with C NULL: the index map of the rows of C (L ints) */
 } xtx_cellpart;
 /* X (G x p, column-major) = the design of G cells: the parts add into their columns. */
 void xtx_core_cell_design(int G, int p, int np, const xtx_cellpart *part, double na, double *X);
@@ -1481,14 +1501,8 @@ void xtx_sqlpred_strict(xtx_sqlpred *q);
    failure. */
 int xtx_sqlpred_levels(xtx_sqlpred *q, int j, int nlev, const char *const *levels,
 		       int is_enum, int ndict, const char *const *dict);
-/* Part t (as added to the description) of Lt combined levels, L the number of
-   levels of each of its factors (first varying fastest), C its contrasts
-   (Lt x ncols, column-major) and cols the rows of B (1-based) of its ncols
-   design columns.  A part without columns needs no call.  Returns 0 on
-   failure. */
-int xtx_sqlpred_part(xtx_sqlpred *q, int t, int Lt, const int *L, const double *C, const int *cols);
-/* The same with the index map of C's rows (Lt ints; see sterm) for C. */
-int xtx_sqlpred_part_map(xtx_sqlpred *q, int t, int Lt, const int *L, const int *map, const int *cols);
+/* Borrow one assembly unit and its numeric product for SQL part t. */
+int xtx_sqlpred_part(xtx_sqlpred *q, int t, xtx_rpart part);
 /* Build a product with B (p x K, column-major), or select K columns
    with B = NULL and one-based positions (NULL for the full identity).
    Returns 0, -1 when memory runs out, or

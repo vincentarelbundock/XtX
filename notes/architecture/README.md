@@ -1,5 +1,7 @@
 # Prepare ordinary estimator functions
 
+See the [subsequent implementation and experiments](opportunities/README.md) for changes since validation.
+
 The [freeze assessment and validation command](verification/README.md) cover the final candidate, outstanding checks and known performance losses.
 
 Start with the [operation contracts](CONTRACTS.md), [execution path](PLANNER.md), [design storage](SPEC-design_matrix_metadata.md)

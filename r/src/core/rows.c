@@ -1644,12 +1644,20 @@ static void quadratic(const xtx_jrows *parent, const int *rows, xtx_len n,
             for (int f = 0; f < r->term[j].ncomp; f++)
                 if (r->term[j].comp[f].isfac) dense = 0;
     }
+    /* Unscaled factor rows already have the requested layout. Use the
+       same sparse reader and checked quadratic as the tiled executor. */
+    int sparse = !dense && view.nd == 1 && !view.selection && !view.gather &&
+                 !rows && !view.scale[0].count && !view.outer.count;
     xtx_len width = 2*(xtx_len)p+1;
     int block = dense ? xtx_block_rows(width,XTX_BLAS_PANEL) : 1;
+    if (sparse) {
+        xtx_len span = xtx_block_count(n,xtx_worker_count(threads,n));
+        block = span < BLOCK ? (int)span : BLOCK;
+    }
     if (block > n) block = (int)n;
     xtx_len blocks = xtx_block_count(n,block);
     int T = xtx_worker_count(threads,blocks);
-    scratch **workers = direct ? NULL : xtx_alloc(T,sizeof(*workers));
+    scratch **workers = direct || sparse ? NULL : xtx_alloc(T,sizeof(*workers));
     if (workers) for (int t = 0; t < T; t++) workers[t] = xtx_jwork_new(&view);
     int *index = direct ? NULL : xtx_alloc((size_t)T*p,sizeof(int));
     double *value = direct ? NULL : xtx_alloc((size_t)T*p,sizeof(double));
@@ -1664,6 +1672,11 @@ static void quadratic(const xtx_jrows *parent, const int *rows, xtx_len n,
         int t = xtx_thread_id();
         xtx_len first = b*block;
         int m = n-first < block ? (int)(n-first) : block;
+        if (sparse) {
+            xtx_rows_quad_block(view.d[0],first,m,V,vmax,index+(xtx_len)t*p,
+                                value+(xtx_len)t*p,out+first);
+            continue;
+        }
         double *X = dense ? panel+t*size : NULL;
         if (direct) {
             for (int j = 0; j < p; j++) {
@@ -1735,27 +1748,6 @@ static xtx_partition product_groups(const int *codes, xtx_len n, int G, int scor
     return xtx_group_membership(normalized ? normalized : codes,n,codes ? G : 1,omitted);
 }
 
-static void reduce_product(xtx_row_design d[2], int right, xtx_row_input w, int order,
-                           xtx_partition by, int threads, double *out)
-{
-    int weighted = w.real != NULL;
-    int input[] = {weighted ? XTX_EXPR_INPUT : XTX_EXPR_ONE,weighted ? 0 : -1,-1};
-    int product[] = {0,0,right,0};
-    int count = right == 1 ? 2 : 1;
-    void *mark = xtx_mark();
-    int status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
-    if (status == XTX_ROW_DECLINED && (d[0].S || d[0].score_parent || (count == 2 && d[1].S))) {
-        /* Mapped terms omit structural zeros. If an ordinary operand
-           is nonfinite, replay with every entry and the original scale
-           side. A completed overflow needs no further work. */
-        xtx_release(mark);
-        d[0].score_parent = NULL;
-        for (int j = 0; j < count; j++) d[j].validated = 0;
-        status = xtx_reduce_rows(count,d,weighted,&w,1,input,1,product,&out,threads,by,order,NULL);
-    }
-    if (status == XTX_ROW_DECLINED) xtx_error("invalid row product");
-}
-
 static void row_tables(xtx_jrows *x)
 {
     for (int j = 0; j < x->nd; j++) {
@@ -1816,9 +1808,10 @@ void xtx_rows_project(const xtx_jrows *J, const int *cols, int k,
     xtx_jrows x = *J;
     colsel selection;
     xtx_row_design d = select_view(&x,&selection,cols,k);
-    if (!(d.S || d.matrix) || !xtx_reduce_columns(&d,0,B,K,threads,out)) {
+    int done = d.S || d.matrix ? xtx_reduce_columns(&d,0,B,K,threads,out) : 0;
+    if (done < K) {
         if (!x.selection) row_tables(&x);
-        xtx_rows_mult(&x,NULL,x.n,B,K,threads,out);
+        xtx_rows_mult(&x,NULL,x.n,B+(xtx_len)done*k,K-done,threads,out+x.n*done);
     }
     xtx_release(mark);
 }
@@ -1879,20 +1872,26 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
            including during replay. No copy of the gathered matrix. */
         x.gather = gather;
     }
-    xtx_row_design d[] = {select_view(&x,&selection,cols,k),{.matrix=w,.n=n,.p=K}};
+    xtx_row_design d[2] = {select_view(&x,&selection,cols,k)};
     x.n = d[0].n = n;
     if (cols && !grp && K == 1 && w && d[0].composite) {
         d[0].score_parent = score_parent(&x,threads);
         d[0].score_cols = cols;
     }
     if (!w && K != 1) xtx_error("a unit response has one column");
-    if (!grp && K > 1 && d[0].S && xtx_reduce_columns(d,1,w,K,threads,out)) {
-        xtx_release(mark);
-        return;
+    if (!grp && K > 1 && d[0].S) {
+        /* A declined batch needs the complete row reader. Keep completed
+           columns, including their checked cancellation and overflow. */
+        int done = xtx_reduce_columns(d,1,w,K,threads,out);
+        w += n*done;
+        out += (xtx_len)k*done;
+        K -= done;
     }
-    /* Otherwise keep the response matrix as the second design. */
-    xtx_row_input response = {.real=K == 1 ? w : NULL,.length=n};
-    reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
+    if (K) {
+        d[1] = (xtx_row_design){.matrix=w,.n=n,.p=K};
+        xtx_row_input response = {.real=K == 1 ? w : NULL,.length=n};
+        xtx_reduce_product(d,K == 1 ? -1 : 1,response,XTX_ROW_ORDINARY,by,threads,out);
+    }
     xtx_release(mark);
 }
 
@@ -1974,6 +1973,6 @@ void xtx_rows_gram_sel(const xtx_jrows *A, const int *ca, int na,
     colsel left, right;
     xtx_row_design d[2] = {select_view(&x,&left,ca,na)};
     if (!same) d[1] = select_view(&y,&right,cb,nb);
-    reduce_product(d,!same,weight,order,product_groups(grp,n,G,0),threads,out);
+    xtx_reduce_product(d,!same,weight,order,product_groups(grp,n,G,0),threads,out);
     xtx_release(mark);
 }

@@ -348,9 +348,10 @@ level for missing values (\code{\link[=addNA]{addNA()}}) is an error. With \code
 refused instead. \code{summary(D)} shows, for each term, whether SQL computes
 it, and \code{summary(D, sql = TRUE)} the generated SQL.
 
-A term whose factors have more than about eight million combined
-level-column cells is refused; for a factor with many levels, use a
-grouping instead (see \code{\link[=design_groups]{design_groups()}}).
+Remote products use the contrast of each factor separately. The fallback
+for a prototype without term metadata needs a full grid and refuses
+more than about eight million level-column cells per term. For a factor
+with many levels, consider grouping (see \code{\link[=design_groups]{design_groups()}}).
 }
 
 \examples{

@@ -138,6 +138,7 @@ static inline int xtx_row_packet(SEXP designs, SEXP inputs, SEXP ops, SEXP resul
 SEXP xtx_repair_rows(SEXP);
 SEXP xtx_group_values(SEXP, SEXP, SEXP);
 SEXP xtx_core_defaults(void);
+void build_rdesign(xtx_rdesign *, SEXP, int, int, SEXP);
 SEXP xtx_remote_cell_design(SEXP, SEXP, SEXP);
 /* m6nd */
 SEXP xtx_c_sql_quote(SEXP);

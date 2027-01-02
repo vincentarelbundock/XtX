@@ -901,6 +901,29 @@ xtx_evaluated_expr <- function(f) {
 
 xtx_evaluated_matrix <- function(names, ...) matrix(c(...), ncol = ...length(), dimnames = list(NULL, names))
 
+## A numeric SQL key must identify exactly one declared factor level.
+## For example, joining both "1" and "01" would duplicate observations.
+## Accept R's scientific labels for whole doubles, and keep exact digit
+## strings for BIGINT values that a double cannot distinguish.
+xtx_check_numeric_levels <- function(levels, type, name) {
+    if (!length(levels) || !type %in% c("integer", "double")) return(invisible(NULL))
+    key <- as.character(levels)
+    digits <- grepl("^(0|-?[1-9][0-9]*)$", key)
+    if (type == "double" && any(!digits)) {
+        other <- key[!digits]
+        x <- suppressWarnings(as.numeric(other))
+        canonical <- sprintf("%.0f", x)
+        if (all(is.finite(x) & x == trunc(x)) && all(xtx_number_labels(canonical) == other)) {
+            key[!digits] <- canonical
+            digits[] <- TRUE
+        }
+    }
+    if (!all(digits) || anyDuplicated(key)) {
+        stop(sprintf("Factor `%s` requires distinct whole-number levels for a numeric column.", name), call. = FALSE)
+    }
+    invisible(NULL)
+}
+
 ## Levels, columns, term structures.
 xtx_remote_finish <- function(D, engine, learned = list()) {
     sample <- D$prototype_rows
@@ -922,6 +945,9 @@ xtx_remote_finish <- function(D, engine, learned = list()) {
         lv <- xl[[v$name]]
         if (is.null(lv) && !is.null(D$plan$model)) {
             xtx_stop_levels(v$name)
+        }
+        if (!is.null(v$col) && !xtx_is_db(xtx_con(D)) && !identical(learned[[v$name]], lv)) {
+            xtx_check_numeric_levels(lv, D$src$types[[v$col]], v$name)
         }
         D$vars[[j]]$levels <- lv
         ## No second DISTINCT when the plan kept exactly the levels just
@@ -1068,7 +1094,7 @@ xtx_remote_terms <- function(D) {
     for (t in seq_along(labels)) {
         vnames <- pv[fac[, t] > 0]
         L <- prod(vapply(D$vars[vnames], function(v) max(1L, length(v$levels)), 1L))
-        if (L * sum(D$assign == t) > the$table_cap) {
+        if (L > .Machine$integer.max %/% 2L) {
             stop(
                 sprintf(
                     "Term `%s` has %s combined levels: too many for a remote design (for a factor with many levels, use fixed effects: y ~ x | f).",

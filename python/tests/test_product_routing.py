@@ -110,3 +110,18 @@ def test_overflowing_gram_preserves_repaired_cells_and_selected_score():
     both = step(u=u, w=safe)
     assert_array_equal(both["gram"], np.diag([1., 1., q]))
     assert both["score"].tobytes() == before.tobytes()
+
+
+@pytest.mark.parametrize("k", [129, 130])
+def test_late_nonfinite_column_preserves_completed_products(k):
+    # The first instruction batch has 128 columns. A declined suffix can
+    # be either one vector or a rectangle. Check offsets in both directions.
+    codes = np.array([0, 1, 0, 1, 1])
+    x = np.eye(2)[codes]
+    d = XtX.from_blocks([dict(names=["a", "b"], codes=codes)], n=len(codes))
+    y = np.arange(len(codes)*k, dtype=float).reshape(len(codes), k)
+    b = np.arange(2*k, dtype=float).reshape(2, k)
+    y[0, -1] = b[0, -1] = np.inf
+    with np.errstate(invalid="ignore"):
+        assert_array_equal(d.T @ y, x.T @ y)
+        assert_array_equal(d @ b, x @ b)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from dataclasses import replace
 from itertools import groupby
 from operator import index as integer
@@ -85,11 +86,18 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     * ``positions``: increasing zero-based column positions to keep. By
       default these are 0 through len(names) - 1. With k numeric columns,
       position j selects numeric column j % k for level j // k, zero elsewhere.
+    * ``factors``: an ordered sequence replacing the block's ``codes``, ``positions``
+      and ``encoding`` for interactions. Each factor supplies ``codes`` and one
+      of increasing level ``positions``, an ``encoding`` matrix or a ``map``.
+      A map gives one zero-based column per level, with -1 for omitted
+      levels. Columns may repeat. The width is the largest index plus one.
+      Supply one name per combination of columns. Numeric columns vary
+      fastest, then the first factor, then the second and so on.
 
     Masked numeric values become NaN. A masked code must be excluded
     by ``valid``, and the selection itself cannot have missing values.
 
-    Without codes, positions select numeric columns directly. Without values,
+    Without codes or factors, positions select numeric columns directly. Without values,
     use a single implicit column of ones, giving indicators or an intercept.
     Unselected levels produce zeros. Reuse arrays across blocks to share
     storage across different encodings. Contiguous float64 vectors can be borrowed, so do not mutate
@@ -104,6 +112,11 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     ... ], n=3)
     >>> np.asarray(D).tolist()
     [[1.0, 2.0, 0.0, 0.0], [1.0, 3.0, 3.0, 0.0], [1.0, 4.0, 0.0, 4.0]]
+    >>> H = XtX.from_blocks([dict(names=["b0", "c0", "b1", "c1"], factors=[
+    ...     dict(codes=g, positions=[1, 2]), dict(codes=[0, 1, 0], positions=[0, 1])
+    ... ])], n=3)
+    >>> np.asarray(H).tolist()
+    [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0]]
     """
     # Polars' __array__ also checks for strings. We only need numeric
     # vectors and masks. Keep Polars optional and let NumPy handle other inputs.
@@ -168,32 +181,8 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
     def kept(key):
         return buffers[key][0]
 
-    for k, block in enumerate(blocks):
-        unknown = [key for key in block if key not in ("names", "values", "codes", "positions", "encoding")]
-        if unknown or "names" not in block:
-            raise TypeError(f"`blocks[{k}]` has {f'an unknown entry, {unknown[0]!r}' if unknown else 'no `names`'}: the "
-                            "entries of a block are `names`, `values`, `codes`, `positions` and `encoding`.")
-        labels = block["names"]
-        if isinstance(labels, str) or not all(isinstance(s, str) for s in labels):
-            raise TypeError(f"`blocks[{k}]`: `names` must be a list of strings, not {labels!r}.")
-        positions = tuple(map(integer, block.get("positions", range(len(labels)))))
-        if len(positions) != len(labels) or any(i >= j for i, j in zip((-1, *positions), positions)):
-            raise ValueError(f"`blocks[{k}]`: `positions` must hold one increasing nonnegative position for each of the "
-                             f"{len(labels)} names, not {positions}.")
-        if not positions:
-            continue
-        values = [register(v, "biuf", f"`blocks[{k}]`: `values` must be a list of vectors, each with one real number")
-                  for v in block.get("values", ())]
-        codes = block.get("codes")
-        width = len(values) or 1
-        encoding, extent = None, None
-        if "encoding" in block:
-            if "positions" in block or codes is None:
-                raise ValueError(f"`blocks[{k}]`: `encoding` requires `codes` and replaces `positions`.")
-            encoding = floats(block["encoding"], f"`blocks[{k}]`: `encoding`")
-            if encoding.ndim != 2 or encoding.shape[1] * width != len(labels) or not encoding.shape[0]:
-                raise ValueError(f"`blocks[{k}]`: `encoding` must be a table matching the output width.")
-            extent = encoding.shape[0]
+    def membership(codes, levels, extent, k):
+        nonlocal orders
         if isinstance(codes, Groups):
             codes._check_rows(n, orders)
             if extent is not None and codes.G != extent:
@@ -206,59 +195,133 @@ def from_blocks(blocks, *, n: int | None = None, valid=None) -> Design:
             if codes not in grouped:
                 grouped.add(codes)
                 orders += codes._orders
-        elif codes is not None:
+        else:
             code_key = ("raw", register(codes, "iu", f"`blocks[{k}]`: `codes` must hold one integer"))
             raw = kept(code_key[1])
             if code_key not in domains and raw.dtype.kind == "i" and raw.size and (lo := raw.min()) < 0:
                 raise ValueError(f"`blocks[{k}]`: `codes` must be nonnegative, not {lo}.")
-        else:
-            code_key = None
-            if positions[-1] >= width:
-                raise ValueError(f"`blocks[{k}]`: without `codes`, a block has the columns of `values` or "
-                                 f"one column of ones: its positions are below {width}, not {positions}.")
+        domains.setdefault(code_key, set()).update(levels)
+        if extent is not None and extents.setdefault(code_key, extent) != extent:
+            raise ValueError("Different encodings of one partition must have the same number of levels.")
+        return code_key
 
-        if code_key is not None:
-            levels = domains.setdefault(code_key, set())
-            if encoding is None:
-                levels.update(p // width for p in positions)
-            if extent is not None and extents.setdefault(code_key, extent) != extent:
-                raise ValueError("Different encodings of one partition must have the same number of levels.")
-        requests.append((labels, positions, values, code_key, encoding))
+    def factor(spec, k):
+        if (not isinstance(spec, Mapping) or len(spec) != 2 or spec.get("codes") is None or
+                not set(spec) <= {"codes", "encoding", "positions", "map"}):
+            raise ValueError(f"`blocks[{k}]`: each factor needs `codes` and one of `positions`, `map` or `encoding`.")
+        table = None
+        if "encoding" in spec:
+            table = floats(spec["encoding"], f"`blocks[{k}]`: `encoding`")
+            if table.ndim != 2 or not all(table.shape):
+                raise ValueError(f"`blocks[{k}]`: `encoding` must be a nonempty table.")
+            width = table.shape[1]
+        elif "map" in spec:
+            m = spec["map"]
+            table = array(m)
+            if (table.ndim != 1 or not table.size or table.dtype.kind not in "iu" or np.ma.is_masked(m)
+                    or int(table.min()) < -1 or not 0 <= int(table.max()) < np.iinfo(np.int32).max):
+                raise ValueError(f"`blocks[{k}]`: `map` must contain column indices or -1, with at least one column.")
+            width = int(table.max()) + 1
+        else:
+            levels = tuple(map(integer, spec["positions"]))
+            if not levels or any(i >= j for i, j in zip((-1, *levels), levels)):
+                raise ValueError(f"`blocks[{k}]`: factor `positions` must be increasing nonnegative level indices.")
+            return membership(spec["codes"], levels, None, k), levels, None
+        return membership(spec["codes"], (), len(table), k), range(width), table
+
+    for k, block in enumerate(blocks):
+        unknown = [key for key in block if key not in ("names", "values", "codes", "positions", "encoding", "factors")]
+        if unknown or "names" not in block:
+            raise TypeError(f"`blocks[{k}]` has {f'an unknown entry, {unknown[0]!r}' if unknown else 'no `names`'}: the "
+                            "entries of a block are `names`, `values`, `codes`, `positions`, `encoding` and `factors`.")
+        labels = block["names"]
+        if isinstance(labels, str) or not all(isinstance(s, str) for s in labels):
+            raise TypeError(f"`blocks[{k}]`: `names` must be a list of strings, not {labels!r}.")
+        if not len(labels) and "factors" not in block:
+            if tuple(block.get("positions", ())):
+                raise ValueError(f"`blocks[{k}]`: `positions` must be empty without column names.")
+            continue
+        values = [register(v, "biuf", f"`blocks[{k}]`: `values` must be a list of vectors, each with one real number")
+                  for v in block.get("values", ())]
+        width = len(values) or 1
+        if "factors" in block or "encoding" in block:
+            if "factors" in block:
+                if any(name in block for name in ("codes", "positions", "encoding")) or block["factors"] is None:
+                    raise ValueError(f"`blocks[{k}]`: `factors` replaces `codes`, `positions` and `encoding`.")
+                axes = [factor(spec, k) for spec in block["factors"]]
+                if not axes:
+                    raise ValueError(f"`blocks[{k}]`: `factors` cannot be empty.")
+            else:
+                if "positions" in block or block.get("codes") is None:
+                    raise ValueError(f"`blocks[{k}]`: `encoding` requires `codes` and replaces `positions`.")
+                axes = [factor(dict(codes=block["codes"], encoding=block["encoding"]), k)]
+            for _, levels, _ in axes:
+                width *= len(levels)
+            if width != len(labels):
+                raise ValueError(f"`blocks[{k}]`: the factor encoding must match the output width.")
+            requests.append((labels, values, axes))
+            continue
+
+        # Legacy positions select flattened numeric/level pairs. Normalize
+        # partial rectangles before assembling the same ordered terms.
+        positions = tuple(map(integer, block.get("positions", range(len(labels)))))
+        if len(positions) != len(labels) or any(i >= j for i, j in zip((-1, *positions), positions)):
+            raise ValueError(f"`blocks[{k}]`: `positions` must hold one increasing nonnegative position for each of the "
+                             f"{len(labels)} names, not {positions}.")
+        codes = block.get("codes")
+        key = None
+        if codes is not None:
+            key = membership(codes, (p // width for p in positions), None, k)
+        elif positions[-1] >= width:
+            raise ValueError(f"`blocks[{k}]`: without `codes`, a block has the columns of `values` or "
+                             f"one column of ones: its positions are below {width}, not {positions}.")
+        start = 0
+        for levels, indices in _runs(positions, width):
+            end = start + len(levels) * len(indices)
+            axes = [(key, levels, None)] if key is not None else []
+            requests.append((labels[start:end], [values[i] for i in indices] if values else [], axes))
+            start = end
 
     if indexed:
         orders += tuple(indexed.values())
         _check_orders(orders, n)
-    partitions = {key: _partition(kept(key[1]), levels, extents.get(key), key[0] == "groups")
-                  for key, levels in domains.items()}
+    partitions = {}
+    for key, levels in domains.items():
+        codes, domain, remap = _partition(kept(key[1]), levels, extents.get(key), key[0] == "groups")
+        partitions[key] = (_immutable(codes), domain, remap)
 
-    for labels, positions, values, code_key, encoding in requests:
-        width = len(values) or 1
-        start = 0
-        for levels, indices in _runs(positions, width):
-            parts = []
-            if values:
-                key = ("n", tuple(values[i] for i in indices))
-                component = builder.get(key)
-                if component is None:
-                    component = builder.numeric(key, [kept(k) for k in key[1]], owned=index is not None)
-                parts.append(component)
-            if code_key is not None:
-                codes, domain, remap = partitions[code_key]
-                key = ("f", code_key)
-                variant = levels if encoding is None else ("table", _view(encoding))
-                component = builder.get(key, variant=variant)
-                if component is None:
-                    cmap = None
-                    if encoding is None:
-                        cmap = np.full(domain, -1, dtype=np.int32)
-                        pos = list(levels) if remap is None else [remap[l] for l in levels]
-                        cmap[pos] = np.arange(len(pos), dtype=np.int32)
-                    component = builder.factor(key, codes, [""] * len(levels), variant=variant,
-                                               contrast=encoding, cmap=cmap)
-                parts.append(component)
-            end = start + len(levels) * len(indices)
-            builder.add(list(labels[start:end]), parts)
-            start = end
+    for labels, values, axes in requests:
+        parts = []
+        if values:
+            key = ("n", tuple(values))
+            component = builder.get(key)
+            if component is None:
+                component = builder.numeric(key, [kept(k) for k in values], owned=index is not None)
+            parts.append(component)
+        # A term must have distinct variable slots even when one
+        # partition plays two roles. Share each role across terms.
+        roles = {}
+        for code_key, levels, table in axes:
+            codes, domain, remap = partitions[code_key]
+            role = roles.get(code_key, 0)
+            roles[code_key] = role + 1
+            key = ("f", code_key, role)
+            variant = levels if table is None else ("table", _view(table))
+            component = builder.get(key, variant=variant)
+            if component is None:
+                cmap = contrast = None
+                if table is None:
+                    cmap = np.full(domain, -1, dtype=np.int32)
+                    pos = list(levels) if remap is None else [remap[l] for l in levels]
+                    cmap[pos] = np.arange(len(pos), dtype=np.int32)
+                elif table.ndim == 1:
+                    cmap = table
+                else:
+                    contrast = table
+                component = builder.factor(key, codes, [""] * len(levels), variant=variant,
+                                           contrast=contrast, cmap=cmap)
+            parts.append(component)
+        builder.add(list(labels), parts)
     result = Design(structure=builder.finish(index=None))
     if orders:
         result._inherit_orders(orders, index)
@@ -421,16 +484,23 @@ def _column_stack(xs):
     # and code domain, never by equal values, equal labels, or slot number.
     bindings, components = {}, {}
 
-    def bind(c):
-        if id(c) not in components:
-            factor = c.kind == "f"
-            a = c.codes if factor else c.values
-            key = (c.kind, _view(a), c.nrc if factor else None, c.borrowed)
-            v, held = bindings.setdefault(key, (len(bindings), a))
-            components[id(c)] = replace(c, var=v, **({"codes": held} if factor else {"values": held}))
-        return components[id(c)]
+    def bind(c, roles):
+        factor = c.kind == "f"
+        a = c.codes if factor else c.values
+        key = (c.kind, _view(a), c.nrc if factor else None, c.borrowed)
+        role = roles.get(key, 0)
+        if factor:
+            roles[key] = role + 1
+        token = (id(c), role)
+        if token not in components:
+            v, held = bindings.setdefault((key, role), (len(bindings), a))
+            components[token] = replace(c, var=v, **({"codes": held} if factor else {"values": held}))
+        return components[token]
 
-    bound = [replace(t, components=[bind(c) for c in t.components]) for t in terms]
+    bound = []
+    for t in terms:
+        roles = {}
+        bound.append(replace(t, components=[bind(c, roles) for c in t.components]))
     sources = {id(b.array): b for d in parents if isinstance(d, Design) and d._structure is not None
                for b in d._structure.buffers.values()}
     shared = {v: sources[id(a)] for v, a in bindings.values() if id(a) in sources}

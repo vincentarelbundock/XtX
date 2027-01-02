@@ -174,6 +174,13 @@ xtx_block_select <- function(term, cols) {
 #'   * `encoding` supplies a numeric matrix of contrasts in place of
 #'     `positions`. Each row corresponds to one code. All contrast columns
 #'     are used, each multiplied by the columns of `values` in order.
+#'   * `factors` replaces the block's `codes`, `positions` and `encoding`
+#'     for interactions. Supply an ordered list of components, each with
+#'     `codes` and one of increasing level `positions`, an `encoding` matrix
+#'     or a `map`. A map gives one column number per level, with 0 for
+#'     omitted levels. Numbers may repeat. The largest gives the width.
+#'     Supply one name per combination of columns. Numeric columns
+#'     vary fastest, then the first factor, then the second and so on.
 #' @param n Row count before selection. Required unless `valid` is supplied.
 #' @param valid Optional logical vector selecting input rows. Every retained
 #'   row must have a code in each coded block. When supplied, the row names
@@ -208,6 +215,15 @@ xtx_block_select <- function(term, cols) {
 #' w <- c(2, -1, 3, 0, 1, -2)
 #' crossprod(D, D * w)
 #' qr(D)$rank
+#'
+#' ## Cross two indicators of f with the two levels of h.
+#' h <- rep(1:2, each = 3)
+#' H <- design_blocks(list(list(
+#'     names = c("B1", "C1", "B2", "C2"),
+#'     factors = list(list(codes = f, positions = 2:3),
+#'                    list(codes = h, positions = 1:2))
+#' )), n = length(h))
+#' as.matrix(H)
 #' @export
 design_blocks <- function(blocks, n = NULL, valid = NULL) {
     if (!is.list(blocks) || is.object(blocks)) stop("`blocks` must be a list.")
@@ -240,20 +256,28 @@ design_blocks <- function(blocks, n = NULL, valid = NULL) {
             at <- at + length(take)
         }
     }
-    codes <- lapply(specs, `[[`, "codes")
+    ## Bind all occurrences of a partition together, including main
+    ## effects and interactions with other partitions.
+    axes <- unlist(lapply(specs, `[[`, "factors"), recursive = FALSE, use.names = FALSE)
+    codes <- lapply(axes, `[[`, "codes")
     views <- list()
     if (length(codes)) {
         ids <- .Call(C_xtx_slot_ids, codes)
         for (idx in split(seq_along(ids), ids)) {
             key <- codes[[idx[1L]]]
-            if (is.null(key)) next
             if (inherits(key, "xtx_groups")) {
                 if (inherits(key$design, "xtx_remote")) stop("`codes` must be a local grouping.")
                 xtx_groups_aligned(key, n, views)
                 views <- c(views, xtx_group_views(key$design))
             }
             if (!inherits(key, "xtx_groups") && length(key) != n) stop("`codes` must have one value per input row.")
-            specs[idx] <- xtx_block_codes(specs[idx], key, rows)
+            axes[idx] <- xtx_block_codes(axes[idx], key, rows)
+        }
+        at <- 0L
+        for (k in seq_along(specs)) {
+            take <- at + seq_along(specs[[k]]$factors)
+            specs[[k]]$factors <- axes[take]
+            at <- at + length(take)
         }
     }
     terms <- unlist(lapply(specs, xtx_block_terms), recursive = FALSE, use.names = FALSE)
@@ -266,10 +290,10 @@ design_blocks <- function(blocks, n = NULL, valid = NULL) {
 }
 
 xtx_block_spec <- function(b, n) {
-    allowed <- c("names", "codes", "values", "positions", "encoding")
+    allowed <- c("names", "codes", "values", "positions", "encoding", "factors")
     if (!is.list(b) || is.object(b) || !all(names(b) %in% allowed) || anyDuplicated(names(b)) ||
         !is.character(b$names) || is.object(b$names) || anyNA(b$names) || !is.null(dim(b$names))) {
-        stop("Each block needs `names` and may supply `codes`, `values`, `positions` or `encoding`.")
+        stop("Each block needs `names` and may supply `codes`, `values`, `positions`, `encoding` or `factors`.")
     }
     x <- b$values %||% list()
     if (!is.list(x) || is.object(x) || !all(vapply(x, function(v)
@@ -277,22 +301,49 @@ xtx_block_spec <- function(b, n) {
         stop("`values` must be a list of numeric vectors, one value per row.")
     b$values <- unname(x)
     k <- max(1L, length(x))
+    if ("factors" %in% names(b)) {
+        if (!is.list(b$factors) || is.object(b$factors) || !length(b$factors) ||
+            any(c("codes", "positions", "encoding") %in% names(b)))
+            stop("Supply a nonempty list of `factors` in place of `codes`, `positions` and `encoding`.")
+        b$factors <- lapply(unname(b$factors), function(a) {
+            if (!is.list(a) || is.object(a) || anyDuplicated(names(a)) ||
+                length(a) != 2L || !all(names(a) %in% c("codes", "positions", "encoding", "map")) ||
+                is.null(a$codes) || any(vapply(a, is.null, NA)))
+                stop("Each factor needs `codes` and one of `positions`, `map` or `encoding`.")
+            if (is.null(a$map)) return(xtx_block_axis(a, 1L))
+            m <- a$map
+            if (!is.numeric(m) || is.object(m) || !is.null(dim(m)) || !length(m) || anyNA(m) ||
+                any(m < 0 | m > .Machine$integer.max | m != floor(m)) || !any(m > 0))
+                stop("Supply nonnegative integer column numbers in `map`, including at least one positive number.")
+            list(codes = a$codes, encoding = xtx_block_map(as.integer(m) - 1L, max(m)))
+        })
+        widths <- vapply(b$factors, function(a) xtx_contr_ncol(a$encoding) %||% length(a$positions), 1L)
+        if (any(widths < 1L) || k * prod(widths) != length(b$names))
+            stop("Supply one name for each combination of numeric and factor columns.")
+        return(b)
+    }
+    ## A single top-level code vector uses flattened positions across
+    ## numeric columns and levels, including partial rectangles.
+    a <- xtx_block_axis(b, k)
+    if (!is.null(a$codes)) b$factors <- list(a)
+    b$positions <- a$positions
+    b
+}
+
+xtx_block_axis <- function(b, k) {
     map <- b$encoding
     if (!is.null(map)) {
         if (is.null(b$codes) || !is.null(b$positions) || !is.matrix(map) || !is.numeric(map) || is.object(map) ||
-            ncol(map) * as.double(k) != length(b$names) || !nrow(map))
+            (!is.null(b$names) && ncol(map) * as.double(k) != length(b$names)) || !nrow(map))
             stop("Supply a numeric `encoding` matrix with `codes` and one name per output column. Omit `positions`.")
         storage.mode(map) <- "double"
-        b$encoding <- map
     }
     p <- b$positions %||% seq_along(b$names)
-    if (!is.numeric(p) || is.object(p) || !is.null(dim(p)) || length(p) != length(b$names) ||
+    if (!is.numeric(p) || is.object(p) || !is.null(dim(p)) || (!is.null(b$names) && length(p) != length(b$names)) ||
         anyNA(p) || any(p < 1 | p > .Machine$integer.max | p != floor(p)) || is.unsorted(p, strictly = TRUE))
         stop("Supply one strictly increasing positive integer in `positions` for each column name.")
     if (is.null(b$codes) && any(p > k)) stop("A position without `codes` exceeds the width of `values`.")
-    b$positions <- as.integer(p)
-    b$width <- k
-    b
+    list(codes = b$codes, encoding = map, positions = as.integer(p), width = k)
 }
 
 ## One membership can have several encodings. A grouping already owns its
@@ -316,7 +367,7 @@ xtx_block_codes <- function(specs, key, rows) {
         key <- as.integer(key)
     }
     levels <- lapply(specs, function(b) if (is.null(b$encoding)) (b$positions - 1L) %/% b$width + 1L)
-    known <- unique(c(domain, unlist(lapply(specs, function(b) nrow(b$encoding)))))
+    known <- unique(c(domain, unlist(lapply(specs, function(b) xtx_contr_nrow(b$encoding)))))
     if (length(known) > 1L) stop("Each `encoding` must have one row per level of `codes`.")
     needed <- unlist(levels, use.names = FALSE)
     if (length(known)) {
@@ -353,6 +404,13 @@ xtx_block_terms <- function(b) {
             xtx_private_block_matrix(do.call(base::cbind, b$values), b$names[1L])
         })
     }
-    if (!is.null(b$codes)) term <- c(term, list(b$codes))
-    xtx_block_select(term, b$positions)
+    if (!is.null(b$positions)) {
+        if (!length(b$factors)) return(xtx_block_select(term, b$positions))
+        a <- b$factors[[1L]]
+        return(xtx_block_select(c(term, list(a$codes)), a$positions))
+    }
+    parts <- lapply(b$factors, function(a) {
+        if (is.null(a$encoding)) xtx_block_pick(a$codes, a$positions) else a$codes
+    })
+    list(c(term, parts))
 }

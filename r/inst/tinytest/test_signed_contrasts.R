@@ -70,3 +70,15 @@ local({
     expect_identical(unname(crossprod(D$X)[1, 5]), -2^-54)
     expect_identical(bind(D)(b = b, u = one, w = one)$score[5], -2^-54)
 })
+
+local({
+    d <- data.frame(x = c(1, 1, 1, 2, 3), f = factor(c(3, 3, 3, 1, 2)))
+    X <- design_matrix(~ x * f, d, contrasts.arg = list(f = contr.sum(3)))
+    w <- c(2^60, 1, -2^60, 2, -1)
+    expect_identical(unname(gram_diagonal(X, w)), c(2, 0, 3, 0, 9, -8))
+    M <- model.matrix(~ x * f, d, contrasts.arg = list(f = contr.sum(3)))
+    for (bad in c(Inf, NaN, NA_real_)) {
+        w <- c(1, 1, 1, bad, 1)
+        expect_identical(unname(gram_diagonal(X, w)), unname(colSums(M * (w * M))))
+    }
+})

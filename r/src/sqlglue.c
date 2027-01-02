@@ -308,14 +308,14 @@ static const char **ustrs(SEXP x, int *n)
 }
 
 /* X B as SQL: list(preds, joins).  a: the description (xtx_sql_args()); levels (list of character or NULL per
-   variable), is_enum, dict (list), then per part (NULL where it has no columns) L, C (matrix) and cols.
+   variable), is_enum, dict (list), then the assembly descriptors, unit indices and numeric products.
    The final pair is either (coefficients, skip padded zeros) or (one-based positions, design width). */
-SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SEXP Cs, SEXP cols, SEXP B,
+SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP desc, SEXP units, SEXP products, SEXP B,
 		       SEXP select)
 {
     xtx_sql *g;
     xtx_sqlpred *q = NULL;
-    int nv = LENGTH(levels), np = LENGTH(Ls), K, p, j, rc = -1, ok = 1;
+    int nv = LENGTH(levels), np = LENGTH(units), K, p, j, rc = -1, ok = 1;
     int implicit = TYPEOF(select) == INTSXP;
     const double *coefficients = NULL;
     const int *positions = NULL;
@@ -337,6 +337,10 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
 	K = ncols(B);
 	coefficients = REAL_RO(B);
     }
+    if (TYPEOF(units) != INTSXP || TYPEOF(products) != INTSXP || LENGTH(products) != np)
+	core_error("incomplete description of the design for the predictions");
+    xtx_rdesign D;
+    build_rdesign(&D, desc, p, nv, R_NilValue);
     g = gen_from(a);
     if (g) q = xtx_sqlpred_new(g, implicit || LOGICAL(select)[0]);
     if (q) {
@@ -350,11 +354,11 @@ SEXP xtx_c_sql_predict(SEXP a, SEXP levels, SEXP is_enum, SEXP dict, SEXP Ls, SE
 				    VECTOR_ELT(dict, j) == R_NilValue ? NULL : d)) ok = 0;
 	}
 	for (j = 0; j < np && ok; j++) {
-	    SEXP L = VECTOR_ELT(Ls, j);
-	    if (L == R_NilValue) continue;
-	    if (!xtx_sqlpred_part(q, j + 1, nrows(VECTOR_ELT(Cs, j)), INTEGER(L), REAL(VECTOR_ELT(Cs, j)),
-				  INTEGER(VECTOR_ELT(cols, j)))) ok = 0;
+	    int t = INTEGER(units)[j] - 1;
+	    if (t < 0) continue;
+	    if (t >= D.nt || !xtx_sqlpred_part(q, j+1, (xtx_rpart){&D.t[t], D.C[t], INTEGER(products)[j]})) ok = 0;
 	}
+	if (!ok) rc = -2;
 	if (ok) rc = xtx_sqlpred_build(q, K, p, coefficients, positions);
     }
     if (rc == 0) {
