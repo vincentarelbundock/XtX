@@ -1,7 +1,7 @@
 # The shared C core is in core/ (a copy of c/ at the root of the
 # repository, made by `make sync`): its objects are listed with the
 # package's own.
-CORE_OBJECTS = core/tiles.o core/reduce.o core/exact.o core/cells.o core/structured.o core/contract.o core/rows.o core/groups.o core/keys.o core/chol.o core/assemble.o core/sql.o core/sqltext.o core/dialect.o core/plan.o
+CORE_OBJECTS = core/tiles.o core/reduce.o core/blocks.o core/exact.o core/cells.o core/structured.o core/contract.o core/rows.o core/groups.o core/keys.o core/chol.o core/assemble.o core/sql.o core/sqltext.o core/dialect.o core/plan.o
 OBJECTS = stat_kernel.o cells.o tiles.o fe.o frame.o fused.o groups.o host.o init.o kernels.o modelmatrix.o remote.o sqlglue.o structured.o $(CORE_OBJECTS)
 
 PKG_CPPFLAGS = -Icore
@@ -14,4 +14,4 @@ PKG_LIBS = @OPENMP_LIBS@ $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 # an in-place build after a change to a header rebuilds them all.  (With a
 # rule here, the default target must be named first: all.)
 all: $(SHLIB)
-$(OBJECTS): ../inst/include/xtx_tiles.h xtx.h structured.h core/xtx_core.h core/xtx_arithmetic.h core/xtx_accelerate.h core/xtx_sbuf.h
+$(OBJECTS): ../inst/include/xtx_tiles.h xtx.h structured.h core/xtx_core.h core/xtx_arithmetic.h core/xtx_blocks.h core/xtx_accelerate.h core/xtx_sbuf.h

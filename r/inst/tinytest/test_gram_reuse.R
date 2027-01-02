@@ -59,10 +59,12 @@ for (contrast in c("contr.treatment", "contr.sum")) {
     for (weights in list(NULL, w)) {
         a <- if (is.null(weights)) crossprod(X) else crossprod(X, X * weights)
         b <- if (is.null(weights)) crossprod(Y) else crossprod(Y, Y * weights)
-        expect_identical(a, b)
+        # Shared sums come from other blocks than separate ones, and can
+        # round differently. Each cell stays accurate by itself.
+        expect_true(all(abs(a - b) <= 1e-12 * abs(b)))
         M <- as.matrix(X)
         wy <- if (is.null(weights)) rhs else weights * rhs
-        expect_identical(crossprod(X, wy), crossprod(Y, wy))
+        expect_true(all(abs(crossprod(X, wy) - crossprod(Y, wy)) <= 1e-12 * abs(crossprod(Y, wy))))
         expect_equal(unname(crossprod(X, wy)), unname(crossprod(M, wy)))
         expect_equal(unname(a), unname(crossprod(M, if (is.null(weights)) M else weights * M)))
     }

@@ -1,0 +1,106 @@
+/* Sums of products over a block of rows, and what bounds their error.
+
+   Every kernel adds many cells at once and certifies them afterwards, from
+   norms of the operands. No kernel keeps an error estimate per addition.
+   The proofs are in notes/architecture/ARITHMETIC.md (Block kernels). */
+#ifndef XTX_BLOCKS_H
+#define XTX_BLOCKS_H
+#include "xtx_core.h"
+#include "xtx_arithmetic.h"
+
+/* Columns of a packed row are padded to whole vectors of four. */
+enum { XTX_BLOCK_LANES = 4, XTX_TILE_ROWS = 256 };
+static inline int xtx_padded(int width)
+{
+    return (width+XTX_BLOCK_LANES-1)/XTX_BLOCK_LANES*XTX_BLOCK_LANES;
+}
+
+/* What is known of the weights, or of a column, in some rows. `least` is
+   the smallest nonzero magnitude. */
+typedef struct {
+    double least, most;
+    int positive, negative, finite;
+} xtx_extent;
+xtx_extent xtx_block_extent(const double *x, int m);
+static inline void xtx_extent_join(xtx_extent *a, xtx_extent b)
+{
+    if (b.least < a->least) a->least = b.least;
+    if (b.most > a->most) a->most = b.most;
+    a->positive |= b.positive;
+    a->negative |= b.negative;
+    a->finite &= b.finite;
+}
+
+/* A dot product of any number of blocks, in two parts, and a bound of its
+   error. The bound is zero if no operation rounded, and infinite if a term
+   was not finite. It leaves out the underflow of products, below DBL_MIN for
+   each row. `base` belongs to the kernel. Operands that are ones are NULL. */
+typedef struct { double sum, error, bound, base; } xtx_wide;
+void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m);
+void xtx_wide_merge(xtx_wide *s, const xtx_wide *v);
+
+/* X' diag(w) Y of a tile, added to compensated cells (column major, p rows).
+   Without y it is X' diag(w) X, and only the upper triangle is written. `work` has room
+   for 32*m + p*max(q,32) doubles. */
+void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
+                      int m, double *work, double *sum, double *error);
+#define XTX_TILE_WORK(p, q) ((xtx_len)32*XTX_TILE_ROWS + (xtx_len)(p)*((q) > 32 ? (q) : 32))
+
+/* Transpose a tile to rows of `stride` (a multiple of four), padded with zeros. */
+void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *rows);
+
+/* Add a[i] * rows[i] to the cells of row index[i]. A row of the table holds
+   `width` sums, then their corrections. `mass` gets |h[i]|, the squared norm
+   of the scale. With `residual`, products enter without error. */
+void xtx_scatter_rows(double *table, double *mass, const int *index, const double *a, const double *h,
+                      const double *rows, int stride, int width, int m, int residual);
+
+/* Sums by level of products w*x*y whose magnitudes are below 2^exponent.
+   Each product is split at a fixed bit: the high parts add exactly between
+   two flushes, the low parts are too small for their rounding to matter. */
+typedef struct { double high, low; } xtx_split;
+typedef struct {
+    double *value, *low;   /* rounded products and what rounding lost */
+    xtx_split *split;      /* of the last exponent */
+    double tail;           /* sum of |low parts| of the split */
+    int exponent, from;    /* the exponent of `split` */
+    xtx_extent extent;
+} xtx_terms;
+void xtx_block_terms(xtx_terms *t, const double *w, const double *x, const double *y, int m);
+void xtx_block_split(xtx_terms *t, int exponent, int m);
+void xtx_scatter_split(xtx_split *cells, const int *index, const xtx_split *v, int m);
+void xtx_scatter_count(xtx_split *cells, const int *index, int m);
+/* A compensated addition per row, where a flush would cost too much. Negative
+   indices are skipped. */
+void xtx_scatter_dots(xtx_dot *cells, const int *index, const double *w, const double *x, const double *y, int m);
+/* Move the sums to compensated totals. Returns the sum of |residuals|. */
+double xtx_flush_split(xtx_split *totals, xtx_split *cells, xtx_len count);
+
+/* Compensated sums with their corrections, added to others. */
+void xtx_join_cells(double *sum, double *error, const double *more, const double *low, xtx_len n);
+
+/* The largest magnitude. A NaN is ignored. */
+double xtx_block_most(const double *x, int m);
+
+/* Sum of |w| x^2, by column of a tile. */
+void xtx_block_norms(double *norms, const double *x, int ld, int p, const double *w, int m);
+
+/* Is every value a multiple of 2^grid, below 2^top in magnitude? */
+int xtx_on_grid(const double *x, int m, int grid, int top);
+
+/* Levels of a block of codes. Returns zero if a code is out of the domain. */
+int xtx_block_levels(int *level, const int *codes, int origin, int domain, int m);
+
+/* index[i] += step*level[i] */
+void xtx_add_index(int *restrict index, const int *restrict level, int step, int m);
+
+/* z += x*b, several columns at a time. */
+void xtx_block_project(double *restrict z, const double *const *x, const double *b, int p, int m);
+/* z += u*coef[index], u can be NULL */
+void xtx_block_lookup(double *restrict z, const double *coef, const int *index, const double *u, int m);
+
+/* Exact sums of w*x*y by slot (NULL: a single sum). Negative slots are skipped. */
+void xtx_exact_block(xtx_exact *cells, const int *slot, const double *w, const double *x, const double *y, int m);
+void xtx_exact_merge(xtx_exact *s, const xtx_exact *v, int negative);
+
+#endif

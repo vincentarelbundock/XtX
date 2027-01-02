@@ -1,0 +1,632 @@
+/* Kernels for sums of products over a block of rows. See xtx_blocks.h. */
+#include "xtx_blocks.h"
+#include <math.h>
+#include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
+
+/* FMA gives the exact residual of a product, and the vectors of AVX. The
+   baseline version has the same arithmetic. */
+#if defined(__x86_64__) && defined(__GLIBC__) && defined(__GNUC__) && __GNUC__ >= 8
+#define CLONES __attribute__((target_clones("fma","default")))
+#define INTEGER_CLONES __attribute__((target_clones("avx2","default")))
+#else
+#define CLONES
+#define INTEGER_CLONES
+#endif
+#if defined(__GNUC__)
+#define INLINE __attribute__((always_inline)) static inline
+#else
+#define INLINE static inline
+#endif
+#if defined(_OPENMP) && _OPENMP >= 201307
+#define SIMD _Pragma("omp simd")
+#define PRAGMA(x) _Pragma(#x)
+#define SIMD_SUM(v) PRAGMA(omp simd reduction(+:v))
+#else
+#define SIMD
+#define SIMD_SUM(v)
+#endif
+
+/* ------------------------------------------------------------------------
+   Magnitudes
+   ------------------------------------------------------------------------ */
+
+/* Fixed lanes, in vectors of four. Without vector types a lane is one
+   double, and the same operators apply. */
+enum { LANES = 16 };
+#if defined(__GNUC__)
+enum { WIDTH = 4 };
+typedef double vec __attribute__((vector_size(8*WIDTH)));
+typedef int64_t bits __attribute__((vector_size(8*WIDTH)));
+/* From local copies, which the compiler turns into one instruction. */
+#define FUSED(out,a,b,c) do { vec a_ = (a), b_ = (b), c_ = (c); \
+    for (int i_ = 0; i_ < WIDTH; i_++) c_[i_] = fma(a_[i_],b_[i_],c_[i_]); \
+    (out) = c_; } while (0)
+#define LARGER(out,a,b) do { vec a_ = (a), b_ = (b); \
+    for (int i_ = 0; i_ < WIDTH; i_++) b_[i_] = a_[i_] > b_[i_] ? a_[i_] : b_[i_]; \
+    (out) = b_; } while (0)
+/* -|a|, or minus infinity for zero */
+#define SMALL_SIZE(out,a) do { vec a_ = (a); \
+    for (int i_ = 0; i_ < WIDTH; i_++) a_[i_] = a_[i_] == 0 ? -INFINITY : -fabs(a_[i_]); \
+    (out) = a_; } while (0)
+#define SPLAT(out,v) do { for (int i_ = 0; i_ < WIDTH; i_++) (out)[i_] = (v); } while (0)
+#define PREFETCH(p) __builtin_prefetch(p)
+#define UNROLL _Pragma("GCC unroll 4")
+#else
+enum { WIDTH = 1 };
+typedef double vec;
+typedef int64_t bits;
+#define FUSED(out,a,b,c) ((out) = fma(a,b,c))
+#define LARGER(out,a,b) ((out) = (a) > (b) ? (a) : (b))
+#define SMALL_SIZE(out,a) ((out) = (a) == 0 ? -INFINITY : -fabs(a))
+#define SPLAT(out,v) ((out) = (v))
+#define PREFETCH(p) ((void)0)
+#define UNROLL
+#endif
+
+/* A difference a-a is zero, or NaN if a is not finite. */
+CLONES
+xtx_extent xtx_block_extent(const double *x, int m)
+{
+    enum { PAIR = 8/WIDTH };
+    vec high[PAIR], low[PAIR], tiny[PAIR];   /* tiny: minus the smallest */
+    vec zero, none;
+    SPLAT(zero,0);
+    SPLAT(none,-INFINITY);
+    double rest[8] = {0}, bad = 0;
+    for (int k = 0; k < PAIR; k++) { high[k] = low[k] = zero; tiny[k] = none; }
+    vec odd = zero;
+    for (int i = 0; i < m; i += 8) {
+        const double *from = x+i;
+        if (m-i < 8) {
+            memcpy(rest,x+i,(size_t)(m-i)*sizeof(double));
+            from = rest;
+        }
+        UNROLL
+        for (int k = 0; k < PAIR; k++) {
+            vec a, size;
+            memcpy(&a,from+k*WIDTH,sizeof a);
+            odd += a-a;
+            LARGER(high[k],a,high[k]);
+            LARGER(low[k],-a,low[k]);
+            SMALL_SIZE(size,a);
+            LARGER(tiny[k],size,tiny[k]);
+        }
+    }
+    double top[8], down[8], least[8], lost[WIDTH];
+    memcpy(top,high,sizeof top);
+    memcpy(down,low,sizeof down);
+    memcpy(least,tiny,sizeof least);
+    memcpy(lost,&odd,sizeof lost);
+    for (int k = 0; k < WIDTH; k++) bad += lost[k];
+    xtx_extent e = {INFINITY,0,0,0,bad == 0};
+    for (int k = 0; k < 8; k++) {
+        if (-least[k] < e.least) e.least = -least[k];
+        if (top[k] > e.most) e.most = top[k];
+        if (down[k] > e.most) e.most = down[k];
+        e.positive |= top[k] > 0;
+        e.negative |= down[k] > 0;
+    }
+    return e;
+}
+
+CLONES
+double xtx_block_most(const double *x, int m)
+{
+    enum { PARTS = LANES/WIDTH };
+    vec high[PARTS], low[PARTS];
+    for (int k = 0; k < PARTS; k++) {
+        SPLAT(high[k],0);
+        SPLAT(low[k],0);
+    }
+    int i = 0;
+    for (; m-i >= LANES; i += LANES) {
+        UNROLL
+        for (int k = 0; k < PARTS; k++) {
+            vec a;
+            memcpy(&a,x+i+k*WIDTH,sizeof a);
+            LARGER(high[k],a,high[k]);
+            LARGER(low[k],-a,low[k]);
+        }
+    }
+    double top[2*LANES], most = 0;
+    memcpy(top,high,sizeof high);
+    memcpy(top+LANES,low,sizeof low);
+    for (int k = 0; k < 2*LANES; k++) if (top[k] > most) most = top[k];
+    for (; i < m; i++) if (fabs(x[i]) > most) most = fabs(x[i]);
+    return most;
+}
+
+CLONES
+int xtx_on_grid(const double *x, int m, int grid, int top)
+{
+    if (grid+52 > DBL_MAX_EXP-3 || grid < DBL_MIN_EXP || top >= DBL_MAX_EXP) return 0;
+    double sigma = ldexp(1.5,grid+52), limit = ldexp(1,top), off = 0;
+    SIMD_SUM(off)
+    for (int i = 0; i < m; i++) {
+        double q = (sigma+x[i])-sigma;
+        off += (q == x[i]) & (fabs(x[i]) < limit) ? 0. : 1.;
+    }
+    return off == 0;
+}
+
+CLONES
+void xtx_block_norms(double *norms, const double *x, int ld, int p, const double *w, int m)
+{
+    for (int j = 0; j < p; j++) {
+        const double *col = x+(xtx_len)j*ld;
+        double s = 0;
+        if (w) {
+            SIMD_SUM(s)
+            for (int i = 0; i < m; i++) s += fabs(w[i])*(col[i]*col[i]);
+        } else {
+            SIMD_SUM(s)
+            for (int i = 0; i < m; i++) s += col[i]*col[i];
+        }
+        norms[j] += s;
+    }
+}
+
+/* ------------------------------------------------------------------------
+   Compensated dot products
+   ------------------------------------------------------------------------ */
+
+void xtx_wide_merge(xtx_wide *s, const xtx_wide *v)
+{
+    double residual;
+    s->sum = xtx_two_sum(s->sum,v->sum,&residual);
+    s->error += v->error+residual;
+    s->bound += v->bound + (v->error != 0 || residual != 0 ? 2*DBL_EPSILON*(fabs(s->error)+fabs(v->error)) : 0);
+}
+
+/* A rounded product and what rounding lost, to second order with three
+   factors: x*y = a + b exactly and a*w = p + c exactly, so w*x*y is
+   p + c + b*w. */
+INLINE double product_term(const double *w, const double *x, const double *y, int i, double *low)
+{
+    if (!y) {
+        double p = xtx_rounded_product(w[i],x[i]);
+        *low = fma(w[i],x[i],-p);
+        return p;
+    }
+    double a = xtx_rounded_product(x[i],y[i]), b = fma(x[i],y[i],-a);
+    double p = xtx_rounded_product(a,w[i]);
+    *low = fma(b,w[i],fma(a,w[i],-p));
+    return p;
+}
+
+/* A sum that starts from a large constant B = 1.5*2^k keeps its binade while
+   the terms are small. Then t = fma(x,y,s) and q = t-s are multiples of one
+   unit, and q is exact. So is x*y = q + r, up to the rounding of r =
+   fma(x,y,-q), which is below half a unit. The sums of r add up beside. A
+   change in the exponent of any partial sum shows that B was too small.
+   This takes four operations, and covers the rounding of the product.
+
+   The loop keeps its four vectors in registers. */
+enum { VECTORS = LANES/WIDTH, WIDE_ROWS = 2048, AHEAD = 512 };
+
+/* Returns zero if a partial sum left the binade of `base`. */
+INLINE int wide_block(const double *w, const double *x, const double *y, int m, double base,
+                      double *high, double *low, int *lost)
+{
+    vec h[VECTORS], l[VECTORS];
+    bits moved, rounded, start;   /* for all vectors, to spare registers */
+    SPLAT(h[0],base);
+    memcpy(&start,h,sizeof start);
+    for (int k = 0; k < VECTORS; k++) h[k] = h[0];
+    memset(l,0,sizeof l);
+    memset(&moved,0,sizeof moved);
+    memset(&rounded,0,sizeof rounded);
+    double rest[3][LANES];
+    for (int i = 0; i < m; i += LANES) {
+        if (m-i < LANES) {
+            const double **f[3] = {&x,&y,&w};
+            memset(rest,0,sizeof rest);
+            for (int k = 0; k < 3; k++) if (*f[k]) {
+                memcpy(rest[k],*f[k]+i,(size_t)(m-i)*sizeof(double));
+                *f[k] = rest[k]-i;
+            }
+        }
+        /* Columns take turns by block. Each would start a new stream. */
+        PREFETCH(x+i+AHEAD);
+        PREFETCH(x+i+AHEAD+LANES/2);
+        UNROLL
+        for (int k = 0; k < VECTORS; k++) {
+            vec a, t, q, r;
+            bits b;
+            memcpy(&a,x+i+k*WIDTH,sizeof a);
+            if (w) {
+                /* x*y = p + e exactly, so the term is p*w + e*w */
+                vec v, u, p, e;
+                memcpy(&v,y+i+k*WIDTH,sizeof v);
+                memcpy(&u,w+i+k*WIDTH,sizeof u);
+                p = a*v;
+                FUSED(e,a,v,-p);
+                FUSED(t,p,u,h[k]);
+                q = t-h[k];
+                FUSED(r,p,u,-q);
+                FUSED(r,e,u,r);
+            } else if (y) {
+                vec v;
+                memcpy(&v,y+i+k*WIDTH,sizeof v);
+                FUSED(t,a,v,h[k]);
+                q = t-h[k];
+                FUSED(r,a,v,-q);
+            } else {
+                t = h[k]+a;
+                q = t-h[k];
+                r = a-q;
+            }
+            l[k] += r;
+            h[k] = t;
+            memcpy(&b,&t,sizeof b);
+            moved |= b^start;
+            memcpy(&b,&r,sizeof b);
+            rounded |= b;
+        }
+    }
+    double top[LANES], tail[LANES], size = 0;
+    int64_t left[WIDTH], some[WIDTH], any = 0, parts = 0;
+    memcpy(top,h,sizeof top);
+    memcpy(tail,l,sizeof tail);
+    memcpy(left,&moved,sizeof left);
+    memcpy(some,&rounded,sizeof some);
+    *high = *low = 0;
+    for (int k = 0; k < LANES; k++) {
+        double v = top[k]-base;
+        *high += v;
+        *low += tail[k];
+        size += fabs(v);
+    }
+    for (int k = 0; k < WIDTH; k++) {
+        any |= left[k];
+        parts |= some[k];
+    }
+    *lost = (parts & INT64_MAX) != 0;
+    /* All but the 52 bits of the fraction agree. The sum of the lanes is
+       exact too, if it has no more bits than one of them. */
+    return !(any & ~(((int64_t)1 << 52)-1)) && size < base;
+}
+
+/* The constant for m terms of at most the size seen in some rows, or zero if
+   those are zeros. NaN if it is out of range. */
+static double wide_base(const double *const *f, int m, int seen)
+{
+    int exponent = 2, e;
+    frexp(m,&e);
+    exponent += e;
+    for (int k = 0; k < 3; k++) if (f[k]) {
+        double most = xtx_block_most(f[k],seen);
+        if (most == 0) return 0;
+        if (!isfinite(most)) return NAN;
+        frexp(most,&e);
+        exponent += e;
+    }
+    if (exponent > DBL_MAX_EXP-2) return NAN;
+    /* Keep the lost parts far from underflow. */
+    return ldexp(1.5,exponent < DBL_MIN_EXP+4*DBL_MANT_DIG ? DBL_MIN_EXP+4*DBL_MANT_DIG : exponent);
+}
+
+INLINE void wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m)
+{
+    const double *f[3] = {x,y,w};
+    double high, low;
+    int lost;
+    /* The constant of the last block is usually large enough, and one from a
+       few rows too: it has room for m equal signs. */
+    if (!(s->base > 0)) s->base = wide_base(f,m,m < 4*LANES ? m : 4*LANES);
+    if (!(s->base > 0) || !wide_block(w,x,y,m,s->base,&high,&low,&lost)) {
+        double base = wide_base(f,m,m);
+        if (!(s->base >= base)) s->base = base;
+        if (base == 0) {
+            for (int i = 0; i < m; i++) for (int k = 0; k < 3; k++)
+                if (f[k] && !isfinite(f[k][i])) s->bound = INFINITY;
+            return;
+        }
+        if (!(base > 0) || !wide_block(w,x,y,m,s->base,&high,&low,&lost)) {
+            s->bound = INFINITY;
+            return;
+        }
+    }
+    xtx_wide v = {high,low,0,0};
+    if (lost) {
+        /* A lane adds L parts below half a unit, each time rounding a sum
+           below L/2 units. Then the lanes add up. Twice that is ample. */
+        double depth = m/LANES+1;
+        v.bound = DBL_EPSILON*DBL_EPSILON*s->base*depth*(4*depth+140);
+    }
+    xtx_wide_merge(s,&v);
+}
+
+CLONES
+static void wide_rows(xtx_wide *s, const double *w, const double *x, const double *y, int m)
+{
+    if (w) wide_dot(s,w,x,y,m);
+    else if (y) wide_dot(s,NULL,x,y,m);
+    else wide_dot(s,NULL,x,NULL,m);
+}
+
+void xtx_wide_dot(xtx_wide *s, const double *w, const double *x, const double *y, int m)
+{
+    xtx_dot_operands(&x,&y,&w);
+    if (!x) {
+        xtx_wide ones = {m,0,0,0};
+        xtx_wide_merge(s,&ones);
+        return;
+    }
+    for (int i = 0; i < m; i += WIDE_ROWS)
+        wide_rows(s,w ? w+i : NULL,x+i,y ? y+i : NULL,m-i < WIDE_ROWS ? m-i : WIDE_ROWS);
+}
+
+/* ------------------------------------------------------------------------
+   Numeric by numeric: BLAS on a tile, compensation between tiles
+   ------------------------------------------------------------------------ */
+
+CLONES
+static void add_cells(double *restrict sum, double *restrict error, const double *restrict v, int n)
+{
+    SIMD
+    for (int k = 0; k < n; k++) {
+        double t = sum[k]+v[k], z = t-sum[k];
+        error[k] += (sum[k]-(t-z))+(v[k]-z);
+        sum[k] = t;
+    }
+}
+
+CLONES
+void xtx_join_cells(double *restrict sum, double *restrict error, const double *restrict more,
+                    const double *restrict low, xtx_len n)
+{
+    SIMD
+    for (xtx_len k = 0; k < n; k++) {
+        double t = sum[k]+more[k], z = t-sum[k];
+        error[k] += ((sum[k]-(t-z))+(more[k]-z))+low[k];
+        sum[k] = t;
+    }
+}
+
+CLONES
+static void scale_column(double *restrict out, const double *restrict x, const double *restrict w, int m)
+{
+    SIMD
+    for (int i = 0; i < m; i++) out[i] = x[i]*w[i];
+}
+
+/* A strip of columns amortizes each BLAS call while bounding the redundant
+   work below the diagonal. */
+enum { STRIP = 32 };
+
+void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, int ldy, const double *w,
+                      int m, double *work, double *sum, double *error)
+{
+    int same = !y;
+    if (same) { y = x; ldy = ldx; }
+    double *scaled = work, *tile = work+(xtx_len)STRIP*XTX_TILE_ROWS;
+    if (same && !w) {
+        xtx_dsyrk("U","T",p,m,1,x,ldx,0,tile,p);
+        for (int j = 0; j < p; j++) {
+            xtx_len at = (xtx_len)j*p;
+            add_cells(sum+at,error+at,tile+at,j+1);
+        }
+        return;
+    }
+    for (int j = 0; j < q; j += STRIP) {
+        int width = q-j < STRIP ? q-j : STRIP, rows = same ? j+width : p;
+        const double *right = y+(xtx_len)j*ldy;
+        if (w) for (int k = 0; k < width; k++)
+            scale_column(scaled+(xtx_len)k*m,right+(xtx_len)k*ldy,w,m);
+        xtx_dgemm("T","N",rows,width,m,1,x,ldx,w ? scaled : right,w ? m : ldy,0,tile,p);
+        for (int k = 0; k < width; k++) {
+            xtx_len at = (xtx_len)(j+k)*p;
+            add_cells(sum+at,error+at,tile+(xtx_len)k*p,same ? j+k+1 : p);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------
+   Level by numeric: whole rows
+   ------------------------------------------------------------------------ */
+
+CLONES
+void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *rows)
+{
+    for (int first = 0; first < m; first += 8) {
+        int count = m-first < 8 ? m-first : 8;
+        double *to = rows+(xtx_len)first*stride;
+        for (int j = 0; j < p; j++) {
+            const double *from = x+(xtx_len)j*ld+first;
+            for (int i = 0; i < count; i++) to[(xtx_len)i*stride+j] = from[i];
+        }
+        for (int j = p; j < stride; j++)
+            for (int i = 0; i < count; i++) to[(xtx_len)i*stride+j] = 0;
+    }
+}
+
+INLINE void scatter_rows(double *table, double *mass, const int *index, const double *a, const double *h,
+                         const double *rows, int stride, int width, int m, int residual)
+{
+    for (int i = 0; i < m; i++) {
+        double scale = a ? a[i] : 1;
+        const double *restrict x = rows+(xtx_len)i*stride;
+        double *restrict sum = table+(xtx_len)index[i]*2*width, *restrict error = sum+width;
+        mass[index[i]] += h ? h[i] : 1;
+        for (int j = 0; j < width; j += XTX_BLOCK_LANES) {
+            SIMD
+            for (int k = j; k < j+XTX_BLOCK_LANES; k++) {
+                double v = xtx_rounded_product(scale,x[k]);
+                double t = sum[k]+v, z = t-sum[k];
+                double c = (sum[k]-(t-z))+(v-z);
+                if (residual) c += fma(scale,x[k],-v);
+                error[k] += c;
+                sum[k] = t;
+            }
+        }
+    }
+}
+
+CLONES
+void xtx_scatter_rows(double *table, double *mass, const int *index, const double *a, const double *h,
+                      const double *rows, int stride, int width, int m, int residual)
+{
+    if (residual && a) scatter_rows(table,mass,index,a,h,rows,stride,width,m,1);
+    else scatter_rows(table,mass,index,a,h,rows,stride,width,m,0);
+}
+
+/* ------------------------------------------------------------------------
+   Level by level: one split product per row
+   ------------------------------------------------------------------------ */
+
+CLONES
+static void fill_terms(double *restrict value, double *restrict low, const double *w, const double *x,
+                       const double *y, int m)
+{
+    if (y) {
+        SIMD
+        for (int i = 0; i < m; i++) value[i] = product_term(w,x,y,i,low+i);
+    } else {
+        SIMD
+        for (int i = 0; i < m; i++) value[i] = product_term(w,x,NULL,i,low+i);
+    }
+}
+
+/* Two factors or more. A single one is read in place, and is exact. */
+void xtx_block_terms(xtx_terms *t, const double *w, const double *x, const double *y, int m)
+{
+    fill_terms(t->value,t->low,w,x,y,m);
+    t->extent = xtx_block_extent(t->value,m);
+}
+
+CLONES
+static double split_terms(xtx_split *restrict out, const double *restrict value, const double *restrict low,
+                          double sigma, int m)
+{
+    double tail = 0;
+    if (low) {
+        SIMD_SUM(tail)
+        for (int i = 0; i < m; i++) {
+            double q = (sigma+value[i])-sigma, r = (value[i]-q)+low[i];
+            out[i].high = q;
+            out[i].low = r;
+            tail += fabs(r);
+        }
+    } else {
+        SIMD_SUM(tail)
+        for (int i = 0; i < m; i++) {
+            double q = (sigma+value[i])-sigma, r = value[i]-q;
+            out[i].high = q;
+            out[i].low = r;
+            tail += fabs(r);
+        }
+    }
+    return tail;
+}
+
+void xtx_block_split(xtx_terms *t, int exponent, int m)
+{
+    t->tail = split_terms(t->split,t->value,t->low,ldexp(1.5,exponent),m);
+    t->exponent = exponent;
+}
+
+void xtx_scatter_split(xtx_split *cells, const int *index, const xtx_split *v, int m)
+{
+#ifdef __SSE2__
+    for (int i = 0; i < m; i++) {
+        double *cell = &cells[index[i]].high;
+        _mm_storeu_pd(cell,_mm_add_pd(_mm_loadu_pd(cell),_mm_loadu_pd(&v[i].high)));
+    }
+#else
+    for (int i = 0; i < m; i++) {
+        cells[index[i]].high += v[i].high;
+        cells[index[i]].low += v[i].low;
+    }
+#endif
+}
+
+void xtx_scatter_count(xtx_split *cells, const int *index, int m)
+{
+    for (int i = 0; i < m; i++) cells[index[i]].high += 1;
+}
+
+INLINE void scatter_dots(xtx_dot *cells, const int *index, const double *w, const double *x, const double *y, int m)
+{
+    for (int i = 0; i < m; i++) if (index[i] >= 0) xtx_dot_input(cells+index[i],w,x,y,i);
+}
+
+CLONES
+void xtx_scatter_dots(xtx_dot *cells, const int *index, const double *w, const double *x, const double *y, int m)
+{
+    xtx_dot_operands(&w,&x,&y);
+    if (y) scatter_dots(cells,index,w,x,y,m);
+    else if (x) scatter_dots(cells,index,w,x,NULL,m);
+    else scatter_dots(cells,index,w,NULL,NULL,m);
+}
+
+double xtx_flush_split(xtx_split *totals, xtx_split *cells, xtx_len count)
+{
+    double lost = 0;
+    for (xtx_len k = 0; k < count; k++) {
+        double residual;
+        totals[k].high = xtx_two_sum(totals[k].high,cells[k].high,&residual);
+        totals[k].low += cells[k].low+residual;
+        lost += fabs(residual);
+        cells[k] = (xtx_split){0,0};
+    }
+    return lost;
+}
+
+/* ------------------------------------------------------------------------
+   Levels
+   ------------------------------------------------------------------------ */
+
+INTEGER_CLONES
+int xtx_block_levels(int *restrict level, const int *restrict codes, int origin, int domain, int m)
+{
+    int bad = 0;
+#if defined(_OPENMP) && _OPENMP >= 201307
+#pragma omp simd reduction(|:bad)
+#endif
+    for (int i = 0; i < m; i++) {
+        unsigned k = (unsigned)codes[i]-(unsigned)origin;
+        int out = k >= (unsigned)domain;
+        bad |= out;
+        level[i] = out ? 0 : (int)k;
+    }
+    return !bad;
+}
+
+INTEGER_CLONES
+void xtx_add_index(int *restrict index, const int *restrict level, int step, int m)
+{
+    SIMD
+    for (int i = 0; i < m; i++) index[i] += step*level[i];
+}
+
+/* ------------------------------------------------------------------------
+   Projections
+   ------------------------------------------------------------------------ */
+
+CLONES
+void xtx_block_project(double *restrict z, const double *const *x, const double *b, int p, int m)
+{
+    int j = 0;
+    for (; p-j >= 4; j += 4) {
+        const double *x0 = x[j], *x1 = x[j+1], *x2 = x[j+2], *x3 = x[j+3];
+        double b0 = b[j], b1 = b[j+1], b2 = b[j+2], b3 = b[j+3];
+        SIMD
+        for (int i = 0; i < m; i++) z[i] = (((z[i]+x0[i]*b0)+x1[i]*b1)+x2[i]*b2)+x3[i]*b3;
+    }
+    for (; j < p; j++) {
+        const double *x0 = x[j];
+        double b0 = b[j];
+        SIMD
+        for (int i = 0; i < m; i++) z[i] += x0[i]*b0;
+    }
+}
+
+void xtx_block_lookup(double *restrict z, const double *coef, const int *index, const double *u, int m)
+{
+    if (u) for (int i = 0; i < m; i++) z[i] += u[i]*coef[index[i]];
+    else for (int i = 0; i < m; i++) z[i] += coef[index[i]];
+}
