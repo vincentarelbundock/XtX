@@ -60,7 +60,7 @@ Ops.xtx_matrix <- function(e1, e2) {
 chooseOpsMethod.xtx_matrix <- function(x, y, mx, my, cl, reverse) inherits(y, "xtx_column")
 
 ## Is `x` a combination of scaled designs (rather than one plain design)?
-xtx_is_comb <- function(x) !is.null(x[["design"]])
+xtx_is_comb <- function(x) !is.null(.subset2(x, "design"))
 
 ## The inputs of a combination, before scaling their sum.
 xtx_terms <- function(x) {
@@ -166,7 +166,7 @@ xtx_comb_values <- function(x, columns) {
 
 ## Eligibility depends on the number of inputs in each compiled term.
 kernel_ok <- function(d, dense = FALSE) {
-    if (dense && !is.null(d$dense)) return(is.double(d$dense) && !is.object(d$dense))
+    if (dense && !is.null(m <- .subset2(d, "dense"))) return(is.double(m) && !is.object(m))
     .Call(C_xtx_kernel_ok, .subset2(d, "setup"))
 }
 
@@ -188,7 +188,9 @@ as_jac <- function(x) {
 }
 
 jac_kernel_ok <- function(J, dense = FALSE) {
-    kernel_ok(J[["design"]] %||% J, dense) && (is.null(J$design2) || kernel_ok(J$design2, dense))
+    a <- .subset2(J, "design")
+    b <- .subset2(J, "design2")
+    kernel_ok(if (is.null(a)) J else a, dense) && (is.null(b) || kernel_ok(b, dense))
 }
 
 
@@ -288,6 +290,43 @@ xtx_missing_reductions <- function(out, x, y, weights = NULL, reverse = FALSE, c
         }
         return(out)
     }
+    xtx_missing_replay(
+        out, x, list(y, weights),
+        function(out, r) {
+            xtx_replay_products(
+                out,
+                if (is.null(r)) x else x[r, , drop = FALSE],
+                if (is.null(r)) y else y[r, , drop = FALSE],
+                if (is.null(r)) weights else weights[r],
+                reverse
+            )
+        }
+    )
+}
+
+## Only the rows with a missing or infinite value decide whether a cell is
+## NA or NaN. `replay(out, rows)` computes the missing cells of `out` again,
+## from these rows or (NULL) from all. Finite values that overflow against an
+## infinite one need all rows: their cells are not missing in the others.
+xtx_missing_replay <- function(out, x, others, replay) {
+    finite <- function(v) {
+        if (is.null(v)) TRUE
+        else if (xtx_is_any_design(v)) finite_rows(v)
+        else if (is.matrix(v)) rowSums(!is.finite(v)) == 0
+        else is.finite(v)
+    }
+    ok <- finite(x)
+    for (v in others) ok <- ok & finite(v)
+    rows <- which(!ok)
+    if (!length(rows) || 2 * length(rows) > length(ok)) return(replay(out, NULL))
+    part <- replay(out, rows)
+    left <- is.na(out) & !is.na(part)
+    if (any(left)) part[left] <- replay(ifelse(left, NA_real_, 0), NULL)[left]
+    part
+}
+
+## The missing cells of t(x) %*% (weights * y), by base R.
+xtx_replay_products <- function(out, x, y, weights, reverse) {
     width <- .Call(C_xtx_repair_rows, nrow(x))
     for (j in seq_len(ncol(out))) {
         bad <- which(is.na(out[, j]))

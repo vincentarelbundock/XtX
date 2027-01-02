@@ -105,7 +105,7 @@ typedef struct {
     partition *partitions;
     xtx_layouts *layouts;
     unsigned char unpack[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
-    unsigned char weight[XTX_EXPR_MAX]; /* inputs that only multiply mapped products, which check them */
+    unsigned char weight[XTX_EXPR_MAX]; /* inputs and ones that only multiply mapped products, which check them */
     enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL, STRIPED } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
     xtx_len width[XTX_EXPR_MAX]; /* output cells per group, independent of compact scratch */
@@ -636,6 +636,40 @@ static void place_block(product_plan *q, int kind, double cells)
     q->size += cells*(kind == DOTS ? sizeof(xtx_wide)/sizeof(double) : 2);
 }
 
+/* The factors whose levels decide the buckets of an encoding. Returns their
+   number with those already in `part`, or -1 if they are too many. */
+static int add_parts(const encoding *e, partition **part, int count)
+{
+    if (!e) return count;
+    partition *q = e->of;
+    if (q->crossed && !q->table) return -1;
+    for (int f = 0; f < (q->crossed ? q->crossed->nf : 1); f++) {
+        partition *one = q->crossed ? q->part[f] : q;
+        int k = 0;
+        while (k < count && part[k] != one) k++;
+        if (k == count) part[count++] = one;
+    }
+    return count;
+}
+
+/* The values and the factors that tell which sets hold the sums of others. */
+static void describe_set(product_plan *q, cell_set *c)
+{
+    int room = 0;
+    for (int k = 0; k < 2; k++) if (c->axis[k]) room += c->axis[k]->of->crossed ? c->axis[k]->of->crossed->nf : 1;
+    c->part = xtx_alloc((size_t)room+1,sizeof(*c->part));
+    c->pair = value_pair(q,c->value[0],c->value[1]);
+    c->parts = add_parts(c->axis[0],c->part,0);
+    if (c->parts >= 0) c->parts = add_parts(c->axis[1],c->part,c->parts);
+}
+
+static void publish(product_plan *q, int id)
+{
+    cell_set *c = q->sets+id;
+    c->next = q->last[c->pair];
+    q->last[c->pair] = id;
+}
+
 /* Numeric columns lo .. hi-1 of a side by the levels of one factor (or by
    group alone). A full vector of columns is worth adding whole rows. */
 static void request_rows(product_plan *q, int side, const encoding *axis, operand scale,
@@ -672,24 +706,11 @@ static void request_rows(product_plan *q, int side, const encoding *axis, operan
         c->kind = ROWS;
         c->job = q->njobs;
         c->at = k-first;
+        describe_set(q,c);
+        if (c->parts >= 0 && (!axis || axis->shift >= 0)) publish(q,out[(xtx_len)k*step].id);
+        else c->parts = 0;
     }
     q->njobs++;
-}
-
-/* The factors whose levels decide the buckets of an encoding. Returns their
-   number with those already in `part`, or -1 if they are too many. */
-static int add_parts(const encoding *e, partition **part, int count)
-{
-    if (!e) return count;
-    partition *q = e->of;
-    if (q->crossed && !q->table) return -1;
-    for (int f = 0; f < (q->crossed ? q->crossed->nf : 1); f++) {
-        partition *one = q->crossed ? q->part[f] : q;
-        int k = 0;
-        while (k < count && part[k] != one) k++;
-        if (k == count) part[count++] = one;
-    }
-    return count;
 }
 
 static int find_source(const product_plan *q, const cell_set *c)
@@ -703,13 +724,6 @@ static int find_source(const product_plan *q, const cell_set *c)
     return -1;
 }
 
-static void publish(product_plan *q, int id)
-{
-    cell_set *c = q->sets+id;
-    c->next = q->last[c->pair];
-    q->last[c->pair] = id;
-}
-
 /* One pass over the rows serves all sets of the same values whose factors
    are among those of another one. Those with the most factors come first. */
 static void place_sets(product_plan *q)
@@ -718,12 +732,7 @@ static void place_sets(product_plan *q)
     for (int i = 0; i < count; i++) {
         cell_set *c = q->sets+i;
         if (c->kind != UNPLACED) continue;
-        int room = 0;
-        for (int k = 0; k < 2; k++) if (c->axis[k]) room += c->axis[k]->of->crossed ? c->axis[k]->of->crossed->nf : 1;
-        c->part = xtx_alloc((size_t)room+1,sizeof(*c->part));
-        c->pair = value_pair(q,c->value[0],c->value[1]);
-        c->parts = add_parts(c->axis[0],c->part,0);
-        if (c->parts >= 0) c->parts = add_parts(c->axis[1],c->part,c->parts);
+        describe_set(q,c);
         if (c->parts > most) most = c->parts;
     }
     for (int parts = most; parts >= -1; parts--) for (int i = 0; i < count; i++) {
@@ -790,7 +799,11 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
     if (!block) pairs += numeric;
     /* Each pair takes some 200 bytes here. */
     if (pairs*200 > capacity) return NULL;
-    size_t count = (size_t)pairs+(block && numeric <= FEW ? FEW : 0)+1;
+    /* A few numeric columns, or a single one on a side, may need no pass of
+       their own: the sum of all rows is also that of any set with their
+       values. */
+    int few = numeric <= FEW || (!same && (x->dense == 1 || y->dense == 1));
+    size_t count = (size_t)pairs+(block && few ? (size_t)fmax(FEW,numeric) : 0)+1;
     /* A set can need another one to derive from. */
     q->sets = xtx_alloc(2*count,sizeof(*q->sets));
     q->terms = xtx_alloc(count,sizeof(*q->terms));
@@ -851,9 +864,7 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
     place_sets(q);
     if (q->size*sizeof(double) > capacity) return NULL;
     if (numeric > 0) {
-        /* A few numeric columns may need no pass of their own: the sum of
-           all rows is also that of any set with their values. */
-        int found = numeric <= FEW;
+        int found = few;
         if (found || grouped) q->plain = xtx_alloc((size_t)numeric,sizeof(cell_ref));
         for (int j = 0; j < y->dense && found; j++) for (int i = 0; i < (same ? j+1 : x->dense) && found; i++)
             found = q->last[value_pair(q,(operand){0,x->plain[i]},(operand){1,y->plain[j]})] >= 0;
@@ -2235,7 +2246,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
         double *z = tmp + j*m;
         v[j] = z;
         if (op == XTX_EXPR_ONE) {
-            for (int i = 0; i < m; i++) z[i] = 1;
+            if (!p->weight[j]) for (int i = 0; i < m; i++) z[i] = 1;
         } else if (op == XTX_EXPR_ETA) {
             const row_panel *x = panels+a;
             const xtx_row_input *coef = p->columns+b;
@@ -2335,6 +2346,15 @@ static inline int read_entries(const row_panel *x, xtx_len row, int force, xtx_l
                         : xtx_row_entries(x->terms,row,force,x->index+pos,x->value+pos);
 }
 
+/* Can finite entries of a row overflow in the scale order of the host? */
+static int scale_overflows(const row_pass *p, double w, const double *x, int nx, const double *y, int ny)
+{
+    const double *z = p->propagate == XTX_ROW_SCALE_LEFT ? x : y;
+    int n = z == x ? nx : ny;
+    for (int i = 0; z && i < n; i++) if (!isfinite(xtx_rounded_product(w,z[i]))) return 1;
+    return 0;
+}
+
 static int row_product(const row_pass *p, const row_panel *panels, int k,
                         xtx_len at, int m, const double *weights, row_strip strip)
 {
@@ -2361,9 +2381,10 @@ static int row_product(const row_pass *p, const row_panel *panels, int k,
         }
         /* A missing or infinite operand also multiplies the implicit
            zeros on the other side. Expand just those sparse rows. */
-        if (strip.mode == STRIP_HOST || (p->propagate && (!isfinite(weights[i]) ||
+        if (p->propagate && (!isfinite(weights[i]) ||
             (x && !xtx_core_all_finite(x->value+xi,nx)) ||
-            (y && x != y && !xtx_core_all_finite(y->value+yi,ny))))) {
+            (y && x != y && !xtx_core_all_finite(y->value+yi,ny)) ||
+            (strip.mode == STRIP_HOST && scale_overflows(p,weights[i],x ? x->value+xi : NULL,nx,y ? y->value+yi : NULL,ny)))) {
             if (x && nx < width) nx = read_entries(x,at+i,1,xi);
             if (x == y) ny = nx;
             else if (y && ny < cols) ny = read_entries(y,at+i,1,yi);
@@ -2698,6 +2719,8 @@ static int scan_strips(row_pass *p, const row_panel *base, int workers, int bloc
     if (r[1] >= 0) row_storage(panels+r[1],p->design+r[1],block);
     if (r[2] >= 0 && r[2] != r[1]) row_storage(panels+r[2],p->design+r[2],block);
 
+    /* Rows are read one at a time here, with all of their weights. */
+    memset(p->weight,0,sizeof(p->weight));
     double tmp[EXPR_VALUES], work = 0;
     const double *v[XTX_EXPR_MAX];
     xtx_len n = p->design->n;
@@ -3468,7 +3491,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     }
     if (complete == nr) return p.status;
     if (!by.omit_zero) for (int j = 0; j < nodes; j++) {
-        int used = ops[3*j] != XTX_EXPR_INPUT;
+        int used = ops[3*j] != XTX_EXPR_INPUT && ops[3*j] != XTX_EXPR_ONE;
         for (int k = 0; k < nr; k++) used |= results[XTX_RESULT_WORDS*k+3] == j && !p.plan[k];
         for (int i = j+1; i < nodes; i++)
             used |= xtx_row_arity(ops[3*i]) && (ops[3*i+1] == j || ops[3*i+2] == j);

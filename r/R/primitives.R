@@ -1363,8 +1363,9 @@ xtx_ct_matrix <- function(ct, nr, nc) {
 ## row scale has already rounded each entry before this product.
 ## R exposes groups as rows and an ungrouped total as a vector.
 xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
-    n <- NROW(x)
-    p <- NCOL(x)
+    d <- dim(x)
+    n <- if (is.null(d)) length(x) else d[1L]
+    p <- if (length(d) > 1L) d[2L] else 1L
     G <- group$G %||% 1L
     design <- xtx_is_any_design(x)
     direct <- if (design) jac_kernel_ok(xtx_unsub(x), dense = TRUE) else is.double(x) || p == 1L
@@ -1388,7 +1389,9 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
         }
     }
     if (!is.null(group)) return(S)
-    stats::setNames(S[1L, ], colnames(x))
+    out <- S[1L, ]
+    names(out) <- colnames(x)
+    out
 }
 
 ## Only R can decide which NA or NaN survives. Replay just those cells.
@@ -1396,10 +1399,19 @@ xtx_p_checked_sums <- function(x, group = NULL, weights = NULL) {
 ## nothing, whereas a stored zero still multiplies a missing value.
 xtx_replay_sums <- function(x, S, codes, weights = NULL, rows = NULL) {
     if (!anyNA(S)) return(S)
-    if (!is.null(codes)) {
-        codes <- xtx_plain_codes(codes)
-        observed_groups <- unique(codes)
+    if (!is.null(codes)) codes <- xtx_plain_codes(codes)
+    if (is.null(rows) && xtx_is_any_design(x)) {
+        return(xtx_missing_replay(S, x, list(weights), function(S, r) {
+            if (is.null(r)) return(xtx_replay_columns(x, S, codes, weights))
+            xtx_replay_columns(x[r, , drop = FALSE], S, codes[r], weights[r])
+        }))
     }
+    xtx_replay_columns(x, S, codes, weights, rows)
+}
+
+## The missing cells of the sums S by group, by base R.
+xtx_replay_columns <- function(x, S, codes, weights = NULL, rows = NULL) {
+    observed_groups <- unique(codes)
     if (!is.null(rows)) rows <- rows + 1L
     design <- xtx_is_any_design(x)
     for (j in seq_len(ncol(S))) {
@@ -1412,7 +1424,8 @@ xtx_replay_sums <- function(x, S, codes, weights = NULL, rows = NULL) {
             S[1L, j] <- if (is.matrix(column)) base::colSums(column) else sum(column)
         } else {
             observed <- base::rowsum(column, codes, reorder = FALSE)
-            S[bad, j] <- observed[match(which(bad), observed_groups), 1L]
+            at <- match(which(bad), observed_groups)
+            S[bad, j] <- ifelse(is.na(at), 0, observed[at, 1L])
         }
     }
     S

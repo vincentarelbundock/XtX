@@ -882,12 +882,12 @@ as.matrix.xtx_matrix <- function(x, ...) {
 #' @export
 dim.xtx_matrix <- function(x) {
     if (xtx_is_comb(x)) {
-        return(dim(x$design))
+        return(dim(.subset2(x, "design")))
     }
-    if (identical(x$path, "dense")) {
-        return(dim(x$dense))
+    if (identical(.subset2(x, "path"), "dense")) {
+        return(dim(.subset2(x, "dense")))
     }
-    c(x$n, length(xtx_layout(x)$xnames))
+    c(.subset2(x, "n"), length(xtx_layout(x)$xnames))
 }
 
 #' @export
@@ -913,9 +913,9 @@ colnames <- function(x, ...) {
         return(base::colnames(x, ...))
     }
     if (xtx_is_comb(x)) {
-        x <- x$design
+        x <- .subset2(x, "design")
     }
-    if (identical(x$path, "dense")) base::colnames(x$dense) else xtx_layout(x)$xnames
+    if (identical(.subset2(x, "path"), "dense")) base::colnames(.subset2(x, "dense")) else xtx_layout(x)$xnames
 }
 
 #' @export

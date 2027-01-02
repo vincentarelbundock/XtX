@@ -2095,15 +2095,7 @@ void xtx_rows_crossprod(const xtx_jrows *J, const int *cols, int k,
     int groups = K*G;
     out = wide_result(out,at != NULL,d[0].p,K,G);
     if (!w && K != 1) xtx_error("a unit response has one column");
-    if (!grp && K > 1 && d[0].S && !xtx_packed_design(&d[0],0)) {
-        /* A declined batch needs the complete row reader. Keep completed
-           columns, including their checked cancellation and overflow. */
-        int done = xtx_reduce_columns(d,1,w,K,threads,out);
-        w += n*done;
-        K -= done;
-        double *rest = out+(xtx_len)d[0].p*done;
-        if (K) cross_response(d,w,n,K,by,threads,rest);
-    } else cross_response(d,w,n,K,by,threads,out);
+    cross_response(d,w,n,K,by,threads,out);
     if (at) copy_cells(out,d[0].p,at,k,NULL,groups,groups,1,final);
     xtx_release(mark);
 }
