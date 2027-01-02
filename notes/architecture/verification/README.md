@@ -80,6 +80,13 @@ overflowing intermediates. No website changes are included in this review.
 
 ### Accuracy
 
+The kernels of products changed after this assessment. `split.c` checks the
+bounds of split sums against exact ones. `extremes.py SEED REPS` and
+`extremes-formula.py SEED REPS` compare products with fractions when
+cancellation meets columns from 1e-300 to 1e155. They found a zero norm
+where the squares of a column underflow, now covered by
+`test_extreme_norms` in both languages.
+
 On Linux x86-64, each language ran the same fixtures at one and four
 XtX threads with both native and GSL matrix multiplication. The GSL
 build replaces XtX's GEMM and SYRK calls only. The [compiler probes](results/compiler.tsv)

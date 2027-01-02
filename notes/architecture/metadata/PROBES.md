@@ -1,5 +1,8 @@
 # Grouping diagnostics
 
+`probe.py` instruments the reducer before the block kernels. It does not
+apply to later revisions, which keep no cache of row layouts.
+
 ## Checking the grouped result
 
 Use the [local arithmetic contract](../ARITHMETIC.md#grouped-sums-and-means)

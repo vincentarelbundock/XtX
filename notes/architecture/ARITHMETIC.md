@@ -253,19 +253,15 @@ a contribution. An explicit one can still enter the longer formula.
   Each rounding error is at most u times the rounded magnitude, so
   |v − w x y| ≤ u |v| + u |a w| ≤ (2 + u) u |v|.
 
-[Contiguous blocks](../../c/src/reduce.c) select the number of operands
-before the SIMD loop. Separate four-element arrays hold H, L and Q.
-Lane k receives terms k, k + 4, … including any tail term. Lanes merge
-in order 0 through 3. Indexed and grouped updates use the same arithmetic
-on their destination cells. On x86-64 with glibc and GCC 8 or later the
-code requests FMA and baseline versions of the block and column loops.
+On x86-64 with glibc and GCC 8 or later the code requests FMA and
+baseline versions of the block and column loops.
 The [R](../../r/configure) and [Python](../../python/meson.build) builds
 disable automatic contraction when supported. Otherwise
 `xtx_rounded_product` stores the product as a volatile double before
 forming the residual. The argument above requires a correctly rounded
 `fma` on every path, including library implementations.
 
-The same merge combines contributions, lanes, blocks, workers and
+The same merge combines contributions, blocks, workers and
 levels of a factor. TwoSum gives H and h with H + h = H₁ + H₂ exactly.
 The remaining steps are
 
@@ -280,30 +276,6 @@ Q = fl(Q₁ + |L|). A single worker's finished cell can be checked
 directly. Neither shortcut increases the depth of the risk sum.
 An addition of binary64 values that rounds to zero or a subnormal is
 exact because both operands are multiples of 2⁻¹⁰⁷⁴.
-
-For an ungrouped weighted Gram, two direct numeric columns of a
-validated mapped design can contribute a whole block as one leaf.
-The structural range check bounds each nonzero coordinate between
-10⁻⁵⁰ and 10⁵⁰ in magnitude. Multiplying the coordinates first gives
-a normal result or an exact zero. Only the final multiplication by
-the weight can underflow. This argument is specific to these columns.
-
-For m ≤ 8192 rows and L = 4 lanes, let d = ceil(m/L) + L + 2.
-Each term sees two products, at most ceil(m/L) − 1 lane additions
-and at most L − 1 additions combining lanes. Let A be the exact sum
-of absolute products and M the same lane sum of absolute rounded
-products. With s = DBL_MIN and finite intermediates,
-
-    |H − t| ≤ du/(1−du) A + 2 m u s
-    M ≥ (1−du) A − m u s.
-
-The absolute terms cover final product underflow. Subnormal additions
-are exact. For M > 0 use the leaf (H, 0, Q) with
-Q = fl(0.5 d M + m s / DBL_EPSILON). Since du < 10⁻¹¹, allowing for
-rounding in Q gives Q ≥ 0.499 d A + 0.99 m s / DBL_EPSILON.
-Thus |H − t| ≤ 2.01 u Q. A nonfinite state requires exact replay.
-If M vanishes, the original per-term calculation distinguishes true
-zeros from underflow. This leaf uses the same merge rule as above.
 
 Let S be the real sum of the initial risks and the charges at merges
 of two nonempty children, omitting |T| for the single-term update.
@@ -328,23 +300,88 @@ charge is subnormal or zero by monotonicity. Then all low additions
 are exact and no nonzero triple was charged. Only the final rounding
 of z needs an allowance.
 
-### Mapped product assembly
+### Block kernels
+
+Products of designs do not keep a risk per addition. The kernels of
+[`blocks.c`](../../c/src/blocks.c) add many cells at once. Each cell
+then gets one bound, from norms of its two columns. By Cauchy–Schwarz
+
+    Σ |wᵢ xᵢ yᵢ| ≤ M = ‖x‖ ‖y‖,  with ‖x‖² = Σ |wᵢ| xᵢ².
+
+`product_plan` chooses a kernel for each pair of terms. All of them
+return a sum in two parts H + L and a bound B of its error. The value
+z = fl(H + L) is accepted if `B + DBL_EPSILON |z|` passes the common decision.
+
+**Numeric by numeric, many columns.** BLAS multiplies a tile of at most
+h rows, between 256 and 1,024 (`xtx_tile_height()`). Each term meets at
+most h − 1 additions and two roundings of its product. The sums of tiles are added by
+TwoSum, and the residuals beside them. These residuals are at most u M
+each. With b tiles their own additions cost at most (b u)² M, which
+stays below u M for all supported lengths. The bound is
+
+    B = (h + 16) u M.
+
+The slack covers these, the final sums and the relative error of the norms, which is far
+below 1/h. The norms come from the diagonal if all
+weights have one sign. Otherwise `xtx_block_norms()` adds |w| x² separately.
+
+**Numeric by numeric, few columns.** `xtx_wide_dot()` starts each of 16
+lanes from a constant C = 1.5 · 2ᵏ. Partial sums that stay in the binade
+of C are multiples of one unit U = 2ᵏ⁻⁵². Then t = fma(x, y, s) and
+q = t − s are exact multiples of U, and r = fma(x, y, −q) is what rounding
+lost, at most U/2. The high sums are exact. A change in the sign or
+exponent of any partial sum shows that C was too small, and the block starts
+again. Only sums of the small parts r round. For d = m/16 + 1 parts in a
+lane they cost less than `DBL_EPSILON² C d (4d + 140)`. A careful variant
+uses TwoSum on these parts as well. If no r is nonzero the sum is exact.
+
+**Level by numeric.** Rows are added to the row of a table selected by
+the level, with a correction per cell. A product by a scale keeps its
+residual, so that only second-order terms remain. For n rows B is
+`((n + R + 2) DBL_EPSILON)² M` with R workers, plus `4 DBL_EPSILON M` if the scale
+is itself a rounded product. The first norm belongs to the level.
+
+**Level by level.** Each product is split at a fixed bit as above, with
+q = fl(fl(C + v) − C). The high parts are multiples of U. Flushes are
+close enough that their sums stay below 2⁵³ U, so they are exact. Let A be the sum
+of |r| between two flushes. Adding at most n of them costs at most
+n u A. A flush adds the high part by TwoSum. Bounds are kept by set of cells,
+not by cell. With three factors, the residual of v is exact to second
+order, and `4 DBL_EPSILON² n max |v|` covers the rest. Counts are exact.
+
+**Exact cells.** If every value of x, y and w is a multiple of 2ᵍ and below
+2ᵗ for its own g and t, then products are multiples of 2^Σg and their sum is below
+n 2^Σt. If that range has at most 53 bits, no partial sum rounds and B = 0
+(`exact_range3()`). This certifies zeros of integers and indicators.
+
+**Derived cells.** Sums by fewer levels add the cells of a finer table,
+with their bounds. Contrasts change signs exactly.
+
+**Underflow.** A product of two factors loses at most u DBL_MIN, times one more factor
+at most. If a value is outside 10⁻⁵⁰ to 10⁵⁰, or a weight outside
+10⁻¹⁵⁰ to 10¹⁵⁰, every bound includes δ = n DBL_MIN m, where m is the largest
+magnitude seen and at least 10⁵⁰. The squares of a norm underflow as
+well. A column near 10⁻¹⁶⁵ has a computed norm of zero, but its products
+with a column near 10¹⁵⁰ round like any others. So each norm also grows
+by √δ (`widen_norms()`). The ranges of plain columns take a second pass over
+the data. It is skipped if all norms are within 10⁻⁵⁰ to 10⁵⁰ and no cell is
+in doubt: the loss is then far below B.
+
+Independent checks compare the kernels with exact sums
+([split.c](verification/split.c)) and whole products with fractions
+([extremes.py](verification/extremes.py)).
+
+### Assembly and repairs
 
 For finite operands, a cell outside the structural support is exactly
-zero. Clear the dense Gram once and check each merged value as it is
-written, including intercept margins. Store finite symmetric pairs
-together. A doubtful pair needs only an upper-triangle mark. The bounded replay
-pass finds these marks and recomputes them from the original operands.
-Replay visits the same worker intervals and block boundaries as the
-initial evaluation, including short final blocks. This keeps regenerated
+zero. Each accepted value is stored with its transpose. A doubtful
+cell is marked by NaN in the upper triangle. Repairs recompute marked
+cells only, from the original operands. The first pass uses compensated
+sums with a closer bound, and the second one exact arithmetic. Both visit the same
+blocks as the initial evaluation. This keeps regenerated
 weights in the same expression loops and tail positions under the
-assumed common floating-point environment. When no gathered panel
-exists, mapped Gram or score repair decodes and checks one sparse row at a time
-after evaluating the weights. Its row buffers need O(p) space.
-Copy each repaired value to its transpose in the same group. Every
-other pair has already been checked, so no additional scan or full
-mirror is needed. Nonfinite operands still require the ordinary
-evaluation order because multiplication by zero can yield NaN.
+assumed common floating-point environment. Nonfinite operands still
+require the ordinary evaluation order because multiplication by zero can yield NaN.
 
 ### Signed contrasts
 
@@ -367,12 +404,12 @@ coefficients first can erase a small residual before scaling.
 
 The [column loop and dense BLAS projection](../../c/src/reduce.c) use
 the common criteria and replay doubtful cells from the original
-row and coefficient vector with `exact_projection`.
+row and coefficient vector with `careful_projection`.
 
-- For dense or mapped rows the loop sums absolute rounded contributions
-  M alongside each answer. With k terms it allows
-  `(k + 2) DBL_EPSILON M + k DBL_MIN`. The last term covers underflow
-  in individual products. Signed contrasts use the full column count.
+- For one vector, all rows of a block share one bound. With k terms
+  it is `(k + 2) DBL_EPSILON M + k DBL_MIN`, where M = Σⱼ maxᵢ |xᵢⱼ| |bⱼ| over the
+  rows of the block. The last term covers underflow in
+  individual products. Signed contrasts use the full column count.
   For k positive this bound is at least `DBL_MIN`. The relative test
   implies the lower normal-range check, so `xtx_projection_accepted`
   needs only the relative and overflow comparisons in binary64.
@@ -430,91 +467,19 @@ the two scale products, whose absolute errors contribute at most
 `η (s + 1)` before propagation. For positive d it implies the normal-range
 floor used by the projection screen.
 
-### Dense contractions
+### Assumptions about BLAS
 
-An unweighted rectangle uses `M = n max |xᵢ| max |yᵢ|` from the range
-scans. For a Gram, Cauchy–Schwarz gives a tighter scale
-
-    Σ |wᵢ xᵢ yᵢ| ≤ M = √(Σ |wᵢ| xᵢ²) √(Σ |wᵢ| yᵢ²).
-
-With all weights nonnegative or all nonpositive the absolute diagonal
-estimates each squared norm. With mixed signs the diagonal can cancel.
-Instead, `mixed_square_bound` computes a binary64 sum T of
-`abs((wᵢ xᵢ) xᵢ)` to bound S = Σ |wᵢ| xᵢ². This changes only the
-screening bound. Repairs still read the original operands.
-
-Let u = 2⁻⁵³ and m = DBL_MIN. Assume gradual underflow, rounding to
-nearest and the indicated multiplication order. If the first product
-underflows and wᵢ ≠ 0, then |xᵢ| < 2⁵² since |wᵢ| ≥ 2⁻¹⁰⁷⁴. Its
-absolute rounding error of at most um therefore contributes at most
-m/2 after scaling by xᵢ. The second multiplication can add at most
-um in underflow error. Normal products incur relative error at most u.
-Each term is thus at least (1−u)² |wᵢ| xᵢ² − m. Subnormal additions
-are exact and any reduction tree has at most n−1 nontrivial additions
-above each term. Consequently T ≥ (1−u)ⁿ⁺¹ S − nm.
-
-For finite T ≥ nm and positive d = 1−2(n+2)u, use (T+2nm)/d.
-In this range d and 2nm are exact. Allow one rounding each for
-addition and division and two factors for squaring the rounded square
-root. At binary64 precision or better the returned norm N satisfies
-
-    N² ≥ (1−u)ⁿ⁺⁵ S / d ≥ S
-
-by Bernoulli’s inequality since n+5 ≤ 2(n+2). An infinite bound
-cannot certify a cell. For unsupported evaluation precision, d ≤ 0,
-tiny or nonfinite T, or a uniform-sign weighted diagonal below nm in
-magnitude, reconstruct the norm from absolute weights and original
-entries in long double. A nonzero contribution below `LDBL_MIN`
-invalidates that reconstruction, preventing a false zero from skipping
-replay.
-
-The estimate uses the maximum number of rounding steps along any
-contribution's path. For a single dense product allow n + 2. In a
-row-tiled Gram or rectangular product each partial sum starts from
-zero (`beta = 0` in DSYRK or DGEMM). Even a column that loses range
-during packing is recomputed from its original operands into a fresh
-tile sum. For m rows per tile
-and b nonempty tiles, allow m + 2 steps within a tile and at most b − 1
-more for combining them. This counts both worker-local and final merges,
-since adding a first tile to zero is exact. Updating the same accumulator
-with `beta = 1` would not establish that bound. Multiply the depth by
-`DBL_EPSILON M`. Weighted products add `n DBL_MIN` for possible underflow. Unweighted
-BLAS products rely on range checks before multiplication.
-
-For a weighted Gram with 20,000 rows and 128 columns, m = 500 and b = 40.
-The longest path uses at most 541 rounding steps. For a 20,000-row
-rectangle with 512 × 8 outputs, the same panel budget permits 126 rows
-at a time across both inputs. The 159 partial sums give at most 286
-rounding steps in place of 20,002. When a fresh partial result would
-exceed the BLAS panel budget, the rectangular product retains the full
-length estimate. For an unweighted Gram, each tile spans at least as
-many rows as columns unless the last tile is shorter. Extra worker
-sums and partials must fit the reduction budget. When even one partial
-would exceed it, use a single DSYRK with the full length estimate.
-
-The numeric columns of a formula reach the same tiles without a dense
-matrix. Each worker packs one tile of rows, in which a product such as
-`x:y` is rounded as in the dense matrix, and the same bounds, checks and
-repairs follow. Designs with products of variables use this path for
-Gram and cross products and for several directions of a projection. Plain
-columns use it for a Gram of eight or more columns, and otherwise stay in
-the compensated column loop. Beside factors, that loop computes the
-products a block at a time.
-
-This bound is **conditional on the BLAS implementation**. It assumes
+The bound of a tile is **conditional on the BLAS implementation**. It assumes
 ordinary binary64 dot products or fused multiply-adds with no more
 rounding depth than a conventional sum within each call. A BLAS that
 reduces precision, flushes subnormals or uses a different algorithm
 needs a separate argument.
 
-For five million rows a single untiled BLAS call needs
-`|z| / M > (n + 2) / 2^25 ≈ 0.149` for an unweighted product.
-Many pairs of independent centered columns fail this check.
-Such pairs are recomputed with compensation. For two factors the new
-check depends on the accumulated low parts. It can certify a small
-score near a stationary point even when the individual terms are large.
-A zero with unresolved error still needs exact replay. Actual replay
-rates and elapsed time require measurement.
+Tiles are what keeps repairs rare. For five million rows a single call
+needs `|z| / M > (n + 2) / 2²⁵ ≈ 0.149`, and many pairs of independent centered
+columns fail. With tiles of 256 to 1,024 rows the limit is 4 × 10⁻⁶ to 1.5 × 10⁻⁵. Cells below it,
+such as the products of orthogonal polynomials, need a pass of their own. That
+is the price of a relative error target at zero.
 
 ## Exact fallback
 
