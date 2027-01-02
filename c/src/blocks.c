@@ -35,7 +35,7 @@
 
 /* Fixed lanes, in vectors of four. Without vector types a lane is one
    double, and the same operators apply. */
-enum { LANES = 16 };
+enum { LANES = 16, AHEAD = 512 };   /* and how far to prefetch a column */
 #if defined(__GNUC__)
 enum { WIDTH = 4 };
 typedef double vec __attribute__((vector_size(8*WIDTH)));
@@ -80,6 +80,7 @@ xtx_extent xtx_block_extent(const double *x, int m)
     vec odd = zero;
     for (int i = 0; i < m; i += 8) {
         const double *from = x+i;
+        PREFETCH(from+AHEAD);
         if (m-i < 8) {
             memcpy(rest,x+i,(size_t)(m-i)*sizeof(double));
             from = rest;
@@ -206,7 +207,7 @@ INLINE double product_term(const double *w, const double *x, const double *y, in
    This takes four operations, and covers the rounding of the product.
 
    The loop keeps its four vectors in registers. */
-enum { VECTORS = LANES/WIDTH, WIDE_ROWS = 2048, AHEAD = 512 };
+enum { VECTORS = LANES/WIDTH, WIDE_ROWS = 2048 };
 
 /* Returns zero if a partial sum left the binade of `base`. With `careful`
    the small parts keep their own rounding errors. */
@@ -562,24 +563,84 @@ void xtx_block_split(xtx_terms *t, int exponent, int m)
     t->exponent = exponent;
 }
 
-void xtx_scatter_split(xtx_split *cells, const int *index, const xtx_split *v, int m)
+static inline void add_split(xtx_split *cell, const xtx_split *v)
 {
 #ifdef __SSE2__
-    for (int i = 0; i < m; i++) {
-        double *cell = &cells[index[i]].high;
-        _mm_storeu_pd(cell,_mm_add_pd(_mm_loadu_pd(cell),_mm_loadu_pd(&v[i].high)));
-    }
+    _mm_storeu_pd(&cell->high,_mm_add_pd(_mm_loadu_pd(&cell->high),_mm_loadu_pd(&v->high)));
 #else
-    for (int i = 0; i < m; i++) {
-        cells[index[i]].high += v[i].high;
-        cells[index[i]].low += v[i].low;
-    }
+    cell->high += v->high;
+    cell->low += v->low;
 #endif
 }
 
-void xtx_scatter_count(xtx_split *cells, const int *index, int m)
+/* With few cells the next row often needs the sum that is just being
+   written. Rows then take turns between copies of the table. */
+void xtx_scatter_split(xtx_split *cells, xtx_len count, const int *index, const xtx_split *v, int m)
 {
-    for (int i = 0; i < m; i++) cells[index[i]].high += 1;
+    enum { COPIES = 4, SMALL = 16 };
+    int i = 0;
+    if (count <= SMALL && m >= 8*SMALL) {
+        xtx_split copy[COPIES][SMALL] = {{{0,0}}};
+        for (; i+COPIES <= m; i += COPIES) {
+            UNROLL
+            for (int k = 0; k < COPIES; k++) add_split(copy[k]+index[i+k],v+i+k);
+        }
+        for (int k = 0; k < COPIES; k++) for (int c = 0; c < count; c++) add_split(cells+c,copy[k]+c);
+    }
+    for (; i < m; i++) add_split(cells+index[i],v+i);
+}
+
+/* Split a term and add its parts at once. Returns whether any small part
+   is not zero. */
+INLINE int split_add(xtx_split *cells, const int *index, const double *value, const double *low,
+                     double sigma, int m)
+{
+    double copy = sigma;
+#ifdef __SSE2__
+    __m128d any = _mm_setzero_pd(), s = _mm_set_sd(copy);
+    for (int i = 0; i < m; i++) {
+        __m128d x = _mm_load_sd(value+i), q = _mm_sub_sd(_mm_add_sd(s,x),s), r = _mm_sub_sd(x,q);
+        if (low) r = _mm_add_sd(r,_mm_load_sd(low+i));
+        any = _mm_or_pd(any,r);
+        double *cell = &cells[index[i]].high;
+        _mm_storeu_pd(cell,_mm_add_pd(_mm_loadu_pd(cell),_mm_unpacklo_pd(q,r)));
+    }
+    return _mm_cvtsd_f64(_mm_andnot_pd(_mm_set_sd(-0.0),any)) != 0;
+#else
+    int any = 0;
+    for (int i = 0; i < m; i++) {
+        double q = (copy+value[i])-copy, r = value[i]-q;
+        if (low) r += low[i];
+        any |= r != 0;
+        cells[index[i]].high += q;
+        cells[index[i]].low += r;
+    }
+    return any;
+#endif
+}
+
+void xtx_add_split(xtx_split *cells, const int *index, xtx_terms *t, int exponent, int m)
+{
+    double sigma = ldexp(1.5,exponent);
+    int any = t->low ? split_add(cells,index,t->value,t->low,sigma,m) : split_add(cells,index,t->value,NULL,sigma,m);
+    /* A part is at most half a unit, and the low part of a product far less. */
+    t->tail = any ? m*ldexp(1,exponent-DBL_MANT_DIG+1) : 0;
+    t->exponent = exponent;
+}
+
+void xtx_scatter_count(xtx_split *cells, xtx_len count, const int *index, int m)
+{
+    enum { COPIES = 4, SMALL = 128 };
+    int i = 0;
+    if (count <= SMALL && m >= 4*SMALL) {
+        int copy[COPIES][SMALL] = {{0}};
+        for (; i+COPIES <= m; i += COPIES) {
+            UNROLL
+            for (int k = 0; k < COPIES; k++) copy[k][index[i+k]]++;
+        }
+        for (int c = 0; c < count; c++) cells[c].high += copy[0][c]+copy[1][c]+copy[2][c]+copy[3][c];
+    }
+    for (; i < m; i++) cells[index[i]].high += 1;
 }
 
 INLINE void scatter_dots(xtx_dot *cells, const int *index, const double *w, const double *x, const double *y, int m)

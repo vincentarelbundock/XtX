@@ -96,7 +96,6 @@ typedef struct partition {
 typedef struct {
     int nd, nc, nodes, threads, status, propagate, diagonal, groups_checked, block, all;
     long double error_scale;
-    double sign_bytes;
     const xtx_row_design *design;
     const xtx_row_input *columns;
     const int *ops, *results;
@@ -106,6 +105,7 @@ typedef struct {
     partition *partitions;
     xtx_layouts *layouts;
     unsigned char unpack[XTX_EXPR_MAX], zero[XTX_EXPR_MAX];
+    unsigned char weight[XTX_EXPR_MAX]; /* inputs that only multiply mapped products, which check them */
     enum { COMPLETE, COPY_ROWS, DENSE_SCORE, MAPPED, GENERAL, STRIPED } route[XTX_EXPR_MAX];
     double *weights[XTX_EXPR_MAX];
     xtx_len width[XTX_EXPR_MAX]; /* output cells per group, independent of compact scratch */
@@ -329,15 +329,12 @@ static const double *scale_vector(const xtx_row_design *d)
     return d->scales == 1 && d->scale->n == d->n ? d->scale->v : NULL;
 }
 
-static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, int block)
+static int panel_columns(row_pass *p, row_panel *x, const sctx *design)
 {
-    const xtx_row_design *d = p->design+id;
-    const double *scale = scale_vector(d);
-    x->unchecked = !d->validated || d->scales;
     x->columns = xtx_alloc(x->active,sizeof(row_column));
     /* Check the whole encoding before publishing any shared membership.
        Never build a level expansion larger than the row domain. */
-    double allowance = XTX_RED_MAX_BYTES/p->nd, budget = allowance;
+    double budget = XTX_RED_MAX_BYTES/p->nd;
     int width = 0;
     row_column *c = x->columns;
     for (int j = 0; j < design->nt; j++) {
@@ -355,7 +352,14 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, i
         width += size*(t->nf ? t->ns : 1);
         for (int u = 0; u < t->ns; u++) c++->signs = table;
     }
-    p->sign_bytes += allowance-budget;
+    return 1;
+}
+
+static void bind_columns(row_pass *p, row_panel *x, const sctx *design, int id, int block)
+{
+    const xtx_row_design *d = p->design+id;
+    const double *scale = scale_vector(d);
+    x->unchecked = !d->validated || d->scales;
     shared_product *products = xtx_alloc(design->nt,sizeof(*products));
     int count = 0, *shared = xtx_alloc(design->nt,sizeof(int));
     for (int j = 0; j < design->nt; j++) {
@@ -374,7 +378,7 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, i
     x->products = products;
     x->nproducts = count;
     if (count) x->local = xtx_alloc((size_t)x->width*block,sizeof(double));
-    c = x->columns;
+    row_column *c = x->columns;
     for (int j = 0; j < design->nt; j++) {
         const sterm *t = design->t+j;
         const encoding *levels = t->nf ? bind_encoding(p,t,design->n,id) : NULL;
@@ -395,7 +399,6 @@ static int column_panel(row_pass *p, row_panel *x, const sctx *design, int id, i
         }
     }
     index_columns(x);
-    return 1;
 }
 
 static int decode_levels(const partition *q, xtx_len at, int m, size_t start, int all)
@@ -538,6 +541,7 @@ typedef struct product_plan {
     cell_set *sets;
     row_job *jobs;
     operand (*terms)[2];
+    int *uses;             /* by term, the sets that add it */
     cell_ref *level[2], *plain;
     xtx_len tile_base, period, rows, total;  /* rows of a worker, and all of them */
     double size;
@@ -609,14 +613,18 @@ static void place_cells(product_plan *q, cell_set *c)
     } else {
         c->kind = SPLIT;
         q->size += 4*cells;
-        if (4*cells > q->period) q->period = (xtx_len)(4*cells);
+        if (32*cells > q->period) q->period = (xtx_len)(32*cells);
         uintptr_t x = operand_id(q,c->value[0]), y = operand_id(q,c->value[1]);
         int t = 0;
         for (; t < q->nterms; t++) {
             uintptr_t a = operand_id(q,q->terms[t][0]), b = operand_id(q,q->terms[t][1]);
             if ((a == x && b == y) || (a == y && b == x)) break;
         }
-        if (t == q->nterms) memcpy(q->terms[q->nterms++],c->value,sizeof(c->value));
+        if (t == q->nterms) {
+            memcpy(q->terms[q->nterms++],c->value,sizeof(c->value));
+            q->uses[t] = 0;
+        }
+        q->uses[t]++;
         c->term = t;
     }
 }
@@ -786,6 +794,7 @@ static product_plan *plan_product(const row_panel *x, const row_panel *y, int di
     /* A set can need another one to derive from. */
     q->sets = xtx_alloc(2*count,sizeof(*q->sets));
     q->terms = xtx_alloc(count,sizeof(*q->terms));
+    q->uses = xtx_alloc(count,sizeof(int));
     q->last = xtx_alloc(count,sizeof(int));
     q->pairs = xtx_keyset_new((xtx_len)count,2*(xtx_len)count);
     q->jobs = xtx_alloc((size_t)fx+fy+y->dense+1,sizeof(*q->jobs));
@@ -1132,22 +1141,24 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         const double *f[3] = {w,operand_values(side,q->terms[t][0],first),operand_values(side,q->terms[t][1],first)};
         xtx_dot_operands(f,f+1,f+2);
         xtx_terms v = z->terms;
+        const xtx_extent *extent = &v.extent;
         if (f[1]) xtx_block_terms(&v,f[0],f[1],f[2],m);
         else {
             v.value = (double *)f[0];
             v.low = NULL;
-            v.extent = v.value == w ? scale : xtx_block_extent(v.value,m);
+            if (v.value == w) extent = &scale;
+            else v.extent = xtx_block_extent(v.value,m);
         }
         int e;
-        frexp(v.extent.most,&e);
-        if (v.extent.most > state->most) state->most = v.extent.most;
-        state->positive |= v.extent.positive;
-        state->negative |= v.extent.negative;
-        if (!v.extent.finite || e+q->depth > DBL_MAX_EXP-4) {
+        frexp(extent->most,&e);
+        if (extent->most > state->most) state->most = extent->most;
+        state->positive |= extent->positive;
+        state->negative |= extent->negative;
+        if (!extent->finite || e+q->depth > DBL_MAX_EXP-4) {
             state->most = INFINITY;
             continue;
         }
-        if (v.extent.most > 0 && e+q->depth > state->exponent) {
+        if (extent->most > 0 && e+q->depth > state->exponent) {
             if (state->exponent != INT_MIN && s->since) {
                 for (int i = 0; i < q->nsets; i++)
                     if (q->sets[i].kind == SPLIT && q->sets[i].term == t) flush_set(q,s,i,s->since);
@@ -1160,13 +1171,23 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
             if (state->exponent < DBL_MIN_EXP+2*DBL_MANT_DIG) state->exponent = DBL_MIN_EXP+2*DBL_MANT_DIG;
         }
         if (state->exponent == INT_MIN) continue;  /* only zeros */
-        xtx_block_split(&v,state->exponent,m);
+        /* Small tables alternate between copies, which need the split. */
+        int alone = 0;
+        if (q->uses[t] == 1) for (int i = 0; i < q->nsets; i++) {
+            const cell_set *c = q->sets+i;
+            xtx_len cells = c->cells*(q->groups+q->excluded);
+            if (c->kind != SPLIT || c->term != t || cells <= 16) continue;
+            xtx_add_split((xtx_split *)(s->cells+c->base)+cells,set_index(p,c,start,m,z),&v,state->exponent,m);
+            alone = 1;
+        }
+        if (!alone) xtx_block_split(&v,state->exponent,m);
         state->tail += v.tail;
+        if (alone) continue;
         for (int i = 0; i < q->nsets; i++) {
             const cell_set *c = q->sets+i;
             if (c->kind != SPLIT || c->term != t) continue;
             xtx_split *cells = (xtx_split *)(s->cells+c->base)+c->cells*(q->groups+q->excluded);
-            xtx_scatter_split(cells,set_index(p,c,start,m,z),v.split,m);
+            xtx_scatter_split(cells,c->cells*(q->groups+q->excluded),set_index(p,c,start,m,z),v.split,m);
         }
     }
     s->since += m;
@@ -1174,7 +1195,7 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         const cell_set *c = q->sets+i;
         if (c->kind == COUNT || c->kind == TABLE) {
             const int *index = set_index(p,c,start,m,z);
-            if (c->kind == COUNT) xtx_scatter_count((xtx_split *)(s->cells+c->base),index,m);
+            if (c->kind == COUNT) xtx_scatter_count((xtx_split *)(s->cells+c->base),c->cells*(q->groups+q->excluded),index,m);
             else xtx_scatter_dots((xtx_dot *)(s->cells+c->base),index,w,operand_values(side,c->value[0],first),
                                   operand_values(side,c->value[1],first),m);
         }
@@ -2290,7 +2311,7 @@ static int evaluate_chunk(const row_pass *p, const row_panel *panels, xtx_len fi
 #undef EXPR_OP
 #undef XTX_EXPR_SIMD
         }
-        if (!p->propagate && !p->use.covered[j] && included_nonfinite(p->by,v[j],first,m)) return 0;
+        if (!p->propagate && !p->use.covered[j] && !p->weight[j] && included_nonfinite(p->by,v[j],first,m)) return 0;
     }
     return 1;
 }
@@ -3347,17 +3368,15 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if (ordinary && nr == 1 && nodes == 1 && results[1] >= 0 &&
         (ops[0] == XTX_EXPR_ONE || ops[0] == XTX_EXPR_INPUT))
         p.propagate = ordinary;
-    xtx_len n = d[0].n, width = 0;
+    xtx_len n = d[0].n;
     if (by.n != n || by.origin != 1 || n <= 0 || G < 1 || (!codes && G != 1)) return 0;
-    /* Size panels from the whole program to keep row boundaries stable
-       across output selections. Only live inputs require data checks. */
+    /* Only live inputs require data checks. */
     for (int j = 0; j < nd; j++) {
-        if (d[j].n != n || d[j].p <= 0 || d[j].p >= PTRDIFF_MAX-width ||
+        if (d[j].n != n || d[j].p <= 0 || d[j].p >= PTRDIFF_MAX/nd ||
             (p.use.design[j] && !d[j].matrix && !d[j].S && !d[j].entries && !d[j].composite) ||
             (d[j].S && (d[j].S->n != n || d[j].S->p != d[j].p)) ||
             (d[j].composite && (d[j].composite->n != n || xtx_jrows_width(d[j].composite) != d[j].p)) ||
             (d[j].matrix && n > PTRDIFF_MAX / (xtx_len)sizeof(double) / d[j].p)) return 0;
-        width += d[j].p;
     }
     int slots = nodes;
     for (int j = 0; j < nodes; j++) {
@@ -3387,26 +3406,38 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     /* A lone dense projection streams its columns. No row panel is stored. */
     int stream = !codes && nr == 1 && results[1] == XTX_ROW_OUTPUT &&
                  nodes == 1 && ops[0] == XTX_EXPR_ETA && d[ops[1]].matrix;
+    /* A mapped term stores a few columns of a row, whatever its number of
+       levels. Size blocks from the columns stored by all designs, also those
+       without a use, so that the outputs asked for do not move the
+       boundaries of blocks. */
+    row_panel base[XTX_EXPR_MAX] = {0};
+    const sctx *mapped_terms[XTX_EXPR_MAX] = {0};
+    xtx_len width = 0;
+    for (int j = 0; j < nd; j++) {
+        int active = d[j].p;
+        if (d[j].S && !d[j].raw && !(d[j].matrix && n <= INT_MAX)) {
+            void *mark = xtx_mark();
+            const sctx *terms = xtx_mapped_terms(d[j].S,&base[j].active);
+            int fits = terms && panel_columns(&p,base+j,terms);
+            if (fits) active = base[j].active;
+            if (fits && p.use.design[j]) mapped_terms[j] = terms;
+            else {
+                xtx_release(mark);
+                base[j] = (row_panel){0};
+            }
+        }
+        width += active;
+    }
     int block = stream ? EXPR_VALUES : xtx_block_rows(1+width,XTX_BLAS_PANEL);
     if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     if (!stream && block > MAPPED_ROWS) block = MAPPED_ROWS;
-    row_panel base[XTX_EXPR_MAX] = {0};
     for (int j = 0; j < nd; j++) {
         if (!p.use.design[j]) continue;
-        if (d[j].matrix && n <= INT_MAX) {
-            matrix_panel(base+j,d+j);
-            continue;
+        if (d[j].matrix && n <= INT_MAX) matrix_panel(base+j,d+j);
+        else if (mapped_terms[j]) {
+            bind_columns(&p,base+j,mapped_terms[j],j,block);
+            p.unpack[j] = 0; /* the mapped panel also serves projections */
         }
-        const sctx *s = d[j].S;
-        if (!s || d[j].raw) continue;
-        void *mark = xtx_mark();
-        const sctx *terms = xtx_mapped_terms(s,&base[j].active);
-        if (!terms || !column_panel(&p,base+j,terms,j,block)) {
-            xtx_release(mark);
-            base[j] = (row_panel){0};
-            continue;
-        }
-        p.unpack[j] = 0; /* the mapped panel also serves projections */
     }
     /* The full program determines the row partition, even when the
        caller selects only a score or only an objective. */
@@ -3430,6 +3461,13 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         else if (p.route[k] != STRIPED) serial = 0;
     }
     if (complete == nr) return p.status;
+    if (!by.omit_zero) for (int j = 0; j < nodes; j++) {
+        int used = ops[3*j] != XTX_EXPR_INPUT;
+        for (int k = 0; k < nr; k++) used |= results[XTX_RESULT_WORDS*k+3] == j && !p.plan[k];
+        for (int i = j+1; i < nodes; i++)
+            used |= xtx_row_arity(ops[3*i]) && (ops[3*i+1] == j || ops[3*i+2] == j);
+        p.weight[j] = !used;
+    }
     if (serial) T = 1;
     if ((size_t)T > SIZE_MAX/sizeof(row_panel)/nd ||
         (p.partitions && (size_t)T > SIZE_MAX/sizeof(int)/block)) return XTX_ROW_DECLINED;

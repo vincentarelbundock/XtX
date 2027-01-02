@@ -75,8 +75,10 @@ typedef struct {
 } xtx_terms;
 void xtx_block_terms(xtx_terms *t, const double *w, const double *x, const double *y, int m);
 void xtx_block_split(xtx_terms *t, int exponent, int m);
-void xtx_scatter_split(xtx_split *cells, const int *index, const xtx_split *v, int m);
-void xtx_scatter_count(xtx_split *cells, const int *index, int m);
+/* The two steps in one, for a term that goes to a single set. */
+void xtx_add_split(xtx_split *cells, const int *index, xtx_terms *t, int exponent, int m);
+void xtx_scatter_split(xtx_split *cells, xtx_len count, const int *index, const xtx_split *v, int m);
+void xtx_scatter_count(xtx_split *cells, xtx_len count, const int *index, int m);
 /* A compensated addition per row, where a flush would cost too much. Negative
    indices are skipped. */
 void xtx_scatter_dots(xtx_dot *cells, const int *index, const double *w, const double *x, const double *y, int m);
