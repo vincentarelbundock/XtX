@@ -278,16 +278,22 @@ INLINE double product_term(const double *w, const double *x, const double *y, in
 enum { VECTORS = LANES/WIDTH, WIDE_ROWS = 2048 };
 
 /* Returns zero if a partial sum left the binade of `base`. With `careful`
-   the small parts keep their own rounding errors. */
+   the small parts keep their own rounding errors, in the same way: each is
+   at most 2^-53 of 2^k, so that 128 of them in a lane never leave the binade
+   of a constant 2^44 times smaller. */
 INLINE int wide_block(const double *w, const double *x, const double *y, int m, double base,
                       double *high, double *low, int *lost, int careful)
 {
     vec h[VECTORS], l[VECTORS], c[VECTORS];
     bits moved, rounded, start;   /* for all vectors, to spare registers */
+    const double second = careful ? base/0x1p44 : 0;
     SPLAT(h[0],base);
     memcpy(&start,h,sizeof start);
-    for (int k = 0; k < VECTORS; k++) h[k] = h[0];
-    memset(l,0,sizeof l);
+    SPLAT(l[0],second);
+    for (int k = 0; k < VECTORS; k++) {
+        h[k] = h[0];
+        l[k] = l[0];
+    }
     memset(c,0,sizeof c);
     memset(&moved,0,sizeof moved);
     memset(&rounded,0,sizeof rounded);
@@ -332,8 +338,8 @@ INLINE int wide_block(const double *w, const double *x, const double *y, int m, 
                 r = a-q;
             }
             if (careful) {
-                vec s = l[k]+r, z = s-l[k];
-                c[k] += (l[k]-(s-z))+(r-z);
+                vec s = l[k]+r;
+                c[k] += r-(s-l[k]);
                 l[k] = s;
             } else l[k] += r;
             h[k] = t;
@@ -365,7 +371,7 @@ INLINE int wide_block(const double *w, const double *x, const double *y, int m, 
         memcpy(more,c,sizeof more);
         for (int k = 0; k < LANES; k++) {
             double residual;
-            sum = xtx_two_sum(sum,tail[k],&residual);
+            sum = xtx_two_sum(sum,tail[k]-second,&residual);
             rest += residual+more[k];
         }
         *low = sum+rest;
@@ -557,7 +563,7 @@ static void tile_strip(const tile_job *t, int j, double *work)
 {
     int p = t->p, m = t->m, step = xtx_strip(p), width = t->q-j < step ? t->q-j : step;
     int rows = t->same ? j+width : p;
-    double *tile = work+(xtx_len)step*XTX_TILE_MOST;
+    double *tile = work+(xtx_len)width*XTX_TILE_MOST;
     const double *right = t->y+(xtx_len)j*t->ldy;
     if (t->w) for (int k = 0; k < width; k++)
         xtx_block_scale(work+(xtx_len)k*m,right+(xtx_len)k*t->ldy,t->w,m);
@@ -586,7 +592,7 @@ void xtx_tile_product(const double *x, int p, int ldx, const double *y, int q, i
 #else
             int t = 0;
 #endif
-            tile_strip(&job,s*step,work+t*xtx_strip_work(p));
+            tile_strip(&job,s*step,work+t*xtx_strip_work(p,q));
         }
         xtx_blas_end(blas);
     } else if (same && !w && p <= XTX_SQUARE) {
@@ -628,8 +634,6 @@ void xtx_tile_rows(const double *x, int ld, int m, int p, int stride, double *ro
         rows[(xtx_len)i*stride+j] = j < p ? x[(xtx_len)j*ld+i] : 0;
 }
 
-/* Four columns of the table at a time, straight from the columns. A
-   compensated addition keeps the residual of the sum, and of the product. */
 /* Rows are often sorted, and the next one then needs the sum that is just
    being written. Four rows of one cell first add up in registers. */
 INLINE int one_cell(const int *index)
@@ -641,6 +645,8 @@ INLINE int one_cell(const int *index)
 #define ADD_EXACTLY(s,e,a,b) do { vec a_ = (a), b_ = (b), t_ = a_+b_, z_ = t_-a_; \
     (e) += (a_-(t_-z_))+(b_-z_); (s) = t_; } while (0)
 
+/* Four columns of the table at a time, straight from the columns. A
+   compensated addition keeps the residual of the sum, and of the product. */
 INLINE void scatter_columns(double *table, const int *index, const double *a, const double *x, int ld, int p,
                             int stride, int m, int residual, double *norms)
 {

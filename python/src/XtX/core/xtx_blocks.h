@@ -74,15 +74,16 @@ static inline int xtx_strip(int p)
 {
     return p <= 512 ? 32 : p >= 4096 ? 256 : p/128*8;
 }
-static inline xtx_len xtx_strip_work(int p)
+static inline xtx_len xtx_strip_work(int p, int q)
 {
-    return (xtx_len)xtx_strip(p)*(XTX_TILE_MOST+(xtx_len)p);
+    int step = xtx_strip(p);
+    return (xtx_len)(q < step ? q : step)*(XTX_TILE_MOST+(xtx_len)p);
 }
 /* A Gram of fewer columns takes one call. */
 enum { XTX_SQUARE = 1024 };
-static inline xtx_len xtx_tile_work(int p)
+static inline xtx_len xtx_tile_work(int p, int q)
 {
-    xtx_len strip = xtx_strip_work(p);
+    xtx_len strip = xtx_strip_work(p,q);
     return p <= XTX_SQUARE && (xtx_len)p*p > strip ? (xtx_len)p*p : strip;
 }
 

@@ -550,6 +550,7 @@ typedef struct product_plan {
     enum { NO_BLOCK, TILES, DOTS } block_kind;
     int tile;              /* rows */
     int lazy;              /* look at the range of a column only if its dot is doubtful */
+    int lazy_weight;       /* and at that of the weight, which has no other use */
     enum xtx_effort effort; /* of dot products */
     int deferred[2];       /* or if the norms of the columns of a side do not vouch for it */
     int factors;           /* of a product: columns and the weight */
@@ -1023,12 +1024,6 @@ static void observe_range(product_state *s, xtx_extent e, double least, double m
     s->nonfinite |= !e.finite;
 }
 
-/* The same for a weight that only dot products use. */
-static int lazy_weight(const product_plan *q)
-{
-    return q->effort == XTX_LIGHT && !q->nsets;
-}
-
 /* Buffers of a worker for one block of rows. */
 typedef struct {
     int *group, *index, *slot;
@@ -1049,13 +1044,13 @@ static const int *cell_index(const row_pass *p, const encoding *a, const encodin
                              size_t start, int at, int m, row_scratch *z);
 
 /* The same for the levels of several factors. */
-static const int *set_index(const row_pass *p, const cell_set *c, size_t start, int m, row_scratch *z)
+static const int *set_index(const row_pass *p, const cell_set *c, size_t start, int at, int m, row_scratch *z)
 {
-    if (c->axis[0] || !c->parts) return cell_index(p,c->axis[0],c->axis[1],c->cells,start,0,m,z);
-    memcpy(z->index,c->part[0]->levels+start,(size_t)m*sizeof(int));
+    if (c->axis[0] || !c->parts) return cell_index(p,c->axis[0],c->axis[1],c->cells,start,at,m,z);
+    memcpy(z->index,c->part[0]->levels+start+at,(size_t)m*sizeof(int));
     for (int k = 1, step = c->part[0]->rows.domain; k < c->parts; step *= c->part[k++]->rows.domain)
-        xtx_add_index(z->index,c->part[k]->levels+start,step,m);
-    if (p->by.codes) xtx_add_index(z->index,z->group,(int)c->cells,m);
+        xtx_add_index(z->index,c->part[k]->levels+start+at,step,m);
+    if (p->by.codes) xtx_add_index(z->index,z->group+at,(int)c->cells,m);
     return z->index;
 }
 
@@ -1173,55 +1168,15 @@ static const double *late_values(const xtx_row_design *d, const row_panel *x, in
     return compute_values(d,x,k,at-x->products[k].at,first+from,m,x->local+(size_t)x->products[shared].at*block);
 }
 
-static void add_product(const row_pass *p, const product_plan *q, product_state *s, row_panel *panels,
-                        int a, int b, const double *w, xtx_len first, int m, size_t start, row_scratch *z)
+/* Rows at .. at+m-1 of a block in the cells of all sets. A long run of a
+   column suits the dot products, but here each row also takes scratch. */
+static void add_sets(const row_pass *p, const product_plan *q, product_state *s, row_panel *const *side,
+                     const double *w, xtx_extent scale, xtx_len first, int at, int m, size_t start, row_scratch *z)
 {
-    row_panel *side[2] = {a < 0 ? (row_panel *)&unit_panel : panels+a,b < 0 ? (row_panel *)&unit_panel : panels+b};
-    if (!s->rows) {
-        size_t doubles = (size_t)q->size+2*(size_t)q->nsets+q->side[0]->dense+q->side[1]->dense;
-        xtx_zero(s->cells,(xtx_len)doubles);
-        s->mixed = !(q->block_kind == TILES && q->same);
-        s->tiled = 0;
-    }
-    s->rows += m;
-    /* The coordinates of a validated column are within 1e50 of one. */
-    for (int k = 0; k < (q->same || q->unit ? 1 : 2); k++)
-        for (int c = 0; c < (q->lazy || q->deferred[k] ? side[k]->levelled_values : side[k]->values); c++)
-        observe_range(s,xtx_block_extent(column_values(side[k]->columns+side[k]->value_of[c],first),m),1e-50,1e50);
-    xtx_extent scale = {INFINITY,0,0,0,1};
-    if (w && !lazy_weight(q)) {
-        xtx_extent e = scale = xtx_block_extent(w,m);
-        xtx_extent_join(&s->weight,e);
-        observe_range(s,e,1e-150,1e150);
-        if (!s->mixed && s->weight.positive && s->weight.negative) {
-            /* So far the diagonal is the sum of squares. */
-            xtx_len d = q->side[0]->dense;
-            for (xtx_len k = 0; k < d; k++) s->norms[0][k] = s->tiled ? fabs(s->sum[k+k*d]+s->error[k+k*d]) : 0;
-            s->mixed = 1;
-        }
-    }
-    if (p->by.codes) group_index(p,first,m,z->group);
-    if (q->block_kind == DOTS) {
-        xtx_wide *cells = (xtx_wide *)(s->cells+q->tile_base);
-        const row_panel *x = side[0], *y = q->diagonal ? x : side[1];
-        for (int j = 0; j < (q->diagonal ? 1 : y->dense); j++) for (int i = 0; i < x->dense; i++) {
-            const double *v = column_values(y->columns+y->plain[q->diagonal ? i : j],first);
-            /* A late product is used in the first cache, where it was written. */
-            int run = x->late && x->columns[x->plain[i]].local ? LATE_ROWS : m;
-            for (int r = 0; r < m; r += run) {
-                int rows = m-r < run ? m-r : run;
-                const double *u = x->late ? late_values(p->design+a,x,x->plain[i],first,r,rows,p->block)
-                                          : column_values(x->columns+x->plain[i],first);
-                xtx_wide_dot(cells,w ? w+r : NULL,u,v ? v+r : NULL,rows,q->effort);
-            }
-            cells++;
-        }
-    }
-    if (q->block_kind == TILES || q->njobs) add_tiles(q,s,side,w,first,m,start,p,z);
-    if (s->since >= q->period) flush_product(q,s);
     for (int t = 0; t < q->nterms; t++) {
         term_state *state = s->terms+t;
         const double *f[3] = {w,operand_values(side,q->terms[t][0],first),operand_values(side,q->terms[t][1],first)};
+        for (int k = 0; k < 3; k++) if (f[k]) f[k] += at;
         xtx_dot_operands(f,f+1,f+2);
         xtx_terms v = z->terms;
         const xtx_extent *extent = &v.extent;
@@ -1229,7 +1184,7 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         else {
             v.value = (double *)f[0];
             v.low = NULL;
-            if (v.value == w) extent = &scale;
+            if (w && v.value == w+at) extent = &scale;
             else v.extent = xtx_block_extent(v.value,m);
         }
         int e;
@@ -1260,19 +1215,71 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
             const cell_set *c = q->sets+i;
             if (c->kind != SPLIT || c->term != t) continue;
             xtx_split *cells = (xtx_split *)(s->cells+c->base)+c->cells*(q->groups+q->excluded);
-            xtx_scatter_split(cells,c->cells*(q->groups+q->excluded),set_index(p,c,start,m,z),v.split,m);
+            xtx_scatter_split(cells,c->cells*(q->groups+q->excluded),set_index(p,c,start,at,m,z),v.split,m);
         }
     }
     s->since += m;
     for (int i = 0; i < q->nsets; i++) {
         const cell_set *c = q->sets+i;
         if (c->kind == COUNT || c->kind == TABLE) {
-            const int *index = set_index(p,c,start,m,z);
+            const int *index = set_index(p,c,start,at,m,z);
             if (c->kind == COUNT) xtx_scatter_count((xtx_split *)(s->cells+c->base),c->cells*(q->groups+q->excluded),index,m);
-            else xtx_scatter_dots((xtx_dot *)(s->cells+c->base),index,w,operand_values(side,c->value[0],first),
-                                  operand_values(side,c->value[1],first),m);
+            else {
+                const double *x = operand_values(side,c->value[0],first), *y = operand_values(side,c->value[1],first);
+                xtx_scatter_dots((xtx_dot *)(s->cells+c->base),index,w ? w+at : NULL,x ? x+at : NULL,y ? y+at : NULL,m);
+            }
         }
     }
+}
+
+static void add_product(const row_pass *p, const product_plan *q, product_state *s, row_panel *panels,
+                        int a, int b, const double *w, xtx_len first, int m, size_t start, row_scratch *z)
+{
+    row_panel *side[2] = {a < 0 ? (row_panel *)&unit_panel : panels+a,b < 0 ? (row_panel *)&unit_panel : panels+b};
+    if (!s->rows) {
+        size_t doubles = (size_t)q->size+2*(size_t)q->nsets+q->side[0]->dense+q->side[1]->dense;
+        xtx_zero(s->cells,(xtx_len)doubles);
+        s->mixed = !(q->block_kind == TILES && q->same);
+        s->tiled = 0;
+    }
+    s->rows += m;
+    /* The coordinates of a validated column are within 1e50 of one. */
+    for (int k = 0; k < (q->same || q->unit ? 1 : 2); k++)
+        for (int c = 0; c < (q->lazy || q->deferred[k] ? side[k]->levelled_values : side[k]->values); c++)
+        observe_range(s,xtx_block_extent(column_values(side[k]->columns+side[k]->value_of[c],first),m),1e-50,1e50);
+    xtx_extent scale = {INFINITY,0,0,0,1};
+    if (w && !q->lazy_weight) {
+        xtx_extent e = scale = xtx_block_extent(w,m);
+        xtx_extent_join(&s->weight,e);
+        observe_range(s,e,1e-150,1e150);
+        if (!s->mixed && s->weight.positive && s->weight.negative) {
+            /* So far the diagonal is the sum of squares. */
+            xtx_len d = q->side[0]->dense;
+            for (xtx_len k = 0; k < d; k++) s->norms[0][k] = s->tiled ? fabs(s->sum[k+k*d]+s->error[k+k*d]) : 0;
+            s->mixed = 1;
+        }
+    }
+    if (p->by.codes) group_index(p,first,m,z->group);
+    if (q->block_kind == DOTS) {
+        xtx_wide *cells = (xtx_wide *)(s->cells+q->tile_base);
+        const row_panel *x = side[0], *y = q->diagonal ? x : side[1];
+        for (int j = 0; j < (q->diagonal ? 1 : y->dense); j++) for (int i = 0; i < x->dense; i++) {
+            const double *v = column_values(y->columns+y->plain[q->diagonal ? i : j],first);
+            /* A late product is used in the first cache, where it was written. */
+            int run = x->late && x->columns[x->plain[i]].local ? LATE_ROWS : m;
+            for (int r = 0; r < m; r += run) {
+                int rows = m-r < run ? m-r : run;
+                const double *u = x->late ? late_values(p->design+a,x,x->plain[i],first,r,rows,p->block)
+                                          : column_values(x->columns+x->plain[i],first);
+                xtx_wide_dot(cells,w ? w+r : NULL,u,v ? v+r : NULL,rows,q->effort);
+            }
+            cells++;
+        }
+    }
+    if (q->block_kind == TILES || q->njobs) add_tiles(q,s,side,w,first,m,start,p,z);
+    if (s->since >= q->period) flush_product(q,s);
+    for (int at = 0; q->nsets && at < m; at += MAPPED_ROWS)
+        add_sets(p,q,s,side,w,scale,first,at,m-at < MAPPED_ROWS ? m-at : MAPPED_ROWS,start,z);
 }
 
 /* ------------------------------------------------------------------------
@@ -2742,10 +2749,14 @@ static void repair_rows(void *ctx, int t, xtx_len start, xtx_len end, int first,
             const cell_set *c = q->sets+i;
             if (!c->slot) continue;
             const double *x = operand_values(side,c->value[0],at), *y = operand_values(side,c->value[1],at);
-            const int *index = cell_index(p,c->axis[0],c->axis[1],c->cells,at_index,0,m,z);
-            for (int k = 0; k < m; k++) z->slot[k] = c->slot[index ? index[k] : 0];
-            if (exact) xtx_exact_block(q->fixes[0][t],z->slot,w,x,y,m);
-            else xtx_scatter_dots(q->fixes[0][t],z->slot,w,x,y,m);
+            for (int from = 0, rows; from < m; from += rows) {
+                rows = m-from < MAPPED_ROWS ? m-from : MAPPED_ROWS;
+                const int *index = cell_index(p,c->axis[0],c->axis[1],c->cells,at_index,from,rows,z);
+                for (int k = 0; k < rows; k++) z->slot[k] = c->slot[index ? index[k] : 0];
+                const double *f[3] = {w ? w+from : NULL,x ? x+from : NULL,y ? y+from : NULL};
+                if (exact) xtx_exact_block(q->fixes[0][t],z->slot,f[0],f[1],f[2],rows);
+                else xtx_scatter_dots(q->fixes[0][t],z->slot,f[0],f[1],f[2],rows);
+            }
         }
         if (q->slot) for (xtx_len u = 0; u < block_cells(q); u++) {
             int k = q->slot[u], i = (int)(u%side[0]->dense), j = (int)(u/side[0]->dense);
@@ -3129,6 +3140,19 @@ static int row_workers(const row_pass *p, int k, int threads)
     return p->plan[k] ? p->plan[k]->workers : threads;
 }
 
+/* Arithmetic on inputs costs no more than to read them. */
+static int cheap_node(const row_pass *p, int node)
+{
+    const int *op = p->ops+3*node;
+    switch (op[0]) {
+    case XTX_EXPR_ONE: case XTX_EXPR_INPUT: return 1;
+    case XTX_EXPR_ADD: case XTX_EXPR_SUB: case XTX_EXPR_MUL: case XTX_EXPR_DIV: case XTX_EXPR_NEG:
+    case XTX_EXPR_SQRT: case XTX_EXPR_ABS: case XTX_EXPR_LT: case XTX_EXPR_MAXIMUM:
+        return cheap_node(p,op[1]) && (xtx_row_arity(op[0]) < 2 || cheap_node(p,op[2]));
+    default: return 0;
+    }
+}
+
 /* A primitive is a program with a single result. Select its kernel from
    the same operand, weight and grouping descriptors used by every other
    program. Finish direct dense products here. Stage only row expressions
@@ -3170,10 +3194,9 @@ static int route_product(row_pass *p, int k, row_panel *base, const row_budget *
             q->workers = shared.workers;
             q->split = shared.split;
             /* Most scores are far from zero, and the others need another
-               pass. That one should not compute any operand again. */
-            int ready = q->unit && w && w->real && w->length != 1;
-            for (int i = 0; i < x->dense; i++) ready &= !x->columns[x->plain[i]].local;
-            if (ready) q->effort = XTX_LIGHT;
+               pass. That one should not take long to compute the weight. */
+            if (q->unit && !ones && cheap_node(p,root)) q->effort = XTX_LIGHT;
+            q->lazy_weight = q->effort == XTX_LIGHT && !q->nsets && w && w->real && w->length != 1;
             /* The mapped loop skips structural zeros. Its weights must
                be finite or the ordinary caller will use raw rows. */
             if (!x->matrix || (y && !y->matrix)) p->propagate = 0;
@@ -3282,7 +3305,7 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
     q->width = (int)(p->width[k]/width);
     if (q->lazy && a >= 0) {
         const int *op = p->ops+3*p->results[XTX_RESULT_WORDS*k+3];
-        inspect_columns(p,q,workers->panels+a,a,block,lazy_weight(q) ? p->columns[op[1]].real : NULL);
+        inspect_columns(p,q,workers->panels+a,a,block,q->lazy_weight ? p->columns[op[1]].real : NULL);
     }
     if (q->states->nonfinite && !q->side[0]->matrix) return XTX_ROW_DECLINED;
     if (!q->in_place) xtx_zero(p->out[k],p->width[k]*p->by.domain);
@@ -3542,12 +3565,13 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     /* Columns are never a power of two apart, which would map a row of
        them to a few sets of the cache. */
     xtx_len lead = ((xtx_len)block+7)/8*8+8, tile = 0, own = 0;
-    int plans = 0;
+    int plans = 0, terms = 0, run = block < MAPPED_ROWS ? block : MAPPED_ROWS;
     for (int k = 0; k < nr; k++) if (p.plan[k]) {
         const product_plan *q = p.plan[k];
         xtx_len nx = q->side[0]->dense, ny = q->side[1]->dense;
         plans = 1;
-        xtx_len size = q->block_kind != TILES ? 0 : q->split ? q->split*xtx_strip_work((int)nx) : xtx_tile_work((int)nx);
+        terms |= q->nterms > 0;
+        xtx_len size = q->block_kind != TILES ? 0 : q->split ? q->split*xtx_strip_work((int)nx,(int)ny) : xtx_tile_work((int)nx,(int)ny);
         if (size > tile) tile = size;
         if (!q->split && size > own) own = size;
     }
@@ -3558,11 +3582,13 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
         workers[t] = (row_worker){.panels=panels};
         row_scratch *z = &workers[t].scratch;
         if (plans) {
-            double *buf = xtx_alloc(4*(size_t)block,sizeof(double));
-            z->terms = (xtx_terms){.value=buf,.low=buf+block,.split=(xtx_split *)(buf+2*(size_t)block)};
-            z->group = xtx_alloc(3*(size_t)block,sizeof(int));
-            z->index = z->group+block;
-            z->slot = z->index+block;
+            if (terms) {
+                double *buf = xtx_alloc(4*(size_t)run,sizeof(double));
+                z->terms = (xtx_terms){.value=buf,.low=buf+run,.split=(xtx_split *)(buf+2*(size_t)run)};
+            }
+            z->group = xtx_alloc(2*(size_t)run+(by.codes ? block : 0),sizeof(int));
+            z->index = z->group+(by.codes ? block : 0);
+            z->slot = z->index+run;
             /* The first worker calls the threads that share a tile. */
             if (t ? own : tile) z->tile = xtx_alloc(t ? own : tile,sizeof(double));
         }

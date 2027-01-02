@@ -1192,12 +1192,23 @@ xtx_gram_sel <- function(x, y = NULL, cx = NULL, cy = NULL, codes = NULL, G = 1L
     out
 }
 
+## Two sides that differ at most by the scale of their rows
+xtx_same_columns <- function(x, y) {
+    if (is.null(y)) return(TRUE)
+    a <- .subset2(x, "design") %||% x
+    b <- .subset2(y, "design") %||% y
+    .Call(C_xtx_same_storage, list(a), list(b)) && is.null(.subset2(x, "design2")) && is.null(.subset2(y, "design2"))
+}
+
 ## A product uses the same row selection and missing-value replay with
 ## or without groups. The grouped caller supplies the presentation labels.
 xtx_gram <- function(x, y = NULL, weights = NULL, codes = NULL, G = 1L) {
-    out <- xtx_gram_sel(xtx_unsub(x), xtx_unsub(y), xtx_sub_cols(x), xtx_sub_cols(y %||% x),
-                        codes, G, weights)
-    if (.Call(C_xtx_missing_cells, out, is.null(y))) out <- xtx_missing_reductions(out, x, y %||% x, weights, codes = codes)
+    a <- xtx_unsub(x)
+    b <- xtx_unsub(y)
+    cx <- xtx_sub_cols(x)
+    cy <- if (is.null(y)) cx else xtx_sub_cols(y)
+    out <- xtx_gram_sel(a, b, cx, cy, codes, G, weights)
+    if (.Call(C_xtx_missing_cells, out, xtx_same_columns(a, b) && identical(cx, cy))) out <- xtx_missing_reductions(out, x, y %||% x, weights, codes = codes)
     if (is.null(codes)) dimnames(out) <- list(colnames(x), colnames(y %||% x))
     out
 }
