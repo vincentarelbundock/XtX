@@ -258,9 +258,14 @@ static void order_items(ikey *ord, int n)
     }
 }
 
+/* A factor needs its own contrasts unless the term has them as a whole. */
 static void check_term(const xtx_rdesign *D, int t)
 {
     if (t < 0 || t >= D->nt) xtx_error("internal error: a sum of a term that the design does not have");
+    if (D->C && D->C[t]) return;
+    const sterm *T = &D->t[t];
+    for (int f = 0; f < T->nf; f++)
+	if (!T->cm[f] && !T->cmap[f]) xtx_error("internal error: a factor of a term has no contrasts");
 }
 
 /* ------------------------------------------------------------------------
@@ -459,14 +464,15 @@ void xtx_core_remote_gsum(xtx_rdesign *D, int G, int ni, const xtx_ritem *it, do
     D->ndense = D->ndirect = 0;
     if (ni <= 0 || G <= 0) return;
     void *mark = xtx_mark();
-    /* Each group has a weight sum followed by an [L, ns] table
-       for every term that has a component. */
+    /* Each group has one [L, ns] table per term. SQL multiplies scalar
+       numeric columns, so several terms can have no component left. Like
+       the intercept, each of them needs a cell of its own. */
     int dense = 1;
-    double Q = 1.0;
+    double Q = 0.0;
     for (int t = 0; t < D->nt; t++) {
 	const sterm *T = &D->t[t];
 	if (!factored(D, t)) { dense = 0; break; }
-	if (T->nf + T->nn > 0) Q += (double) T->L * T->ns;
+	Q += (double) T->L * T->ns;
     }
     if (Q > INT_MAX || Q * G > table_cap(D)) dense = 0; /* q is passed as int */
     for (int j = 0; j < ni; j++) {
@@ -476,13 +482,10 @@ void xtx_core_remote_gsum(xtx_rdesign *D, int G, int ni, const xtx_ritem *it, do
     if (dense) {
 	xtx_len q = (xtx_len) Q;
 	xtx_len *q0 = (xtx_len *) xtx_alloc(at_least_one(D->nt), sizeof(xtx_len));
-	xtx_len pos = 1;
+	xtx_len pos = 0;
 	for (int t = 0; t < D->nt; t++) {
-	    const sterm *T = &D->t[t];
-	    q0[t] = 0;
-	    if (T->nf + T->nn == 0) continue;
 	    q0[t] = pos;
-	    pos += (xtx_len) T->L * T->ns;
+	    pos += (xtx_len) D->t[t].L * D->t[t].ns;
 	}
 	double *M = (double *) xtx_alloc(at_least_one(q * G), sizeof(double));
 	memset(M, 0, sizeof(double) * (size_t) (q * G));
@@ -492,7 +495,6 @@ void xtx_core_remote_gsum(xtx_rdesign *D, int G, int ni, const xtx_ritem *it, do
 	    for (xtx_len i = 0; i < x->n; i++) {
 		int g = x->grp[i];
 		if (g < 0 || g >= G) continue;
-		if (T->nf + T->nn == 0) { M[q * g] += x->m[i]; continue; }
 		xtx_len F = cell_level(D, T, x->code, i, NULL);
 		if (F < 0) continue;
 		if (x->u1 < 0 || x->u1 >= T->ns) xtx_error("internal error: a numeric product that the term does not have");

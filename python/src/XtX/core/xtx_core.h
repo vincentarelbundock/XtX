@@ -745,7 +745,8 @@ void xtx_core_fill(const sctx *S, int order, double na, const int *cols, int k, 
    Contraction: finished products from the moments (contract.c) (3fya).
    ------------------------------------------------------------------------ */
 /* Contract the per-level tables from SQL (ldm x G) into a G x p
-   matrix of grouped sums. The first row holds the group weights. */
+   matrix of grouped sums. Each term has its own L x ns rows, in the
+   order of the terms. A term without components has one. */
 void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, double *o);
 
 /* ------------------------------------------------------------------------

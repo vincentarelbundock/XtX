@@ -199,7 +199,7 @@ void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, doub
        Accumulate a panel in group order, then write contiguous columns. */
     int unit[] = {0, 1};
     double one = 1, work = 0;
-    xtx_len q = 1;
+    xtx_len q = 0;
     for (int t = 0; t < nt; t++) {
         const sterm *T = &S->t[t];
         void *tmp = xtx_mark();
@@ -207,8 +207,8 @@ void xtx_core_gsum_contract(const sctx *S, const double *M, int ldm, int G, doub
         double *cx = &one;
         if (T->nf) contrast_entries(T, &cp, &ci, &cx);
         int ns = T->ns, L = T->L, kc = T->kc;
-        xtx_len q0 = T->nf || T->nn ? q : 0;
-        if (q0) q += (xtx_len) L * ns;
+        xtx_len q0 = q;
+        q += (xtx_len) L * ns;
         if (q > ldm) xtx_error("internal error: contraction outside the cells");
         /* A permutation or selection needs only a gather. No additions,
            zero filling, or temporary output panel are necessary. */

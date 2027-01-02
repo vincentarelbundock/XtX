@@ -45,15 +45,37 @@ for (fm in list(y ~ f * g + x, y ~ f * x + poly(z, 2):g, y ~ 0 + f:g + x:z)) {
     cs0 <- XtX:::xtx_sql_colsums(D, by_k, "s.w", FALSE)
     expect_equal(cs, cs0, tolerance = 1e-12, info = deparse(fm))
     expect_equal(unname(cs0), unname(rowsum(d$w * X, d$k)), tolerance = 1e-10, info = deparse(fm))
-    ## general terms
-    D2 <- D
-    D2$sql_comps <- NULL
+    ## general terms: the fallback grid holds the contrasts as a whole
+    D2 <- XtX:::xtx_sql_prepare(D, NULL)
+    expect_identical(D2$sql_layout, "grid", info = deparse(fm))
     D2$cache <- list2env(as.list(D$cache), parent = emptyenv())
     D2$cache$units <- NULL
     g <- XtX:::xtx_sql_moments(D2, "s.y", "s.w")
     expect_equal(g$xtx, ref$xtx, tolerance = 1e-12, info = deparse(fm))
     expect_equal(g$xty, ref$xty, tolerance = 1e-12, info = deparse(fm))
     expect_true(paths()[["dense"]] == 0, info = "general terms: direct")
+    expect_equal(XtX:::xtx_sql_colsums(D2, by_k, "s.w", FALSE), cs0, tolerance = 1e-12, info = deparse(fm))
+    ## a factor without any contrasts is an error, not a crash
+    D2$sql_terms <- lapply(D2$sql_terms, function(t) { t$C <- NULL; t })
+    D2$cache$units <- NULL
+    expect_error(XtX:::xtx_sql_moments(D2, "s.y", "s.w"), "has no contrasts", info = deparse(fm))
+    expect_error(XtX:::xtx_sql_colsums(D2, by_k, "s.w", FALSE), "has no contrasts", info = deparse(fm))
+}
+
+## SQL multiplies scalar numeric columns, so their terms reach the core with
+## no component, as the intercept does. Each keeps its own sum.
+for (fm in list(~ x, ~ x + z, ~ 0 + x + z, ~ x + z + x:z, ~ x + z + f, ~ x * f + z)) {
+    D <- suppressMessages(design_matrix(fm, con, table = "a"))
+    X <- model.matrix(fm, d)
+    for (cap in list(NULL, 1)) {
+        op <- options(xtx.remote_assemble_cap = cap)
+        info <- paste(deparse(fm), "cap", cap)
+        expect_equal(unname(colSums(D)), unname(colSums(X)), info = info)
+        expect_equal(unname(gram_diagonal(D, "w")), unname(colSums(d$w * X^2)), info = info)
+        expect_equal(unname(design_statistic(D, "sum", by = "k", weights = "w")),
+                     unname(rowsum(d$w * X, d$k)), info = info)
+        options(op)
+    }
 }
 
 ## Column sums of remote designs through the core (Kata y0cf; was
