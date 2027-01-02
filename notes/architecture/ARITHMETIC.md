@@ -145,7 +145,18 @@ a separate accumulator per group. Indicator columns can add a response directly
 to its level. A dense matrix of responses can instead use a checked
 rectangular product. Uncertain cells can replay the original terms.
 
-For a grouped dense transpose with direct inputs, a worker can own
+For a grouped dense transpose with direct inputs, if the group codes
+are a permutation of 1 through n, each cell has exactly one term.
+The worker owning row i writes its group directly. For a weighted score,
+rounding the exact sum means rounding the single product. For a scaled
+design the same rounded product is already the design entry. Even a
+subnormal product needs no residual since no later term can add to it.
+Adding positive zero restores the zero sign of an initially empty sum.
+Nonfinite results return to the general checks. The permutation proof
+is shared by all scores in the pass. Equal row and group counts alone
+would allow a repeated code and an empty group.
+
+For other grouped dense transposes with direct inputs, a worker can own
 strips of four columns. With few columns a row split can leave less
 work on the busiest worker. Each strip worker reuses a table with one
 row per group and a spare row for omitted inputs. A row holds eight
