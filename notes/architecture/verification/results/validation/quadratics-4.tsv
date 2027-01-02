@@ -1,0 +1,3 @@
+host	threads	probes	cells	exact_checks	max_scaled_projection	max_scaled_product	max_scaled_sum
+R	4	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16
+Python	4	67	1809	1479	4.07082e-16	5.42776e-16	2.07612e-16

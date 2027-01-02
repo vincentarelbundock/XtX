@@ -2,9 +2,10 @@
 
 **Keep PR #41 in draft.** The new implementation shares more arithmetic,
 removes the old capture machinery and improves the hardest fit in this
-sample. The measurements also show real losses. Check the final build on
-the benchmark host before deciding on a merge. The [freeze](CLOSEOUT.md)
-ends here. The items at the end of this page are backlog.
+sample. The measurements also show real losses. The
+[validation run](results/validation/README.md) passed every correctness check
+and confirmed mixed speed, including little gain from threads in Python. The
+[freeze](CLOSEOUT.md) ends here. The items at the end of this page are backlog.
 
 ## Run on the validation machine
 
@@ -32,8 +33,8 @@ bash notes/architecture/verification/compare.sh
   Append `tests` or `bench` to run just that phase in a fresh checkout.
   Existing study directories are protected against overwrite. Server
   containers, compiler variants, GSL, fuzzing and sanitizers are separate
-  checks. The combined command has been reviewed statically. Its complete
-  run is pending on the larger machine.
+  checks. The [complete run](results/validation/README.md) took 17 minutes
+  on the larger machine.
 
 Keep `.arch/study/closeout/` with the revisions and logs. Check the
 following before lifting the hold.
@@ -60,7 +61,7 @@ following before lifting the hold.
 |---|---|---|
 | `ccaad2db` | New selected-score cases | 86 R checks and 10 Python tests passed |
 | `ccaad2db` | Python extension with ASan and UBSan | 404 passed, 2 skipped, 8 deselected |
-| `ccaad2db` | Full R and Python suites and R package check | Stopped to move validation to the larger machine |
+| `ccaad2db` | Full R and Python suites and R package check | [Passed on the larger machine](results/validation/README.md) |
 | Before the score change | Full local suites | R 33,150 checks in 196 files, Python 5,187 passed and 344 skipped |
 | Before the score change | R CMD check --no-manual | OK, incoming checks disabled and missing suggested packages allowed |
 | Before the score change | Database checks including PostgreSQL 16, MySQL 8 and MariaDB 10.11 | R 807 checks passed, Python 510 passed and 121 skipped |
@@ -108,8 +109,8 @@ cannot guarantee coefficient accuracy in an ill-conditioned problem.
 ### Speed and memory
 
 The completed [warm comparisons](results/products.tsv) **predate the
-selected-score fix**. No post-fix time or final large-fit result is
-available. The interrupted comparison was excluded. Each cell uses the
+selected-score fix**. Later times and the final
+large fits are in the [validation run](results/validation/README.md). The interrupted comparison was excluded. Each cell uses the
 median of 14 calls in two processes with reversed build order, 100,000
 rows, 32 continuous, 17 mixed or 32 interaction columns. Both hosts
 requested matching XtX and BLAS budgets of one or four threads.
