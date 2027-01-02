@@ -1,5 +1,7 @@
 # Faster checked sums and scores
 
+See the [integrated comparison](integrated/README.md) for the follow-up in both packages.
+
 **Prototype exact counts first. For dense columns, test a bounded first
 pass with the existing compensated and exact fallbacks.** These experiments
 use `4f8a233b` and preserve the production sources. The

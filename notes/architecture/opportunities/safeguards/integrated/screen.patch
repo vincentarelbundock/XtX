@@ -1,0 +1,114 @@
+diff --git a/c/src/reduce.c b/c/src/reduce.c
+index 35aa2d3d..b761012e 100644
+--- a/c/src/reduce.c
++++ b/c/src/reduce.c
+@@ -733,9 +733,6 @@ static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
+ /* A unit moment receives at most one contribution per row per bucket.
+    Up to 2^53 rows every subtotal is exact and both correction fields
+    remain zero. Test the entire partition, never just the current panel. */
+-#if defined(__GNUC__)
+-__attribute__((always_inline))
+-#endif
+ static inline void mapped_updates(moment cell, xtx_dot *dst, const double *s,
+                                   const double *u, const double *v, xtx_len first,
+                                   int m, xtx_partition by, xtx_len stride, int count)
+@@ -1537,6 +1534,80 @@ typedef struct {
+     double *out;
+ } column_task;
+
++enum { SCORE_ROWS = 128 };
++typedef struct { double value, mass; } score_pair;
++static inline score_pair score_leaf(const double *x, const double *y, int n) {
++    double z[8] = {0}, m[8] = {0};
++    int i = 0;
++    for (; i <= n-8; i += 8) {
++#if defined(_OPENMP) && _OPENMP >= 201307
++#pragma omp simd
++#endif
++        for (int j = 0; j < 8; j++) {
++            double p = y ? x[i+j]*y[i+j] : x[i+j];
++            z[j] += p;
++            m[j] += fabs(p);
++        }
++    }
++    for (int j = 0; i+j < n; j++) {
++        double p = y ? x[i+j]*y[i+j] : x[i+j];
++        z[j] += p;
++        m[j] += fabs(p);
++    }
++    for (int j = 1; j < 8; j++) {
++        z[0] += z[j];
++        m[0] += m[j];
++    }
++    return (score_pair){z[0],m[0]};
++}
++
++/* Sum rounded terms and their absolute values in the same tree. With
++   n <= 2^31-1, each term sees at most 16 lane additions, 7 horizontal
++   additions, 24 carries and 25 final additions. See ARITHMETIC.md.
++   Overflow in either tree or any nonfinite input forces a retry. */
++static double screen_score(const double *x, const double *y, int n) {
++    score_pair stack[32];
++    unsigned blocks = 0;
++    while (blocks*SCORE_ROWS < (unsigned)n) {
++        int i = blocks*SCORE_ROWS;
++        int m = n-i < SCORE_ROWS ? n-i : SCORE_ROWS;
++        score_pair p = score_leaf(x+i,y ? y+i : NULL,m);
++        int j = 0;
++        for (unsigned q = blocks; q&1; q >>= 1,j++) {
++            p.value += stack[j].value;
++            p.mass += stack[j].mass;
++        }
++        stack[j] = p;
++        blocks++;
++    }
++    score_pair z = {0};
++    for (int j = 0; blocks; blocks >>= 1,j++) if (blocks&1) {
++        z.value += stack[j].value;
++        z.mass += stack[j].mass;
++    }
++    double bound = (128.*DBL_EPSILON)*z.mass + (2.*n)*DBL_MIN;
++    return xtx_dot_accepted(z.value,bound) ? z.value : NAN;
++}
++
++/* Only direct columns are eligible. On refusal reread the original
++   operands. Unresolved cells trigger the ordinary exceptional path. */
++static void score_columns(void *ctx, int t, xtx_len at, xtx_len end, int first, int last)
++{
++    (void)t; (void)first; (void)last;
++    column_task *job = ctx;
++    int n = (int)job->d->n;
++    for (xtx_len j = at; j < end; j++) {
++        const double *x = job->d->matrix+j*n;
++        double z = screen_score(x,job->w,n);
++        if (isnan(z)) {
++            xtx_dot sum = {0};
++            xtx_dot_block(&sum,x,job->w,NULL,n);
++            z = xtx_dot_value(&sum,job->scale);
++        }
++        job->out[j] = z;
++    }
++}
++
+ /* Assign complete columns. A worker reuses one table for all of its
+    columns, even when an interrupt check splits a column into chunks. */
+ static void group_columns(void *ctx, int t, xtx_len at, xtx_len end, int first, int last)
+@@ -1635,6 +1706,18 @@ static int route_product(row_pass *p, int k, const row_panel *base,
+             p->route[k] = COPY_ROWS;
+         }
+     }
++    /* Use whole columns only when they can occupy the row workers.
++       Keep long interruptible columns on the regular chunked route. */
++    if (p->propagate && !p->by.codes && a >= 0 && b < 0 && d[a].matrix &&
++        !p->diagonal && n >= SCORE_ROWS && n <= INT32_MAX && isfinite(p->error_scale) &&
++        n <= 512.*XTX_RED_MIN_ROWS && d[a].p >= budget->workers) {
++        const xtx_row_input *w = ops[0] == XTX_EXPR_INPUT ? p->columns+ops[1] : NULL;
++        if (!w || (w->real && w->length == n)) {
++            column_task job = {.d=d+a,.w=w ? w->real : NULL,.scale=p->error_scale,.out=p->out[k]};
++            xtx_reduce_batches(d[a].p,budget->workers,1,1,2.*n,score_columns,&job);
++            if (xtx_core_all_finite(job.out,d[a].p)) p->route[k] = COMPLETE;
++        }
++    }
+     if (p->by.codes && a >= 0 && b < 0 && d[a].matrix && !p->diagonal &&
+         grouped_score(p,d+a,root,budget,p->out[k])) p->route[k] = COMPLETE;
+     if (p->route[k] == COMPLETE) {
