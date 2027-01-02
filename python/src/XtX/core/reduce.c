@@ -1349,6 +1349,7 @@ static void join_tiles(product_plan *q, int workers)
     xtx_len d = q->side[0]->dense, e = q->side[1]->dense;
     product_state *s = q->states;
     int j, T = cell_threads(q,workers,workers);
+    (void)T;
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static,8)
 #endif
@@ -1707,6 +1708,7 @@ static int assemble_tile(product_plan *q, double *out, xtx_len width, int thread
 {
     const row_panel *x = q->side[0], *y = q->side[1];
     int j, left = 0, T = cell_threads(q,threads,1);
+    (void)T;
 #ifdef _OPENMP
 #pragma omp parallel for if(T > 1) num_threads(T) schedule(static,8) reduction(+:left)
 #endif

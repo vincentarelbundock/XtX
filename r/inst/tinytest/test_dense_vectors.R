@@ -15,7 +15,9 @@ local({
                 b <- setNames(rnorm(p), colnames(M))
                 u <- rnorm(n)
                 for (B in list(b, cbind(fit = b))) {
-                    expect_equal(D %*% B, M %*% B, tolerance = 1e-11)
+                    ## Most rows agree to the last bit. Without a scale, a single
+                    ## row near zero would be compared to itself.
+                    expect_equal(D %*% B, M %*% B, tolerance = 1e-11, scale = 1)
                 }
                 for (U in list(u, cbind(score = u))) {
                     expect_equal(crossprod(D, U), crossprod(M, U), tolerance = 1e-11)
