@@ -172,7 +172,7 @@ typedef struct {
     double *value;
 } row_panel;
 
-enum { EXPR_VALUES = (64 * 1024) / sizeof(double), MAPPED_ROWS = 1024 };
+enum { EXPR_VALUES = (64 * 1024) / sizeof(double), MAPPED_ROWS = 1024, LATE_ROWS = 512 };
 
 /* Column positions in a crossed term depend on all maps and strides.
    Only identical positions can share a decoder and diagonal moments.
@@ -1155,19 +1155,20 @@ static void add_tiles(const product_plan *q, product_state *s, row_panel *const 
 static const double *compute_values(const xtx_row_design *d, const row_panel *x, int k, int u,
                                     xtx_len at, int m, double *z);
 
-/* One column of a panel whose products wait for their use. They take turns
-   in the buffer of the first one, which stays in cache. */
+/* Rows of a column of a panel whose products wait for their use, from row
+   `from` of the block. They take turns in the buffer of the first one,
+   which stays in cache. */
 static const double *late_values(const xtx_row_design *d, const row_panel *x, int column,
-                                 xtx_len first, int m, int block)
+                                 xtx_len first, int from, int m, int block)
 {
     const row_column *c = x->columns+column;
-    if (!c->local) return column_values(c,first);
+    if (!c->local) return column_values(c,first)+from;
     int at = (int)((c->local-x->local)/block), k = 0;
     while (at >= x->products[k].at+x->products[k].term->ns) k++;
-    if (!x->products[k].plain) return c->local;
+    if (!x->products[k].plain) return c->local+from;
     int shared = 0;
     while (!x->products[shared].plain) shared++;
-    return compute_values(d,x,k,at-x->products[k].at,first,m,x->local+(size_t)x->products[shared].at*block);
+    return compute_values(d,x,k,at-x->products[k].at,first+from,m,x->local+(size_t)x->products[shared].at*block);
 }
 
 static void add_product(const row_pass *p, const product_plan *q, product_state *s, row_panel *panels,
@@ -1202,9 +1203,16 @@ static void add_product(const row_pass *p, const product_plan *q, product_state 
         xtx_wide *cells = (xtx_wide *)(s->cells+q->tile_base);
         const row_panel *x = side[0], *y = q->diagonal ? x : side[1];
         for (int j = 0; j < (q->diagonal ? 1 : y->dense); j++) for (int i = 0; i < x->dense; i++) {
-            const double *u = x->late ? late_values(p->design+a,x,x->plain[i],first,m,p->block)
-                                      : column_values(x->columns+x->plain[i],first);
-            xtx_wide_dot(cells++,w,u,column_values(y->columns+y->plain[q->diagonal ? i : j],first),m,0);
+            const double *v = column_values(y->columns+y->plain[q->diagonal ? i : j],first);
+            /* A late product is used in the first cache, where it was written. */
+            int run = x->late && x->columns[x->plain[i]].local ? LATE_ROWS : m;
+            for (int r = 0; r < m; r += run) {
+                int rows = m-r < run ? m-r : run;
+                const double *u = x->late ? late_values(p->design+a,x,x->plain[i],first,r,rows,p->block)
+                                          : column_values(x->columns+x->plain[i],first);
+                xtx_wide_dot(cells,w ? w+r : NULL,u,v ? v+r : NULL,rows,0);
+            }
+            cells++;
         }
     }
     if (q->block_kind == TILES || q->njobs) add_tiles(q,s,side,w,first,m,start,p,z);
@@ -1857,49 +1865,6 @@ static inline void add_cell(xtx_dot *dst, xtx_len k, const double *w, const doub
 #else
 #define XTX_FMA_DISPATCH
 #endif
-
-enum { LANES = 4 };
-
-/* Keep high sums, corrections and bounds contiguous across independent
-   lanes. Inline with known arity to avoid shuffling structs or branching
-   on absent factors in the vector loop. */
-#if defined(__GNUC__)
-__attribute__((always_inline))
-#endif
-static inline void dot_lanes(xtx_dot *dst, const double *a, const double *b,
-                             const double *c, ptrdiff_t n)
-{
-    double hi[LANES] = {0}, lo[LANES] = {0}, risk[LANES] = {0};
-    ptrdiff_t i = 0;
-    for (; n-i >= LANES; i += LANES) {
-#if defined(_OPENMP) && _OPENMP >= 201307
-#pragma omp simd
-#endif
-        for (int k = 0; k < LANES; k++) {
-            xtx_dot s = {hi[k],lo[k],risk[k]};
-            xtx_dot_input(&s,a,b,c,i+k);
-            hi[k] = s.sum;
-            lo[k] = s.error;
-            risk[k] = s.risk;
-        }
-    }
-    for (int k = 0; k < LANES; k++) {
-        xtx_dot s = {hi[k],lo[k],risk[k]};
-        if (i+k < n) xtx_dot_input(&s,a,b,c,i+k);
-        xtx_dot_merge(dst,&s);
-    }
-}
-
-XTX_FMA_DISPATCH
-static void xtx_dot_block(xtx_dot *dst, const double *a, const double *b,
-                          const double *c, ptrdiff_t n)
-{
-    xtx_dot_operands(&a,&b,&c);
-    if (c) dot_lanes(dst,a,b,c,n);
-    else if (b) dot_lanes(dst,a,b,NULL,n);
-    else if (a) dot_lanes(dst,a,NULL,NULL,n);
-    else dot_lanes(dst,NULL,NULL,NULL,n);
-}
 
 static inline double signed_coefficient(const xtx_row_input *b, const row_column *c, int index)
 {
@@ -3134,7 +3099,7 @@ static void inspect_columns(const row_pass *p, product_plan *q, const row_panel 
         if (!c->value || (isfinite(cells[i].bound) && !tiny)) continue;
         for (xtx_len at = 0; at < p->by.n; at += block) {
             int m = p->by.n-at < block ? (int)(p->by.n-at) : block;
-            observe_range(s,xtx_block_extent(late_values(p->design+a,x,x->plain[i],at,m,block),m),1e-50,1e50);
+            observe_range(s,xtx_block_extent(late_values(p->design+a,x,x->plain[i],at,0,m,block),m),1e-50,1e50);
         }
     }
 }
@@ -3217,7 +3182,6 @@ static int finish_product(row_pass *p, int k, row_worker *workers, int T, int bl
 
 static void merge_product(row_pass *p, int k, row_totals totals)
 {
-    int a = p->results[XTX_RESULT_WORDS*k+1], G = p->by.domain;
     xtx_len size = p->offset[k+1]-p->offset[k];
     double *out = p->out[k];
     for (xtx_len j = 0; j < size; j++) out[j] = merge_cells(&totals,j);
@@ -3265,18 +3229,21 @@ static int run_batch(row_pass *p, row_worker *workers, int T, int block, double 
     return XTX_ROW_OK;
 }
 
-/* Of one worker. This does not depend on the use of the design. */
-static double scratch_bytes(const xtx_row_design *d, int mapped, int block)
+/* Of one worker. This does not depend on the use of the design. Numeric
+   products can take turns in the buffer of a single one (late_values()). */
+static double scratch_bytes(const xtx_row_design *d, int mapped, int block, int turns)
 {
     if (!d->S || (d->matrix && d->n <= INT_MAX)) return 0;
     if (!mapped) return (double)block*d->p*(sizeof(int)+sizeof(double));
-    double row = 0;
+    double row = 0, most = 0;
     for (int j = 0; j < d->S->nt; j++) {
         const sterm *t = d->S->t+j;
+        double values = t->nn > 1 || (t->nn && d->scales) ? (double)t->ns*sizeof(double) : 0;
         if (t->nf) row += sizeof(int);
-        if (t->nn > 1 || (t->nn && d->scales)) row += (double)t->ns*sizeof(double);
+        if (turns && !t->nf && values) most = sizeof(double);
+        else row += values;
     }
-    return row*block;
+    return (row+most)*block;
 }
 
 static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_input *columns,
@@ -3362,6 +3329,14 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
     if (!stream && block < tall) block = tall;
     if (block > EXPR_VALUES/slots) block = EXPR_VALUES/slots;
     if (!stream && block > MAPPED_ROWS) block = MAPPED_ROWS;
+    /* The sums of one product with a vector read each column in place. A
+       longer run of it suits the memory, if the worker keeps little else. */
+    if (ordinary != XTX_ROW_STRICT && nr == 1 && !by.codes && results[1] >= 0 && results[2] < 0) {
+        double row = sizeof(double)+scratch_bytes(d+results[1],mapped[results[1]],1,1);
+        int longest = (int)(XTX_BLAS_PANEL*sizeof(double)/2/row);
+        if (longest > EXPR_VALUES/slots) longest = EXPR_VALUES/slots;
+        if (longest > block) block = longest;
+    }
     for (int j = 0; j < nd; j++) {
         if (!p.use.design[j]) continue;
         if (d[j].matrix && n <= INT_MAX) matrix_panel(base+j,d+j);
@@ -3383,7 +3358,7 @@ static int reduce_rows(int nd, const xtx_row_design *d, int nc, const xtx_row_in
        columns are read in place. BLAS multiplies several pairs at once.
        A program counts all pairs of designs, for the same reason. */
     double panel_bytes = 0, pairs = 0;
-    for (int j = 0; j < nd; j++) panel_bytes += scratch_bytes(d+j,mapped[j],block);
+    for (int j = 0; j < nd; j++) panel_bytes += scratch_bytes(d+j,mapped[j],block,0);
     if (ordinary == XTX_ROW_STRICT) {
         for (int j = 0; j < nd; j++) for (int k = j; k < nd; k++) pairs += (double)actives[j]*actives[k]/8;
     } else for (int k = 0; k < nr; k++) {
